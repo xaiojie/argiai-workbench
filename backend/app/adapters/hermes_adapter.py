@@ -1,0 +1,517 @@
+"""Hermes Gateway 执行适配器（复用并强化 argiai-legacy 的 H2 真 SSE 订阅版）。
+
+支持：
+- POST /v1/runs 提交任务（自动注入 `@文件` 引用内容、已采用记忆与已启用 Skill 摘要）
+- GET  /v1/runs/{id}/events 真 SSE 长连接订阅与 Last-Event-ID 断线续传
+- POST /v1/runs/{id}/stop 协作式取消
+- approval.request 事件联动本地安全确认门（confirmations 表 + POST /v1/runs/{id}/approval 回传）
+- 终态产物自动落盘到 workspace/runs/{run_id}.md
+"""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, Iterator
+
+import httpx
+
+from app.core.runtime import RunContext, RunRequest
+from app.store.sqlite_store import utcnow
+
+_TERMINAL_OK = ("completed", "succeeded", "done")
+_TERMINAL_BAD = ("failed", "error", "cancelled", "canceled", "rejected")
+_TERMINAL = _TERMINAL_OK + _TERMINAL_BAD
+
+
+class HermesRunner:
+    name = "hermes"
+
+    def __init__(
+        self,
+        *,
+        endpoint: str,
+        bearer: str = "",
+        timeout_s: int = 180,
+        store,
+        receipts,
+        files,
+        memory,
+        skills,
+        policy,
+    ):
+        self.endpoint = endpoint.rstrip("/")
+        if not self.endpoint.endswith("/v1"):
+            self.endpoint += "/v1"
+        self.bearer = bearer
+        self.timeout_s = max(15, int(timeout_s))
+        self.store = store
+        self.receipts = receipts
+        self.files = files
+        self.memory = memory
+        self.skills = skills
+        self.policy = policy
+
+    def _headers(self, *, sse: bool = False) -> dict[str, str]:
+        h = {"Content-Type": "application/json"}
+        if self.bearer:
+            h["Authorization"] = f"Bearer {self.bearer}"
+        if sse:
+            h["Accept"] = "text/event-stream"
+        return h
+
+    def _client(self) -> httpx.Client:
+        return httpx.Client(
+            trust_env=False,
+            timeout=httpx.Timeout(connect=5, read=self.timeout_s, write=10, pool=5),
+        )
+
+    def _build_instructions(self, req: RunRequest) -> str:
+        parts = [
+            req.system.strip()
+            or "你是 ArgiAI 工作台助理，底层由 Hermes Agent 驱动。请直接、准确地解决用户问题，需要操作工作区文件或工具时直接调用工具并给出清晰结论。"
+        ]
+        mem_ctx = self.memory.prompt_context() if self.memory else ""
+        if mem_ctx:
+            parts.append(mem_ctx)
+        skill_ctx = self.skills.prompt_context() if self.skills else ""
+        if skill_ctx:
+            parts.append(skill_ctx)
+        if req.file_refs and self.files:
+            ref_blocks: list[str] = ["【用户本轮引用的工作区文件】"]
+            for rel in req.file_refs[:6]:
+                try:
+                    item = self.files.read_text(rel)
+                    snippet = item["content"][:8000]
+                    ref_blocks.append(f"--- 文件: {rel} ---\n{snippet}")
+                except Exception as exc:
+                    ref_blocks.append(f"--- 文件: {rel}（读取失败: {exc}）---")
+            parts.append("\n".join(ref_blocks))
+        return "\n\n".join(parts)
+
+    def _submit(self, req: RunRequest) -> str:
+        history = [
+            {"role": m["role"], "content": m["content"]}
+            for m in req.history
+            if m.get("role") in ("user", "assistant") and m.get("content")
+        ]
+        body: dict[str, Any] = {
+            "instructions": self._build_instructions(req),
+            "input": history + [{"role": "user", "content": req.prompt}] if history else req.prompt,
+        }
+        with self._client() as client:
+            r = client.post(f"{self.endpoint}/runs", json=body, headers=self._headers())
+            r.raise_for_status()
+            data = r.json()
+        rid = data.get("run_id") or data.get("id")
+        if not rid:
+            raise RuntimeError("Hermes 网关未返回 run_id")
+        return str(rid)
+
+    def _status(self, hermes_run_id: str) -> dict[str, Any]:
+        with self._client() as client:
+            r = client.get(f"{self.endpoint}/runs/{hermes_run_id}", headers=self._headers())
+            r.raise_for_status()
+        return json.loads(r.text, strict=False)
+
+    def _stop(self, hermes_run_id: str) -> bool:
+        try:
+            with self._client() as client:
+                r = client.post(f"{self.endpoint}/runs/{hermes_run_id}/stop", headers=self._headers())
+            return r.status_code < 400
+        except Exception:
+            return False
+
+    def submit_approval(self, hermes_run_id: str, approval_id: str, approved: bool, note: str = "") -> bool:
+        """向 Hermes Gateway 回传人工审批决定。"""
+        payload = {
+            "approval_id": approval_id,
+            "approved": approved,
+            "decision": "approve" if approved else "reject",
+            "reason": note,
+        }
+        try:
+            with self._client() as client:
+                r = client.post(f"{self.endpoint}/runs/{hermes_run_id}/approval", json=payload, headers=self._headers())
+            return r.status_code < 400
+        except Exception:
+            return False
+
+    def _iter_sse(self, hermes_run_id: str, ctx: RunContext) -> Iterator[dict[str, Any]]:
+        last_seq = -1
+        retries = 0
+        while retries <= 2:
+            if ctx.cancelled():
+                return
+            headers = self._headers(sse=True)
+            if last_seq >= 0:
+                headers["Last-Event-ID"] = str(last_seq)
+            try:
+                with self._client() as client:
+                    with client.stream("GET", f"{self.endpoint}/runs/{hermes_run_id}/events", headers=headers) as resp:
+                        resp.raise_for_status()
+                        ev_name = ""
+                        data_lines: list[str] = []
+                        for line in resp.iter_lines():
+                            if ctx.cancelled():
+                                return
+                            if line == "":
+                                if data_lines:
+                                    try:
+                                        ev = json.loads("\n".join(data_lines), strict=False)
+                                    except Exception:
+                                        ev = None
+                                    if isinstance(ev, dict):
+                                        if ev_name and not ev.get("event"):
+                                            ev["event"] = ev_name
+                                        seq = ev.get("seq")
+                                        if isinstance(seq, int) and seq > last_seq:
+                                            last_seq = seq
+                                        yield ev
+                                data_lines, ev_name = [], ""
+                            elif line.startswith(":"):
+                                continue
+                            elif line.startswith("id:"):
+                                raw = line[3:].strip()
+                                if raw.isdigit() and int(raw) > last_seq:
+                                    last_seq = int(raw)
+                            elif line.startswith("event:"):
+                                ev_name = line[6:].strip()
+                            elif line.startswith("data:"):
+                                data_lines.append(line[5:].lstrip())
+                        return
+            except Exception:
+                retries += 1
+                if retries > 2 or ctx.cancelled():
+                    raise
+                ctx.cancel.wait(0.6 * retries)
+
+    def run(self, req: RunRequest, ctx: RunContext):
+        t0 = time.time()
+        self.store.update_run(ctx.run_id, {"status": "running"})
+        self.store.add_message(
+            session_id=req.session_id,
+            task_id=req.task_id,
+            run_id=ctx.run_id,
+            role="user",
+            content=req.prompt,
+            refs=req.file_refs,
+        )
+        yield self.receipts.emit(
+            run_id=ctx.run_id,
+            session_id=req.session_id,
+            task_id=req.task_id,
+            event_type="message",
+            actor=ctx.subject,
+            payload={"role": "user", "text": req.prompt, "refs": req.file_refs},
+        )
+
+        # 授权审计段（确定性 ThinPolicy 观测 + Hermes Gateway 原生鉴权）
+        decision = self.policy.authorize(ctx.subject, "model.complete", "hermes")
+        yield self.receipts.emit(
+            run_id=ctx.run_id,
+            session_id=req.session_id,
+            task_id=req.task_id,
+            event_type="authz",
+            actor="governance",
+            payload={
+                "subject": ctx.subject,
+                "action": "agent.run",
+                "resource": "hermes",
+                "allowed": bool(decision.allowed),
+                "reason": decision.reason or "HERMES_NATIVE_AUTHORIZED",
+            },
+        )
+        if not decision.allowed:
+            self.store.update_run(ctx.run_id, {"status": "rejected", "ended_at": utcnow(), "error": "AUTH_FORBIDDEN"})
+            yield self.receipts.emit(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                event_type="receipt",
+                payload={"status": "rejected", "artifacts": [], "ms": int((time.time() - t0) * 1000), "runner": self.name},
+            )
+            return
+
+        try:
+            hermes_rid = self._submit(req)
+            self.store.update_run(ctx.run_id, {"hermes_run_id": hermes_rid})
+        except Exception as exc:
+            err_msg = f"Hermes 提交失败（请确认 Hermes 容器已启动，或在配置页切换直连模型引擎）：{str(exc)[:180]}"
+            self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": err_msg})
+            self.store.add_message(
+                session_id=req.session_id,
+                task_id=req.task_id,
+                run_id=ctx.run_id,
+                role="assistant",
+                content=f"⚠️ {err_msg}",
+            )
+            yield self.receipts.emit(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                event_type="receipt",
+                payload={"status": "failed", "artifacts": [], "ms": int((time.time() - t0) * 1000), "runner": self.name, "error": err_msg},
+            )
+            return
+
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_log: list[dict[str, Any]] = []
+        status = ""
+        detail: dict[str, Any] = {}
+
+        try:
+            for ev in self._iter_sse(hermes_rid, ctx):
+                name = str(ev.get("event") or "")
+                if name in ("reasoning.delta", "thinking.delta"):
+                    rd = str(ev.get("delta") or ev.get("text") or "")
+                    if rd:
+                        reasoning_parts.append(rd)
+                        yield self.receipts.emit(
+                            run_id=ctx.run_id,
+                            session_id=req.session_id,
+                            task_id=req.task_id,
+                            event_type="reasoning",
+                            payload={"text": rd, "hermes_run_id": hermes_rid},
+                        )
+                elif name == "message.delta":
+                    delta = str(ev.get("delta") or "")
+                    if delta:
+                        text_parts.append(delta)
+                        yield self.receipts.emit(
+                            run_id=ctx.run_id,
+                            session_id=req.session_id,
+                            task_id=req.task_id,
+                            event_type="delta",
+                            payload={"text": delta, "hermes_run_id": hermes_rid},
+                        )
+                elif name == "tool.started":
+                    tool = str(ev.get("tool") or "tool")
+                    tool_log.append({"tool": tool, "phase": "started", "ok": True})
+                    yield self.receipts.emit(
+                        run_id=ctx.run_id,
+                        session_id=req.session_id,
+                        task_id=req.task_id,
+                        event_type="tool",
+                        payload={
+                            "tool": tool,
+                            "phase": "started",
+                            "ok": True,
+                            "step": len(tool_log),
+                            "preview": str(ev.get("preview") or "")[:300],
+                            "hermes_run_id": hermes_rid,
+                        },
+                    )
+                elif name == "tool.completed":
+                    tool = str(ev.get("tool") or "tool")
+                    ok = not bool(ev.get("is_error"))
+                    tool_log.append({"tool": tool, "phase": "completed", "ok": ok})
+                    yield self.receipts.emit(
+                        run_id=ctx.run_id,
+                        session_id=req.session_id,
+                        task_id=req.task_id,
+                        event_type="tool",
+                        payload={
+                            "tool": tool,
+                            "phase": "completed",
+                            "ok": ok,
+                            "step": len(tool_log),
+                            "preview": str(ev.get("preview") or "")[:500],
+                            "hermes_run_id": hermes_rid,
+                        },
+                    )
+                elif name == "approval.request":
+                    apr = self.store.create_confirmation({
+                        "run_id": ctx.run_id,
+                        "session_id": req.session_id,
+                        "task_id": req.task_id,
+                        "hermes_run_id": hermes_rid,
+                        "hermes_approval_id": str(ev.get("approval_id") or ev.get("id") or ""),
+                        "subject": ctx.subject,
+                        "action": str(ev.get("action") or "hermes.approval"),
+                        "tool_name": str(ev.get("tool") or ""),
+                        "risk_level": "high",
+                        "title": str(ev.get("title") or ev.get("summary") or "Hermes 请求高危操作审批"),
+                        "reason": str(ev.get("reason") or "由 Hermes 安全边界触发的人工审批"),
+                        "args": ev.get("arguments") or ev,
+                    })
+                    self.store.update_run(ctx.run_id, {"status": "waiting_approval"})
+                    yield self.receipts.emit(
+                        run_id=ctx.run_id,
+                        session_id=req.session_id,
+                        task_id=req.task_id,
+                        event_type="confirmation",
+                        actor="governance",
+                        payload={
+                            "confirmation_id": apr["id"],
+                            "status": "PENDING",
+                            "title": apr["title"],
+                            "reason": apr["reason"],
+                            "tool_name": apr["tool_name"],
+                            "args": apr["args"],
+                            "hermes_run_id": hermes_rid,
+                        },
+                    )
+                elif name.startswith("run."):
+                    status = name[4:].lower()
+                if status in _TERMINAL:
+                    break
+        except Exception as exc:
+            try:
+                detail = self._status(hermes_rid)
+                status = str(detail.get("status") or "").lower()
+            except Exception:
+                self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": str(exc)[:200]})
+                yield self.receipts.emit(
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    event_type="receipt",
+                    payload={"status": "failed", "artifacts": [], "ms": int((time.time() - t0) * 1000), "runner": self.name, "error": f"SSE 事件流中断：{exc}"},
+                )
+                return
+
+        if ctx.cancelled():
+            stopped = self._stop(hermes_rid)
+            self.store.update_run(ctx.run_id, {"status": "stopped", "ended_at": utcnow(), "error": "CANCELLED"})
+            yield self.receipts.emit(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                event_type="receipt",
+                payload={"status": "stopped", "artifacts": [], "ms": int((time.time() - t0) * 1000), "runner": self.name, "hermes_stop_sent": stopped},
+            )
+            return
+
+        if status not in _TERMINAL:
+            try:
+                detail = self._status(hermes_rid)
+                status = str(detail.get("status") or "").lower()
+            except Exception as exc:
+                self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": str(exc)[:200]})
+                yield self.receipts.emit(
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    event_type="receipt",
+                    payload={"status": "failed", "artifacts": [], "ms": int((time.time() - t0) * 1000), "runner": self.name, "error": f"终态查询失败：{exc}"},
+                )
+                return
+
+        ok = status in _TERMINAL_OK
+        text = "".join(text_parts).strip() or self._extract_text(detail.get("output"))
+        reasoning = "".join(reasoning_parts).strip()
+        model = str(detail.get("model") or "hermes-agent")
+        if not text:
+            text = "（Hermes 执行完成，未返回正文内容）" if ok else "（Hermes 执行失败）"
+
+        self.store.add_message(
+            session_id=req.session_id,
+            task_id=req.task_id,
+            run_id=ctx.run_id,
+            role="assistant",
+            content=text,
+            reasoning=reasoning,
+        )
+        self.store.update_run(
+            ctx.run_id,
+            {
+                "status": "succeeded" if ok else "failed",
+                "model": model,
+                "ended_at": utcnow(),
+                **({} if ok else {"error": f"hermes status={status}"}),
+            },
+        )
+        artifact = self._save_artifact(req, ctx, hermes_rid, model, text, tool_log)
+        yield self.receipts.emit(
+            run_id=ctx.run_id,
+            session_id=req.session_id,
+            task_id=req.task_id,
+            event_type="receipt",
+            payload={
+                "status": "succeeded" if ok else "failed",
+                "artifacts": [artifact] if artifact else [],
+                "ms": int((time.time() - t0) * 1000),
+                "model": model,
+                "runner": self.name,
+                "hermes_run_id": hermes_rid,
+            },
+        )
+
+    def _save_artifact(self, req: RunRequest, ctx: RunContext, hermes_rid: str, model: str, text: str, tool_log: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not self.files:
+            return None
+        rel_path = f"runs/{ctx.run_id}.md"
+        lines = [
+            f"# {req.prompt[:60]}",
+            "",
+            f"- Run ID: `{ctx.run_id}`",
+            f"- Hermes Run ID: `{hermes_rid}`",
+            f"- 引擎: `hermes`",
+            f"- 模型: `{model}`",
+            "",
+            "## 执行结果",
+            "",
+            text,
+            "",
+        ]
+        if tool_log:
+            lines.append("## 工具轨迹")
+            lines.append("")
+            for i, item in enumerate(tool_log, 1):
+                lines.append(f"{i}. `{item['tool']}` ({item['phase']}) - {'成功' if item['ok'] else '失败'}")
+            lines.append("")
+        data = "\n".join(lines).encode("utf-8")
+        try:
+            meta = self.files.write_bytes(rel_path, data)
+            return self.store.add_artifact(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                name=meta["name"],
+                path=meta["path"],
+                mime="text/markdown",
+                size=meta["size"],
+            )
+        except Exception:
+            return None
+
+    @staticmethod
+    def _extract_text(output: Any) -> str:
+        if isinstance(output, str):
+            return output.strip()
+        if isinstance(output, dict):
+            for k in ("text", "content", "output", "final"):
+                if output.get(k):
+                    return HermesRunner._extract_text(output[k])
+        if isinstance(output, list):
+            parts = []
+            for item in output:
+                if isinstance(item, str):
+                    parts.append(item)
+                elif isinstance(item, dict):
+                    val = item.get("text") or item.get("content")
+                    if val:
+                        parts.append(HermesRunner._extract_text(val))
+            return "".join(parts).strip()
+        return ""
+
+    def health(self) -> dict[str, Any]:
+        t0 = time.time()
+        try:
+            with httpx.Client(trust_env=False, timeout=3.5) as client:
+                r = client.get(f"{self.endpoint}/health", headers=self._headers())
+            ok = r.status_code < 400
+            return {
+                "name": self.name,
+                "ok": ok,
+                "detail": f"HTTP {r.status_code} ({self.endpoint})",
+                "ms": round((time.time() - t0) * 1000, 1),
+            }
+        except Exception as exc:
+            return {
+                "name": self.name,
+                "ok": False,
+                "detail": f"未连通 {self.endpoint}: {type(exc).__name__}",
+                "ms": 0.0,
+            }

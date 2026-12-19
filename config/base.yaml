@@ -1,0 +1,86 @@
+app:
+  name: ArgiAI
+  version: "1.0.0-mvp"
+  env: ${ARGI_ENV:-local}
+  host: ${ARGI_HOST:-0.0.0.0}
+  port: ${ARGI_PORT:-4182}
+
+auth:
+  enabled: ${ARGI_AUTH:-on}
+  username: ${ARGI_ADMIN_USER:-owner}
+  password: ${ARGI_ADMIN_PASSWORD:-argiai-local}
+  secret: ${ARGI_AUTH_SECRET:-change-me-to-a-strong-random-secret}
+  token_ttl_hours: ${ARGI_TOKEN_TTL_HOURS:-24}
+
+paths:
+  db: ${ARGI_DB:-var/argiai.db}
+  workspace: ${ARGI_WORKSPACE:-workspace}
+  hermes_data: ${ARGI_HERMES_DATA:-var/hermes}
+
+hermes:
+  endpoint: ${HERMES_URL:-http://127.0.0.1:8642}
+  bearer: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
+  container: ${HERMES_CONTAINER:-argiai-hermes}
+  timeout_s: 180
+
+executor:
+  default_runner: hermes          # hermes | direct
+  max_parallel: 4
+  timeout_s: 180
+  max_steps: 10
+  approval_timeout_s: 300
+
+policy:
+  # 精简确定性 ThinPolicy（彻底弃用 argicore 影子壳）
+  default_allow: false
+  roles:
+    owner: ["*"]
+    assistant: ["file.read", "file.list", "file.search", "file.write", "file.delete", "tool.invoke", "shell.exec", "model.complete"]
+    readonly: ["file.read", "file.list", "file.search", "model.complete"]
+  tools:
+    read_text_file: ["file.read"]
+    list_dir: ["file.list"]
+    search_files: ["file.search"]
+    write_file: ["file.write"]
+    delete_file: ["file.delete"]
+    run_command: ["shell.exec"]
+  # 命中以下规则强制进入安全确认门（挂起等待人工审批）
+  high_risk:
+    tools:
+      - delete_file
+      - run_command
+    require_approval_on_overwrite: true
+    require_approval_on_mcp_write_keywords:
+      - delete
+      - remove
+      - drop
+      - send
+      - publish
+      - post
+      - create
+      - update
+      - write
+      - exec
+      - purchase
+      - order
+    dangerous_shell_patterns:
+      - "rm "
+      - "rm\t"
+      - "mv "
+      - "chmod "
+      - "chown "
+      - "curl "
+      - "wget "
+      - "git push"
+      - "dd "
+      - "mkfs"
+      - "sudo "
+      - "> /"
+
+files:
+  max_read_bytes: 524288
+  max_upload_bytes: 10485760
+
+memory:
+  scopes: ["personal", "workspace", "preference"]
+  revoke_recovery_days: 7

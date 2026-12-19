@@ -1,0 +1,94 @@
+"""长期记忆适配器：支持增删改查、候选/已采用/已撤销状态流转与跨会话上下文召回。"""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from app.core.errors import err
+from app.store.sqlite_store import SqliteStore, utcnow
+
+
+class MemoryAdapter:
+    name = "sqlite-memory"
+
+    def __init__(self, store: SqliteStore, scopes: list[str] | None = None, recovery_days: int = 7):
+        self.store = store
+        self.scopes = scopes or ["personal", "workspace", "preference"]
+        self.recovery_days = max(1, int(recovery_days))
+
+    def list(self, *, scope: str | None = None, state: str | None = None, q: str = "") -> list[dict[str, Any]]:
+        return self.store.list_memories(scope=scope, state=state, q=q)
+
+    def create(self, *, content: str, scope: str = "personal", candidate: bool = False, source_ref: str = "manual") -> dict[str, Any]:
+        clean = content.strip()
+        if not clean:
+            raise err("CONFIG_INVALID", "记忆内容不能为空")
+        if scope not in self.scopes:
+            raise err("CONFIG_INVALID", f"不支持的记忆范围：{scope}", detail={"scopes": self.scopes})
+        state = "cand" if candidate else "adopted"
+        return self.store.create_memory(scope=scope, content=clean, state=state, source_ref=source_ref)
+
+    def update(self, mid: str, *, content: str | None = None, scope: str | None = None) -> dict[str, Any]:
+        existing = self.store.get_memory(mid)
+        if not existing:
+            raise err("MEMORY_NOT_FOUND", detail={"id": mid})
+        patch: dict[str, Any] = {}
+        if content is not None:
+            clean = content.strip()
+            if not clean:
+                raise err("CONFIG_INVALID", "记忆内容不能为空")
+            patch["content"] = clean
+        if scope is not None:
+            if scope not in self.scopes:
+                raise err("CONFIG_INVALID", f"不支持的记忆范围：{scope}", detail={"scopes": self.scopes})
+            patch["scope"] = scope
+        return self.store.update_memory(mid, patch) or existing
+
+    def adopt(self, mid: str) -> dict[str, Any]:
+        m = self.store.get_memory(mid)
+        if not m:
+            raise err("MEMORY_NOT_FOUND", detail={"id": mid})
+        if m["state"] == "revoked" and not self._recoverable(m):
+            raise err("MEMORY_STATE_INVALID", "该记忆已超过恢复期限")
+        return self.store.update_memory(mid, {"state": "adopted", "effective_at": utcnow(), "expires_at": None}) or m
+
+    def revoke(self, mid: str) -> dict[str, Any]:
+        m = self.store.get_memory(mid)
+        if not m:
+            raise err("MEMORY_NOT_FOUND", detail={"id": mid})
+        if m["state"] != "adopted":
+            raise err("MEMORY_STATE_INVALID", "仅已采用的记忆可撤销")
+        exp = (datetime.now(UTC) + timedelta(days=self.recovery_days)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        return self.store.update_memory(mid, {"state": "revoked", "expires_at": exp}) or m
+
+    def restore(self, mid: str) -> dict[str, Any]:
+        m = self.store.get_memory(mid)
+        if not m:
+            raise err("MEMORY_NOT_FOUND", detail={"id": mid})
+        if m["state"] != "revoked" or not self._recoverable(m):
+            raise err("MEMORY_STATE_INVALID", "该记忆不可恢复")
+        return self.store.update_memory(mid, {"state": "adopted", "effective_at": utcnow(), "expires_at": None}) or m
+
+    def delete(self, mid: str) -> dict[str, Any]:
+        if not self.store.delete_memory(mid):
+            raise err("MEMORY_NOT_FOUND", detail={"id": mid})
+        return {"id": mid, "deleted": True}
+
+    def prompt_context(self, limit: int = 20) -> str:
+        items = self.store.list_memories(state="adopted")[:limit]
+        if not items:
+            return ""
+        lines = ["【用户长期记忆与偏好（新会话自动召回）】"]
+        for it in items:
+            lines.append(f"- [{it['scope']}] {it['content']}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _recoverable(m: dict[str, Any]) -> bool:
+        exp = m.get("expires_at")
+        if not exp:
+            return m.get("state") == "revoked"
+        try:
+            return datetime.fromisoformat(exp.replace("Z", "+00:00")) > datetime.now(UTC)
+        except Exception:
+            return False

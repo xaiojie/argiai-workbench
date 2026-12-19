@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+!.env.example
+var/
+workspace/
+backend/.venv/
+backend/__pycache__/
+backend/.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+*.log
+.DS_Store

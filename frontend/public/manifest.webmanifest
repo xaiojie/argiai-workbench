@@ -1,0 +1,17 @@
+{
+  "name": "ArgiAI · Hermes 核心工作台",
+  "short_name": "ArgiAI",
+  "description": "基于开源 Hermes 内核的类 Codex AI 工作台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#111827",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

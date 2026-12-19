@@ -1,0 +1,213 @@
+export interface AuthMe {
+  authenticated: boolean;
+  subject: string;
+  auth_enabled: boolean;
+}
+
+export interface HealthSummary {
+  ok: boolean;
+  name: string;
+  version: string;
+  at: string;
+  db: boolean;
+  files: { name: string; ok: boolean; detail: string };
+  hermes: { name: string; ok: boolean; detail: string; ms: number };
+  direct: { name: string; ok: boolean; detail: string; ms: number };
+  skills: { name: string; ok: boolean; total: number; enabled: number };
+  mcp: { name: string; ok: boolean; enabled_servers: number; total_servers: number };
+  default_runner: 'hermes' | 'direct';
+  stats: {
+    sessions: number;
+    tasks: number;
+    runs: number;
+    running_runs: number;
+    pending_approvals: number;
+    artifacts: number;
+    memories: number;
+  };
+}
+
+export interface Session {
+  id: string;
+  title: string;
+  task_id: string;
+  runner: 'hermes' | 'direct';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  task_id: string;
+  run_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  reasoning?: string;
+  refs?: string[];
+  created_at: string;
+}
+
+export interface RunRecord {
+  id: string;
+  session_id: string;
+  task_id: string;
+  runner: string;
+  model: string;
+  status: 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'rejected' | 'stopped';
+  kind: string;
+  prompt: string;
+  started_at: string;
+  ended_at: string | null;
+  error: string | null;
+  hermes_run_id: string;
+}
+
+export interface RunEvent {
+  id?: string;
+  seq: number;
+  type: 'message' | 'authz' | 'reasoning' | 'delta' | 'tool' | 'confirmation' | 'receipt';
+  at: string;
+  actor: string;
+  run_id: string;
+  session_id?: string;
+  task_id?: string;
+  payload: Record<string, any>;
+}
+
+export interface Artifact {
+  id: string;
+  run_id: string;
+  session_id: string;
+  task_id: string;
+  name: string;
+  path: string;
+  mime: string;
+  size: number;
+  created_at: string;
+}
+
+export interface ApprovalItem {
+  id: string;
+  run_id: string;
+  session_id: string;
+  task_id: string;
+  subject: string;
+  action: string;
+  tool_name: string;
+  risk_level: string;
+  title: string;
+  reason: string;
+  args: Record<string, any>;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  decision: string;
+  decided_by: string;
+  decided_note: string;
+  created_at: string;
+  decided_at: string;
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  description: string;
+  session_id: string;
+  status: string;
+  runner: 'hermes' | 'direct';
+  model: string;
+  created_at: string;
+  updated_at: string;
+  latest_run?: RunRecord | null;
+  artifacts_count?: number;
+}
+
+export interface FileItem {
+  path: string;
+  name: string;
+  is_dir: boolean;
+  size: number;
+  mtime: string;
+  mime: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  scope: string;
+  content: string;
+  state: 'adopted' | 'cand' | 'revoked';
+  source_ref: string;
+  effective_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelPreset {
+  id: string;
+  name: string;
+  base_url: string;
+  env_key: string;
+  note: string;
+  models: Record<string, string>;
+}
+
+export interface ModelConfig {
+  provider_id: string;
+  base_url: string;
+  model: string;
+  api_key_masked: string;
+  has_key: boolean;
+  key_source: string;
+  default_runner: 'hermes' | 'direct';
+}
+
+export interface SkillItem {
+  id: string;
+  name: string;
+  display_name: string;
+  description: string;
+  category: string;
+  version: string;
+  source: string;
+  readable_path: string;
+  enabled: boolean;
+  tags: string[];
+}
+
+export interface McpServerItem {
+  name: string;
+  transport: 'http' | 'stdio';
+  url: string;
+  command: string;
+  args: string[];
+  headers: Record<string, string>;
+  env: Record<string, string>;
+  enabled: boolean;
+  description: string;
+}
+
+export interface HermesParamItem {
+  key: string;
+  hermes_key: string;
+  group: string;
+  label: string;
+  type: 'text' | 'number' | 'bool' | 'select';
+  value: string | number | boolean;
+  default: string | number | boolean;
+  options: string[];
+  source: 'hermes' | 'default';
+}
+
+export interface HermesStatus {
+  available: boolean;
+  gateway_ok: boolean;
+  cli_ok: boolean;
+  config_file_exists: boolean;
+  endpoint: string;
+  container: string;
+  version: string;
+  detail: string;
+  skills: string;
+  mcp: string;
+  memory_status: string;
+}

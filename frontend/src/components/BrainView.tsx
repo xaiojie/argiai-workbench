@@ -1,0 +1,549 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronRight,
+  Download,
+  FilePlus,
+  FileText,
+  Folder,
+  FolderPlus,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { api, downloadFileUrl } from '../lib/api';
+import type { FileItem, MemoryItem } from '../types/api';
+
+export const BrainView: React.FC = () => {
+  const [subTab, setSubTab] = useState<'files' | 'memory'>('files');
+
+  // Files state
+  const [cwd, setCwd] = useState('');
+  const [files, setFiles] = useState<FileItem[]>([]);
+  const [activeFile, setActiveFile] = useState<{ path: string; content: string; dirty: boolean } | null>(null);
+  const [fileQuery, setFileQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Array<{ path: string; name: string; snippet: string }> | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Memory state
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [memFilter, setMemFilter] = useState('');
+  const [memQuery, setMemQuery] = useState('');
+  const [newMemContent, setNewMemContent] = useState('');
+  const [newMemScope, setNewMemScope] = useState('personal');
+  const [editingMemId, setEditingMemId] = useState('');
+  const [editingMemText, setEditingMemText] = useState('');
+
+  const [notice, setNotice] = useState('');
+
+  const loadFiles = async (dir = cwd) => {
+    try {
+      const res = await api.listFiles(dir);
+      setFiles(res.items);
+      setCwd(res.path);
+      setSearchResults(null);
+    } catch (err: any) {
+      setNotice(err?.message || '读取目录失败');
+    }
+  };
+
+  const loadMemories = async () => {
+    try {
+      const res = await api.listMemories(memFilter, memQuery);
+      setMemories(res.items);
+    } catch (err: any) {
+      setNotice(err?.message || '读取记忆失败');
+    }
+  };
+
+  useEffect(() => {
+    loadFiles('');
+  }, []);
+
+  useEffect(() => {
+    if (subTab === 'memory') loadMemories();
+  }, [subTab, memFilter]);
+
+  const openFile = async (path: string) => {
+    try {
+      const res = await api.readFile(path);
+      setActiveFile({ path: res.path, content: res.content, dirty: false });
+    } catch (err: any) {
+      setNotice(err?.message || '读取文件失败');
+    }
+  };
+
+  const saveFile = async () => {
+    if (!activeFile) return;
+    try {
+      await api.writeFile(activeFile.path, activeFile.content);
+      setActiveFile({ ...activeFile, dirty: false });
+      setNotice(`已保存 ${activeFile.path}`);
+      loadFiles(cwd);
+    } catch (err: any) {
+      setNotice(err?.message || '保存失败');
+    }
+  };
+
+  const handleNewFile = async () => {
+    const name = window.prompt('请输入新建文件名（例如 notes.md）：');
+    if (!name || !name.trim()) return;
+    const rel = cwd ? `${cwd}/${name.trim()}` : name.trim();
+    try {
+      await api.writeFile(rel, '');
+      await loadFiles(cwd);
+      await openFile(rel);
+    } catch (err: any) {
+      setNotice(err?.message || '创建文件失败');
+    }
+  };
+
+  const handleNewDir = async () => {
+    const name = window.prompt('请输入新建目录名：');
+    if (!name || !name.trim()) return;
+    const rel = cwd ? `${cwd}/${name.trim()}` : name.trim();
+    try {
+      await api.mkdir(rel);
+      await loadFiles(cwd);
+    } catch (err: any) {
+      setNotice(err?.message || '创建目录失败');
+    }
+  };
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const res = await api.uploadFile(file, cwd);
+      setNotice(`已上传 ${res.file.path}`);
+      await loadFiles(cwd);
+    } catch (err: any) {
+      setNotice(err?.message || '上传失败');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteFile = async (path: string) => {
+    if (!window.confirm(`确认删除工作区中的「${path}」？此操作不可恢复。`)) return;
+    try {
+      await api.deleteFile(path);
+      if (activeFile?.path === path) setActiveFile(null);
+      await loadFiles(cwd);
+      setNotice(`已删除 ${path}`);
+    } catch (err: any) {
+      setNotice(err?.message || '删除失败');
+    }
+  };
+
+  const handleSearchFiles = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fileQuery.trim()) {
+      setSearchResults(null);
+      return;
+    }
+    try {
+      const res = await api.searchFiles(fileQuery.trim());
+      setSearchResults(res.items);
+    } catch (err: any) {
+      setNotice(err?.message || '搜索失败');
+    }
+  };
+
+  const handleCreateMemory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMemContent.trim()) return;
+    try {
+      await api.createMemory(newMemContent.trim(), newMemScope, false);
+      setNewMemContent('');
+      await loadMemories();
+      setNotice('长期记忆已保存，新会话将自动召回');
+    } catch (err: any) {
+      setNotice(err?.message || '新增记忆失败');
+    }
+  };
+
+  const breadcrumbs = cwd ? cwd.split('/') : [];
+
+  return (
+    <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
+      {/* Header */}
+      <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <h2 className="text-sm font-semibold text-ink">第二大脑</h2>
+          <div className="flex items-center bg-panel border border-line rounded-xl p-0.5 text-xs">
+            <button
+              onClick={() => setSubTab('files')}
+              className={`px-3 py-1 rounded-lg transition cursor-pointer ${
+                subTab === 'files' ? 'bg-surface text-ink font-medium shadow-2xs' : 'text-muted hover:text-ink'
+              }`}
+            >
+              工作区文件
+            </button>
+            <button
+              onClick={() => setSubTab('memory')}
+              className={`px-3 py-1 rounded-lg transition cursor-pointer ${
+                subTab === 'memory' ? 'bg-surface text-ink font-medium shadow-2xs' : 'text-muted hover:text-ink'
+              }`}
+            >
+              长期记忆
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {notice && (
+        <div className="px-6 py-2 bg-subtle border-b border-line flex items-center justify-between text-xs text-ink">
+          <span>{notice}</span>
+          <button onClick={() => setNotice('')} className="text-muted hover:text-ink cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {subTab === 'files' ? (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* File Explorer Left */}
+          <div className="w-full md:w-80 border-r border-line flex flex-col bg-panel/40 shrink-0">
+            <div className="p-3 border-b border-line space-y-2">
+              <div className="flex items-center gap-1.5">
+                <input ref={fileInputRef} type="file" className="hidden" onChange={handleUpload} />
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  上传
+                </button>
+                <button
+                  onClick={handleNewFile}
+                  className="p-1.5 rounded-lg border border-line bg-surface text-ink hover:bg-subtle cursor-pointer"
+                  title="新建文件"
+                >
+                  <FilePlus className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={handleNewDir}
+                  className="p-1.5 rounded-lg border border-line bg-surface text-ink hover:bg-subtle cursor-pointer"
+                  title="新建文件夹"
+                >
+                  <FolderPlus className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSearchFiles} className="relative">
+                <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  value={fileQuery}
+                  onChange={(e) => setFileQuery(e.target.value)}
+                  placeholder="搜索文件名或内容..."
+                  className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-surface border border-line rounded-lg text-ink focus:outline-none"
+                />
+              </form>
+              {/* Breadcrumbs */}
+              <div className="flex items-center flex-wrap gap-1 text-[11px] text-muted">
+                <button onClick={() => loadFiles('')} className="hover:text-ink cursor-pointer">
+                  workspace
+                </button>
+                {breadcrumbs.map((part, idx) => {
+                  const full = breadcrumbs.slice(0, idx + 1).join('/');
+                  return (
+                    <React.Fragment key={full}>
+                      <ChevronRight className="w-3 h-3" />
+                      <button onClick={() => loadFiles(full)} className="hover:text-ink cursor-pointer">
+                        {part}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {searchResults ? (
+                <>
+                  <div className="px-2 py-1 flex items-center justify-between text-[11px] text-muted">
+                    <span>搜索结果（{searchResults.length}）</span>
+                    <button onClick={() => setSearchResults(null)} className="underline cursor-pointer">
+                      清除
+                    </button>
+                  </div>
+                  {searchResults.map((item) => (
+                    <div
+                      key={item.path}
+                      onClick={() => openFile(item.path)}
+                      className="p-2 rounded-lg hover:bg-subtle cursor-pointer"
+                    >
+                      <div className="text-xs font-medium text-ink truncate">{item.path}</div>
+                      {item.snippet && <div className="text-[11px] text-muted truncate mt-0.5">{item.snippet}</div>}
+                    </div>
+                  ))}
+                </>
+              ) : files.length === 0 ? (
+                <div className="py-10 text-center text-xs text-muted">目录为空，点击上方上传或新建文件</div>
+              ) : (
+                files.map((item) => (
+                  <div
+                    key={item.path}
+                    onClick={() => (item.is_dir ? loadFiles(item.path) : openFile(item.path))}
+                    className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs cursor-pointer transition ${
+                      activeFile?.path === item.path ? 'bg-surface border border-line font-medium text-ink' : 'hover:bg-subtle/70 text-ink'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {item.is_dir ? (
+                        <Folder className="w-4 h-4 text-amber-500 shrink-0" />
+                      ) : (
+                        <FileText className="w-4 h-4 text-muted shrink-0" />
+                      )}
+                      <span className="truncate">{item.name}</span>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteFile(item.path);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded text-muted hover:text-red-500 cursor-pointer"
+                      title="删除"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* File Editor Right */}
+          <div className="hidden md:flex flex-1 flex-col min-w-0">
+            {!activeFile ? (
+              <div className="flex-1 flex items-center justify-center text-xs text-muted">
+                选择左侧工作区文件进行在线预览或编辑，对话中可通过 `@文件` 直接引用
+              </div>
+            ) : (
+              <>
+                <div className="h-12 px-4 border-b border-line flex items-center justify-between bg-panel/40 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs font-mono text-ink truncate">{activeFile.path}</span>
+                    {activeFile.dirty && <span className="text-[10px] text-amber-600">未保存</span>}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={downloadFileUrl(activeFile.path)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line text-xs text-muted hover:text-ink"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      下载
+                    </a>
+                    <button
+                      onClick={saveFile}
+                      disabled={!activeFile.dirty}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-accent text-surface text-xs font-medium disabled:opacity-40 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      保存
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  value={activeFile.content}
+                  onChange={(e) => setActiveFile({ ...activeFile, content: e.target.value, dirty: true })}
+                  className="flex-1 w-full p-5 bg-surface text-xs font-mono text-ink leading-relaxed focus:outline-none resize-none"
+                  spellCheck={false}
+                />
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* Long-Term Memory Manager */
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
+          <div className="max-w-3xl mx-auto space-y-5">
+            <form onSubmit={handleCreateMemory} className="bg-panel border border-line rounded-2xl p-4 space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                <Sparkles className="w-4 h-4" />
+                写入长期记忆 / 偏好（新会话自动召回）
+              </div>
+              <textarea
+                rows={2}
+                value={newMemContent}
+                onChange={(e) => setNewMemContent(e.target.value)}
+                placeholder="例如：输出方案时优先给出结论与风险清单；默认使用中文与 Markdown 表格..."
+                className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-xl text-ink focus:outline-none"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={newMemScope}
+                  onChange={(e) => setNewMemScope(e.target.value)}
+                  className="px-3 py-1.5 text-xs bg-surface border border-line rounded-lg text-ink"
+                >
+                  <option value="personal">个人偏好 (personal)</option>
+                  <option value="workspace">工作区事实 (workspace)</option>
+                  <option value="preference">输出习惯 (preference)</option>
+                </select>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  保存记忆
+                </button>
+              </div>
+            </form>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs">
+                {[
+                  { id: '', label: '全部' },
+                  { id: 'adopted', label: '已生效' },
+                  { id: 'cand', label: '候选' },
+                  { id: 'revoked', label: '已撤销' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setMemFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                      memFilter === f.id ? 'bg-accent text-surface border-accent' : 'bg-surface border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={memQuery}
+                  onChange={(e) => setMemQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && loadMemories()}
+                  placeholder="检索记忆关键词..."
+                  className="px-3 py-1 text-xs bg-panel border border-line rounded-lg text-ink"
+                />
+                <button onClick={loadMemories} className="px-2.5 py-1 rounded-lg border border-line text-xs text-ink cursor-pointer">
+                  搜索
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {memories.length === 0 ? (
+                <div className="py-12 text-center text-xs text-muted border border-dashed border-line rounded-2xl">
+                  暂无记忆条目，在上方写入后即可跨会话生效
+                </div>
+              ) : (
+                memories.map((m) => (
+                  <div key={m.id} className="p-4 rounded-2xl bg-panel/60 border border-line space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-surface border border-line font-mono text-muted">{m.scope}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-medium ${
+                            m.state === 'adopted'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : m.state === 'cand'
+                                ? 'bg-blue-500/15 text-blue-600'
+                                : 'bg-subtle text-muted'
+                          }`}
+                        >
+                          {m.state === 'adopted' ? '已生效' : m.state === 'cand' ? '候选' : '已撤销'}
+                        </span>
+                      </div>
+                      <span className="text-muted font-mono">{m.updated_at}</span>
+                    </div>
+
+                    {editingMemId === m.id ? (
+                      <div className="space-y-2">
+                        <textarea
+                          rows={2}
+                          value={editingMemText}
+                          onChange={(e) => setEditingMemText(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button onClick={() => setEditingMemId('')} className="px-2.5 py-1 text-xs text-muted cursor-pointer">
+                            取消
+                          </button>
+                          <button
+                            onClick={async () => {
+                              await api.updateMemory(m.id, { content: editingMemText });
+                              setEditingMemId('');
+                              loadMemories();
+                            }}
+                            className="px-3 py-1 rounded-lg bg-accent text-surface text-xs cursor-pointer"
+                          >
+                            保存修改
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-sm text-ink whitespace-pre-wrap leading-relaxed">{m.content}</div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1 text-xs">
+                      <button
+                        onClick={() => {
+                          setEditingMemId(m.id);
+                          setEditingMemText(m.content);
+                        }}
+                        className="text-muted hover:text-ink cursor-pointer"
+                      >
+                        编辑
+                      </button>
+                      {m.state === 'cand' && (
+                        <button
+                          onClick={async () => {
+                            await api.adoptMemory(m.id);
+                            loadMemories();
+                          }}
+                          className="inline-flex items-center gap-1 text-emerald-600 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          采纳
+                        </button>
+                      )}
+                      {m.state === 'adopted' && (
+                        <button
+                          onClick={async () => {
+                            await api.revokeMemory(m.id);
+                            loadMemories();
+                          }}
+                          className="text-amber-600 cursor-pointer"
+                        >
+                          撤销
+                        </button>
+                      )}
+                      {m.state === 'revoked' && (
+                        <button
+                          onClick={async () => {
+                            await api.restoreMemory(m.id);
+                            loadMemories();
+                          }}
+                          className="inline-flex items-center gap-1 text-blue-600 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          恢复
+                        </button>
+                      )}
+                      <button
+                        onClick={async () => {
+                          await api.deleteMemory(m.id);
+                          loadMemories();
+                        }}
+                        className="text-muted hover:text-red-500 cursor-pointer"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

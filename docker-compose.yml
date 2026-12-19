@@ -1,0 +1,77 @@
+# ==============================================================================
+# ArgiAI 一期 MVP 一键 Docker Compose 编排（Hermes + FastAPI 后端 + React/PWA 前端）
+# 使用方式：
+#   cp .env.example .env
+#   docker compose up -d --build
+# 访问地址：http://127.0.0.1:${ARGI_WEB_PORT:-5180}
+# ==============================================================================
+
+services:
+  hermes:
+    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:latest}
+    container_name: ${HERMES_CONTAINER:-argiai-hermes}
+    restart: unless-stopped
+    command: ["gateway", "run", "--no-supervise", "-v"]
+    environment:
+      HERMES_HOME: /opt/data
+      API_SERVER_KEY: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
+      API_SERVER_PORT: "8642"
+      API_SERVER_HOST: "0.0.0.0"
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: https://api.deepseek.com/v1
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:${HERMES_PORT:-8642}:8642"
+    volumes:
+      - ./var/hermes:/opt/data
+      - ./workspace:/workspace
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: argiai-backend:1.0.0-mvp
+    container_name: argiai-backend
+    restart: unless-stopped
+    depends_on:
+      - hermes
+    environment:
+      ARGI_ENV: production
+      ARGI_AUTH: ${ARGI_AUTH:-on}
+      ARGI_ADMIN_USER: ${ARGI_ADMIN_USER:-owner}
+      ARGI_ADMIN_PASSWORD: ${ARGI_ADMIN_PASSWORD:-argiai-local}
+      ARGI_AUTH_SECRET: ${ARGI_AUTH_SECRET:-change-me-to-a-strong-random-secret}
+      ARGI_TOKEN_TTL_HOURS: ${ARGI_TOKEN_TTL_HOURS:-24}
+      ARGI_DB: /app/var/argiai.db
+      ARGI_WORKSPACE: /app/workspace
+      ARGI_HERMES_DATA: /app/var/hermes
+      HERMES_URL: http://hermes:8642
+      HERMES_BEARER: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
+      HERMES_CONTAINER: ${HERMES_CONTAINER:-argiai-hermes}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      MOONSHOT_API_KEY: ${MOONSHOT_API_KEY:-}
+      SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY:-}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:${ARGI_PORT:-4182}:4182"
+    volumes:
+      - ./var:/app/var
+      - ./workspace:/app/workspace
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: argiai-frontend:1.0.0-mvp
+    container_name: argiai-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${ARGI_WEB_PORT:-5180}:80"

@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --color-surface: var(--bg-surface);
+  --color-panel: var(--bg-panel);
+  --color-subtle: var(--bg-subtle);
+  --color-ink: var(--text-ink);
+  --color-muted: var(--text-muted);
+  --color-line: var(--border-line);
+  --color-accent: var(--brand-accent);
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --bg-surface: #ffffff;
+  --bg-panel: #f7f8fa;
+  --bg-subtle: #eff1f5;
+  --text-ink: #111827;
+  --text-muted: #6b7280;
+  --border-line: #e5e7eb;
+  --brand-accent: #111827;
+}
+
+.dark {
+  --bg-surface: #0d1117;
+  --bg-panel: #131820;
+  --bg-subtle: #1c222d;
+  --text-ink: #f3f4f6;
+  --text-muted: #9ca3af;
+  --border-line: #272f3d;
+  --brand-accent: #f3f4f6;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(156, 163, 175, 0.55);
+}

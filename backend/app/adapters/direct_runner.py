@@ -1,0 +1,468 @@
+"""直连 OpenAI 兼容中转站多步执行器（无 Hermes 容器时的真实备选引擎）。
+
+完整实现：
+- 真 SSE 流式思考过程（reasoning）与回复内容（delta）
+- 内置工作区工具（list_dir / read_text_file / search_files / write_file / delete_file）+ 已连接 MCP 工具
+- ThinPolicy 权限校验 + 真实高危确认门挂起审批（批准放行 / 拒绝中止并留痕）
+- 自动产出物落盘与四段审计回执
+"""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from app.core.runtime import RunContext, RunRequest
+from app.store.sqlite_store import utcnow
+
+BUILTIN_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_dir",
+            "description": "列出工作区指定目录下的文件和子目录（只读）。",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "相对工作区的路径，留空表示根目录"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_text_file",
+            "description": "读取工作区中的文本文件内容（只读）。",
+            "parameters": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {"path": {"type": "string", "description": "文件相对路径"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_files",
+            "description": "按关键词搜索工作区文件名和文本内容（只读）。",
+            "parameters": {
+                "type": "object",
+                "required": ["q"],
+                "properties": {"q": {"type": "string", "description": "搜索关键词"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "在工作区新建或更新文本文件。覆写已有文件将触发人工安全确认门。",
+            "parameters": {
+                "type": "object",
+                "required": ["path", "content"],
+                "properties": {
+                    "path": {"type": "string", "description": "目标文件相对路径"},
+                    "content": {"type": "string", "description": "完整文本内容"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_file",
+            "description": "删除工作区中的指定文件或目录（高危操作，必须经过人工确认门审批）。",
+            "parameters": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {"path": {"type": "string", "description": "要删除的相对路径"}},
+            },
+        },
+    },
+]
+
+
+class DirectAgentRunner:
+    name = "direct"
+
+    def __init__(
+        self,
+        *,
+        model_client,
+        store,
+        receipts,
+        files,
+        memory,
+        skills,
+        mcp,
+        policy,
+        max_steps: int = 8,
+    ):
+        self.model = model_client
+        self.store = store
+        self.receipts = receipts
+        self.files = files
+        self.memory = memory
+        self.skills = skills
+        self.mcp = mcp
+        self.policy = policy
+        self.max_steps = max(2, int(max_steps))
+
+    def _build_system_prompt(self, req: RunRequest) -> str:
+        parts = [
+            req.system.strip()
+            or "你是 ArgiAI 工作台助理。请基于工作区真实文件与工具结果作答，不编造不存在的数据。需要读写文件或调用外部工具时直接使用函数工具。"
+        ]
+        mem_ctx = self.memory.prompt_context() if self.memory else ""
+        if mem_ctx:
+            parts.append(mem_ctx)
+        skill_ctx = self.skills.prompt_context() if self.skills else ""
+        if skill_ctx:
+            parts.append(skill_ctx)
+        if req.file_refs and self.files:
+            blocks = ["【本轮引用的工作区文件】"]
+            for rel in req.file_refs[:6]:
+                try:
+                    f = self.files.read_text(rel)
+                    blocks.append(f"--- 文件: {rel} ---\n{f['content'][:8000]}")
+                except Exception as exc:
+                    blocks.append(f"--- 文件: {rel}（读取失败: {exc}）---")
+            parts.append("\n".join(blocks))
+        return "\n\n".join(parts)
+
+    def _available_tools(self) -> list[dict[str, Any]]:
+        tools = list(BUILTIN_TOOL_SCHEMAS)
+        if self.mcp:
+            for mt in self.mcp.list_tools():
+                tools.append({
+                    "type": "function",
+                    "function": {
+                        "name": mt["name"],
+                        "description": mt["description"],
+                        "parameters": mt["schema"] or {"type": "object", "properties": {}},
+                    },
+                })
+        return tools
+
+    def _execute_tool(self, tool_name: str, args: dict[str, Any], ctx: RunContext) -> tuple[bool, Any, str | None]:
+        # 1. 权限矩阵校验
+        authz = self.policy.authorize(ctx.subject, "tool.invoke", tool_name)
+        if not authz.allowed:
+            return False, None, f"权限被拒绝：{authz.reason}"
+
+        # 2. 安全确认门高危风险判定
+        file_exists = False
+        if tool_name == "write_file" and args.get("path"):
+            file_exists = self.files.exists(str(args["path"]))
+        risk = self.policy.assess_tool_risk(tool_name, args, file_exists=file_exists)
+        if risk.requires_approval:
+            if ctx.approvals is None:
+                return False, None, "高危操作被拦截：当前未启用审批协调器"
+            decision = ctx.approvals.request_and_wait(
+                ctx=ctx,
+                action=risk.action,
+                tool_name=tool_name,
+                title=risk.title,
+                reason=risk.reason,
+                args=args,
+                risk_level=risk.risk_level,
+            )
+            if not decision.get("approved"):
+                return False, None, f"人工审批拒绝了该高危操作（status={decision.get('status')}）"
+
+        # 3. 真正执行工具
+        try:
+            if tool_name == "list_dir":
+                return True, self.files.list(str(args.get("path") or "")), None
+            if tool_name == "read_text_file":
+                return True, self.files.read_text(str(args.get("path") or "")), None
+            if tool_name == "search_files":
+                return True, self.files.search(str(args.get("q") or "")), None
+            if tool_name == "write_file":
+                rel = str(args.get("path") or "")
+                content = str(args.get("content") or "")
+                meta = self.files.write_bytes(rel, content.encode("utf-8"))
+                return True, meta, None
+            if tool_name == "delete_file":
+                return True, self.files.delete(str(args.get("path") or "")), None
+            if tool_name.startswith("mcp_") and self.mcp:
+                return self.mcp.invoke(tool_name, args)
+            return False, None, f"未知工具：{tool_name}"
+        except Exception as exc:
+            return False, None, str(exc)[:300]
+
+    def run(self, req: RunRequest, ctx: RunContext):
+        t0 = time.time()
+        self.store.update_run(ctx.run_id, {"status": "running"})
+        self.store.add_message(
+            session_id=req.session_id,
+            task_id=req.task_id,
+            run_id=ctx.run_id,
+            role="user",
+            content=req.prompt,
+            refs=req.file_refs,
+        )
+        yield self.receipts.emit(
+            run_id=ctx.run_id,
+            session_id=req.session_id,
+            task_id=req.task_id,
+            event_type="message",
+            actor=ctx.subject,
+            payload={"role": "user", "text": req.prompt, "refs": req.file_refs},
+        )
+
+        decision = self.policy.authorize(ctx.subject, "model.complete", "direct")
+        yield self.receipts.emit(
+            run_id=ctx.run_id,
+            session_id=req.session_id,
+            task_id=req.task_id,
+            event_type="authz",
+            actor="governance",
+            payload={
+                "subject": ctx.subject,
+                "action": "agent.run",
+                "resource": "direct",
+                "allowed": bool(decision.allowed),
+                "reason": decision.reason or "THIN_POLICY_ALLOWED",
+            },
+        )
+        if not decision.allowed:
+            self.store.update_run(ctx.run_id, {"status": "rejected", "ended_at": utcnow(), "error": "AUTH_FORBIDDEN"})
+            yield self.receipts.emit(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                event_type="receipt",
+                payload={"status": "rejected", "artifacts": [], "ms": int((time.time() - t0) * 1000), "runner": self.name},
+            )
+            return
+
+        if not self.model or not self.model.base_url:
+            err_msg = "尚未配置可用的大模型 API Key 或中转站地址，请前往「能力与配置 → 模型与中转站」完成配置并测试连通性。"
+            self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": err_msg})
+            self.store.add_message(
+                session_id=req.session_id,
+                task_id=req.task_id,
+                run_id=ctx.run_id,
+                role="assistant",
+                content=f"⚠️ {err_msg}",
+            )
+            yield self.receipts.emit(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                event_type="receipt",
+                payload={"status": "failed", "artifacts": [], "ms": int((time.time() - t0) * 1000), "runner": self.name, "error": err_msg},
+            )
+            return
+
+        messages: list[dict[str, Any]] = [{"role": "system", "content": self._build_system_prompt(req)}]
+        for h in req.history[-16:]:
+            if h.get("role") in ("user", "assistant") and h.get("content"):
+                messages.append({"role": h["role"], "content": h["content"]})
+        messages.append({"role": "user", "content": req.prompt})
+
+        tools = self._available_tools()
+        all_text: list[str] = []
+        all_reasoning: list[str] = []
+        tool_log: list[dict[str, Any]] = []
+        model_used = self.model.default_model
+
+        for step in range(1, self.max_steps + 1):
+            if ctx.cancelled():
+                break
+            step_text: list[str] = []
+            step_reasoning: list[str] = []
+            pending_calls: list[dict[str, Any]] = []
+
+            try:
+                for chunk in self.model.stream_chat(messages, tools=tools):
+                    if ctx.cancelled():
+                        break
+                    ctype = chunk["type"]
+                    if ctype == "reasoning":
+                        step_reasoning.append(chunk["text"])
+                        all_reasoning.append(chunk["text"])
+                        yield self.receipts.emit(
+                            run_id=ctx.run_id,
+                            session_id=req.session_id,
+                            task_id=req.task_id,
+                            event_type="reasoning",
+                            payload={"text": chunk["text"], "step": step},
+                        )
+                    elif ctype == "content":
+                        step_text.append(chunk["text"])
+                        all_text.append(chunk["text"])
+                        yield self.receipts.emit(
+                            run_id=ctx.run_id,
+                            session_id=req.session_id,
+                            task_id=req.task_id,
+                            event_type="delta",
+                            payload={"text": chunk["text"], "step": step},
+                        )
+                    elif ctype == "tool_calls":
+                        pending_calls = chunk["tool_calls"]
+            except Exception as exc:
+                err_msg = str(exc)[:260]
+                self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": err_msg})
+                self.store.add_message(
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    run_id=ctx.run_id,
+                    role="assistant",
+                    content=f"⚠️ 执行失败：{err_msg}",
+                )
+                yield self.receipts.emit(
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    event_type="receipt",
+                    payload={"status": "failed", "artifacts": [], "ms": int((time.time() - t0) * 1000), "model": model_used, "runner": self.name, "error": err_msg},
+                )
+                return
+
+            if ctx.cancelled():
+                break
+
+            if not pending_calls:
+                break
+
+            assistant_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": "".join(step_text) or None,
+                "tool_calls": [
+                    {
+                        "id": tc["id"],
+                        "type": "function",
+                        "function": {
+                            "name": tc["name"],
+                            "arguments": json.dumps(tc["arguments"], ensure_ascii=False),
+                        },
+                    }
+                    for tc in pending_calls
+                ],
+            }
+            messages.append(assistant_msg)
+
+            for tc in pending_calls:
+                if ctx.cancelled():
+                    break
+                tname = tc["name"]
+                targs = tc["arguments"]
+                tool_log.append({"tool": tname, "phase": "started", "ok": True})
+                yield self.receipts.emit(
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    event_type="tool",
+                    payload={
+                        "tool": tname,
+                        "phase": "started",
+                        "ok": True,
+                        "step": len(tool_log),
+                        "args": targs,
+                    },
+                )
+                ok, val, err_text = self._execute_tool(tname, targs, ctx)
+                preview_raw = json.dumps(val, ensure_ascii=False) if ok else (err_text or "failed")
+                tool_log.append({"tool": tname, "phase": "completed", "ok": ok})
+                yield self.receipts.emit(
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    event_type="tool",
+                    payload={
+                        "tool": tname,
+                        "phase": "completed",
+                        "ok": ok,
+                        "step": len(tool_log),
+                        "preview": preview_raw[:500],
+                    },
+                )
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc["id"],
+                    "content": preview_raw[:6000],
+                })
+
+        if ctx.cancelled():
+            self.store.update_run(ctx.run_id, {"status": "stopped", "ended_at": utcnow(), "error": "CANCELLED"})
+            yield self.receipts.emit(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                event_type="receipt",
+                payload={"status": "stopped", "artifacts": [], "ms": int((time.time() - t0) * 1000), "model": model_used, "runner": self.name},
+            )
+            return
+
+        final_text = "".join(all_text).strip() or "已完成执行。"
+        final_reasoning = "".join(all_reasoning).strip()
+        self.store.add_message(
+            session_id=req.session_id,
+            task_id=req.task_id,
+            run_id=ctx.run_id,
+            role="assistant",
+            content=final_text,
+            reasoning=final_reasoning,
+        )
+        self.store.update_run(ctx.run_id, {"status": "succeeded", "model": model_used, "ended_at": utcnow()})
+
+        artifact = self._save_artifact(req, ctx, model_used, final_text, tool_log)
+        yield self.receipts.emit(
+            run_id=ctx.run_id,
+            session_id=req.session_id,
+            task_id=req.task_id,
+            event_type="receipt",
+            payload={
+                "status": "succeeded",
+                "artifacts": [artifact] if artifact else [],
+                "ms": int((time.time() - t0) * 1000),
+                "model": model_used,
+                "runner": self.name,
+            },
+        )
+
+    def _save_artifact(self, req: RunRequest, ctx: RunContext, model: str, text: str, tool_log: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not self.files:
+            return None
+        rel_path = f"runs/{ctx.run_id}.md"
+        lines = [
+            f"# {req.prompt[:60]}",
+            "",
+            f"- Run ID: `{ctx.run_id}`",
+            f"- 引擎: `direct` (OpenAI 兼容直连多步代理)",
+            f"- 模型: `{model}`",
+            "",
+            "## 执行结果",
+            "",
+            text,
+            "",
+        ]
+        if tool_log:
+            lines.append("## 工具轨迹")
+            lines.append("")
+            for i, t in enumerate(tool_log, 1):
+                lines.append(f"{i}. `{t['tool']}` ({t['phase']}) - {'成功' if t['ok'] else '失败'}")
+            lines.append("")
+        try:
+            meta = self.files.write_bytes(rel_path, "\n".join(lines).encode("utf-8"))
+            return self.store.add_artifact(
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                name=meta["name"],
+                path=meta["path"],
+                mime="text/markdown",
+                size=meta["size"],
+            )
+        except Exception:
+            return None
+
+    def health(self) -> dict[str, Any]:
+        configured = bool(self.model and self.model.base_url and (self.model.api_key or "127.0.0.1" in self.model.base_url or "localhost" in self.model.base_url))
+        return {
+            "name": self.name,
+            "ok": configured,
+            "detail": f"{self.model.default_model} @ {self.model.base_url}" if configured else "未配置模型中转站 API Key",
+            "ms": 0.0,
+        }

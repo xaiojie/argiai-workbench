@@ -1,0 +1,72 @@
+# 模型通道与 OpenAI 兼容中转站预设
+# 所有通道均使用标准 OpenAI /chat/completions 协议，可在页面实时配置并测试连通性。
+providers:
+  - id: deepseek
+    name: DeepSeek 官方
+    base_url: https://api.deepseek.com/v1
+    env_key: DEEPSEEK_API_KEY
+    note: 推荐主力模型，原生支持推理与多步工具调用
+    models:
+      default: deepseek-chat
+      reasoning: deepseek-reasoner
+      fast: deepseek-chat
+
+  - id: custom_relay
+    name: 自定义 OpenAI 中转站
+    base_url: https://api.openai.com/v1
+    env_key: OPENAI_API_KEY
+    note: 适配任意 OneAPI / NewAPI / OpenRouter 等 OpenAI 兼容中转站
+    models:
+      default: gpt-4o-mini
+      reasoning: gpt-4o
+      fast: gpt-4o-mini
+
+  - id: zhipu
+    name: 智谱 GLM
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    env_key: ZHIPU_API_KEY
+    note: 国内直连，支持 GLM-4 系列
+    models:
+      default: glm-4-plus
+      reasoning: glm-4-plus
+      fast: glm-4-flash
+
+  - id: dashscope
+    name: 阿里通义（DashScope）
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    env_key: DASHSCOPE_API_KEY
+    note: 阿里云百炼 OpenAI 兼容模式
+    models:
+      default: qwen-plus
+      reasoning: qwen-max
+      fast: qwen-turbo
+
+  - id: moonshot
+    name: 月之暗面 Kimi
+    base_url: https://api.moonshot.cn/v1
+    env_key: MOONSHOT_API_KEY
+    note: 长上下文文档处理表现稳定
+    models:
+      default: moonshot-v1-32k
+      reasoning: moonshot-v1-128k
+      fast: moonshot-v1-8k
+
+  - id: siliconflow
+    name: 硅基流动
+    base_url: https://api.siliconflow.cn/v1
+    env_key: SILICONFLOW_API_KEY
+    note: 多家开源模型统一托管通道
+    models:
+      default: deepseek-ai/DeepSeek-V3
+      reasoning: deepseek-ai/DeepSeek-R1
+      fast: Qwen/Qwen2.5-7B-Instruct
+
+  - id: ollama
+    name: 本机 Ollama
+    base_url: http://127.0.0.1:11434/v1
+    env_key: ""
+    note: 本机离线模型，无需 API Key
+    models:
+      default: qwen2.5:7b
+      reasoning: qwen2.5:14b
+      fast: qwen2.5:3b
