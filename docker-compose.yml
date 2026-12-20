@@ -1,16 +1,37 @@
 # ==============================================================================
 # ArgiAI 一期 MVP 一键 Docker Compose 编排（Hermes + FastAPI 后端 + React/PWA 前端）
 # 使用方式：
-#   cp .env.example .env
-#   docker compose up -d --build
+#   bash deploy.sh
+# 或手动：
+#   cp .env.example .env && docker compose up -d --build
 # 访问地址：http://127.0.0.1:${ARGI_WEB_PORT:-5180}
 # ==============================================================================
 
 services:
+  hermes-init:
+    image: alpine:3.20
+    container_name: argiai-hermes-init
+    restart: "no"
+    command: ["sh", "/init-config.sh"]
+    environment:
+      HERMES_HOME: /opt/data
+      API_SERVER_KEY: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
+      API_SERVER_PORT: "8642"
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+    volumes:
+      - ./ops/hermes/init-config.sh:/init-config.sh:ro
+      - ./var/hermes:/opt/data
+      - ./workspace:/workspace
+
   hermes:
     image: ${HERMES_IMAGE:-nousresearch/hermes-agent:latest}
     container_name: ${HERMES_CONTAINER:-argiai-hermes}
     restart: unless-stopped
+    depends_on:
+      hermes-init:
+        condition: service_completed_successfully
     command: ["gateway", "run", "--no-supervise", "-v"]
     environment:
       HERMES_HOME: /opt/data

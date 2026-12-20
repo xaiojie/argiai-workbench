@@ -56,6 +56,24 @@ class LocalFiles:
         entries = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
         return [self._meta(x) for x in entries if not x.name.startswith(".")]
 
+    def tree(self, q: str = "", limit: int = 300) -> list[dict[str, Any]]:
+        """递归列出工作区内所有非隐藏文件（供对话 @文件 补全使用）。"""
+        needle = q.strip().lower()
+        out: list[dict[str, Any]] = []
+        for p in sorted(self.root.rglob("*"), key=lambda x: x.as_posix().lower()):
+            if len(out) >= limit:
+                break
+            if p.is_dir():
+                continue
+            rel_parts = p.relative_to(self.root).parts
+            if any(part.startswith(".") for part in rel_parts):
+                continue
+            rel = p.relative_to(self.root).as_posix()
+            if needle and needle not in rel.lower():
+                continue
+            out.append(self._meta(p))
+        return out
+
     def read_bytes(self, path: str) -> bytes:
         p = self.resolve(path)
         if not p.exists() or p.is_dir():

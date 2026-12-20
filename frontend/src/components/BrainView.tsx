@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronRight,
   Download,
@@ -26,8 +27,10 @@ export const BrainView: React.FC = () => {
   const [cwd, setCwd] = useState('');
   const [files, setFiles] = useState<FileItem[]>([]);
   const [activeFile, setActiveFile] = useState<{ path: string; content: string; dirty: boolean } | null>(null);
+  const [mobileShowEditor, setMobileShowEditor] = useState(false);
   const [fileQuery, setFileQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Array<{ path: string; name: string; snippet: string }> | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Memory state
@@ -73,6 +76,7 @@ export const BrainView: React.FC = () => {
     try {
       const res = await api.readFile(path);
       setActiveFile({ path: res.path, content: res.content, dirty: false });
+      setMobileShowEditor(true);
     } catch (err: any) {
       setNotice(err?.message || '读取文件失败');
     }
@@ -115,25 +119,41 @@ export const BrainView: React.FC = () => {
     }
   };
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadBatch = async (fileList: File[]) => {
+    if (!fileList.length) return;
     try {
-      const res = await api.uploadFile(file, cwd);
-      setNotice(`已上传 ${res.file.path}`);
+      const names: string[] = [];
+      for (const f of fileList.slice(0, 10)) {
+        const res = await api.uploadFile(f, cwd);
+        names.push(res.file.path);
+      }
+      setNotice(`已上传 ${names.length} 个文件：${names.join(', ')}`);
       await loadFiles(cwd);
     } catch (err: any) {
       setNotice(err?.message || '上传失败');
-    } finally {
-      e.target.value = '';
     }
+  };
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    await uploadBatch(picked);
+    e.target.value = '';
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    await uploadBatch(Array.from(e.dataTransfer.files || []));
   };
 
   const handleDeleteFile = async (path: string) => {
     if (!window.confirm(`确认删除工作区中的「${path}」？此操作不可恢复。`)) return;
     try {
       await api.deleteFile(path);
-      if (activeFile?.path === path) setActiveFile(null);
+      if (activeFile?.path === path) {
+        setActiveFile(null);
+        setMobileShowEditor(false);
+      }
       await loadFiles(cwd);
       setNotice(`已删除 ${path}`);
     } catch (err: any) {
@@ -175,20 +195,21 @@ export const BrainView: React.FC = () => {
       {/* Header */}
       <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
+          <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
           <h2 className="text-sm font-semibold text-ink">第二大脑</h2>
-          <div className="flex items-center bg-panel border border-line rounded-xl p-0.5 text-xs">
+          <div className="flex items-center bg-panel border border-line rounded-full p-0.5 text-xs">
             <button
               onClick={() => setSubTab('files')}
-              className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                subTab === 'files' ? 'bg-surface text-ink font-medium shadow-2xs' : 'text-muted hover:text-ink'
+              className={`px-3.5 py-1 rounded-full transition cursor-pointer ${
+                subTab === 'files' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
               }`}
             >
               工作区文件
             </button>
             <button
               onClick={() => setSubTab('memory')}
-              className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                subTab === 'memory' ? 'bg-surface text-ink font-medium shadow-2xs' : 'text-muted hover:text-ink'
+              className={`px-3.5 py-1 rounded-full transition cursor-pointer ${
+                subTab === 'memory' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
               }`}
             >
               长期记忆
@@ -198,7 +219,7 @@ export const BrainView: React.FC = () => {
       </header>
 
       {notice && (
-        <div className="px-6 py-2 bg-subtle border-b border-line flex items-center justify-between text-xs text-ink">
+        <div className="px-6 py-2 bg-brand-soft/60 border-b border-brand/15 flex items-center justify-between text-xs text-ink">
           <span>{notice}</span>
           <button onClick={() => setNotice('')} className="text-muted hover:text-ink cursor-pointer">
             <X className="w-3.5 h-3.5" />
@@ -207,46 +228,66 @@ export const BrainView: React.FC = () => {
       )}
 
       {subTab === 'files' ? (
-        <div className="flex-1 flex min-h-0 overflow-hidden">
+        <div
+          className="flex-1 flex min-h-0 overflow-hidden relative"
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!dragging) setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setDragging(false);
+          }}
+          onDrop={handleDrop}
+        >
+          {dragging && (
+            <div className="absolute inset-0 z-30 bg-brand-soft/85 border-2 border-dashed border-brand m-3 rounded-3xl flex flex-col items-center justify-center gap-2 pointer-events-none">
+              <Upload className="w-8 h-8 text-brand" />
+              <div className="text-sm font-semibold text-ink">松开鼠标，上传文件到 workspace/{cwd || ''}</div>
+            </div>
+          )}
+
           {/* File Explorer Left */}
-          <div className="w-full md:w-80 border-r border-line flex flex-col bg-panel/40 shrink-0">
+          <div
+            className={`${
+              mobileShowEditor ? 'hidden md:flex' : 'flex'
+            } w-full md:w-80 border-r border-line flex-col bg-panel/40 shrink-0`}
+          >
             <div className="p-3 border-b border-line space-y-2">
               <div className="flex items-center gap-1.5">
-                <input ref={fileInputRef} type="file" className="hidden" onChange={handleUpload} />
+                <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleUpload} />
                 <button
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  上传
+                  上传 / 拖拽
                 </button>
                 <button
                   onClick={handleNewFile}
-                  className="p-1.5 rounded-lg border border-line bg-surface text-ink hover:bg-subtle cursor-pointer"
+                  className="p-1.5 rounded-full border border-line bg-surface text-ink hover:border-brand/40 cursor-pointer"
                   title="新建文件"
                 >
                   <FilePlus className="w-4 h-4" />
                 </button>
                 <button
                   onClick={handleNewDir}
-                  className="p-1.5 rounded-lg border border-line bg-surface text-ink hover:bg-subtle cursor-pointer"
+                  className="p-1.5 rounded-full border border-line bg-surface text-ink hover:border-brand/40 cursor-pointer"
                   title="新建文件夹"
                 >
                   <FolderPlus className="w-4 h-4" />
                 </button>
               </div>
               <form onSubmit={handleSearchFiles} className="relative">
-                <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   value={fileQuery}
                   onChange={(e) => setFileQuery(e.target.value)}
                   placeholder="搜索文件名或内容..."
-                  className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-surface border border-line rounded-lg text-ink focus:outline-none"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-surface border border-line rounded-full text-ink focus:outline-none focus:border-brand"
                 />
               </form>
-              {/* Breadcrumbs */}
               <div className="flex items-center flex-wrap gap-1 text-[11px] text-muted">
-                <button onClick={() => loadFiles('')} className="hover:text-ink cursor-pointer">
+                <button onClick={() => loadFiles('')} className="hover:text-brand cursor-pointer">
                   workspace
                 </button>
                 {breadcrumbs.map((part, idx) => {
@@ -254,7 +295,7 @@ export const BrainView: React.FC = () => {
                   return (
                     <React.Fragment key={full}>
                       <ChevronRight className="w-3 h-3" />
-                      <button onClick={() => loadFiles(full)} className="hover:text-ink cursor-pointer">
+                      <button onClick={() => loadFiles(full)} className="hover:text-brand cursor-pointer">
                         {part}
                       </button>
                     </React.Fragment>
@@ -268,30 +309,28 @@ export const BrainView: React.FC = () => {
                 <>
                   <div className="px-2 py-1 flex items-center justify-between text-[11px] text-muted">
                     <span>搜索结果（{searchResults.length}）</span>
-                    <button onClick={() => setSearchResults(null)} className="underline cursor-pointer">
+                    <button onClick={() => setSearchResults(null)} className="text-brand underline cursor-pointer">
                       清除
                     </button>
                   </div>
                   {searchResults.map((item) => (
-                    <div
-                      key={item.path}
-                      onClick={() => openFile(item.path)}
-                      className="p-2 rounded-lg hover:bg-subtle cursor-pointer"
-                    >
+                    <div key={item.path} onClick={() => openFile(item.path)} className="p-2 rounded-xl hover:bg-subtle cursor-pointer">
                       <div className="text-xs font-medium text-ink truncate">{item.path}</div>
                       {item.snippet && <div className="text-[11px] text-muted truncate mt-0.5">{item.snippet}</div>}
                     </div>
                   ))}
                 </>
               ) : files.length === 0 ? (
-                <div className="py-10 text-center text-xs text-muted">目录为空，点击上方上传或新建文件</div>
+                <div className="py-10 text-center text-xs text-muted">目录为空，可点击上方上传或直接拖拽文件进来</div>
               ) : (
                 files.map((item) => (
                   <div
                     key={item.path}
                     onClick={() => (item.is_dir ? loadFiles(item.path) : openFile(item.path))}
                     className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs cursor-pointer transition ${
-                      activeFile?.path === item.path ? 'bg-surface border border-line font-medium text-ink' : 'hover:bg-subtle/70 text-ink'
+                      activeFile?.path === item.path
+                        ? 'bg-brand-soft text-brand font-medium border border-brand/20'
+                        : 'hover:bg-subtle/70 text-ink border border-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -318,23 +357,30 @@ export const BrainView: React.FC = () => {
             </div>
           </div>
 
-          {/* File Editor Right */}
-          <div className="hidden md:flex flex-1 flex-col min-w-0">
+          {/* File Editor Right (Responsive on Mobile) */}
+          <div className={`${mobileShowEditor ? 'flex' : 'hidden md:flex'} flex-1 flex-col min-w-0`}>
             {!activeFile ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-muted">
-                选择左侧工作区文件进行在线预览或编辑，对话中可通过 `@文件` 直接引用
+              <div className="flex-1 flex items-center justify-center text-xs text-muted px-6 text-center">
+                选择左侧工作区文件进行在线预览或编辑，对话中键入 `@` 可直接引用任意目录文件
               </div>
             ) : (
               <>
-                <div className="h-12 px-4 border-b border-line flex items-center justify-between bg-panel/40 shrink-0">
+                <div className="h-12 px-4 border-b border-line flex items-center justify-between gap-2 bg-panel/40 shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      onClick={() => setMobileShowEditor(false)}
+                      className="md:hidden p-1 rounded-lg text-brand hover:bg-brand-soft cursor-pointer"
+                      aria-label="返回文件列表"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                    </button>
                     <span className="text-xs font-mono text-ink truncate">{activeFile.path}</span>
-                    {activeFile.dirty && <span className="text-[10px] text-amber-600">未保存</span>}
+                    {activeFile.dirty && <span className="text-[10px] text-amber-600 shrink-0">未保存</span>}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <a
                       href={downloadFileUrl(activeFile.path)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-line text-xs text-muted hover:text-ink"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-line text-xs text-muted hover:text-ink"
                     >
                       <Download className="w-3.5 h-3.5" />
                       下载
@@ -342,7 +388,7 @@ export const BrainView: React.FC = () => {
                     <button
                       onClick={saveFile}
                       disabled={!activeFile.dirty}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-accent text-surface text-xs font-medium disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-accent text-surface text-xs font-medium disabled:opacity-40 cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
                       保存
@@ -365,7 +411,7 @@ export const BrainView: React.FC = () => {
           <div className="max-w-3xl mx-auto space-y-5">
             <form onSubmit={handleCreateMemory} className="bg-panel border border-line rounded-2xl p-4 space-y-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4 text-brand" />
                 写入长期记忆 / 偏好（新会话自动召回）
               </div>
               <textarea
@@ -373,13 +419,13 @@ export const BrainView: React.FC = () => {
                 value={newMemContent}
                 onChange={(e) => setNewMemContent(e.target.value)}
                 placeholder="例如：输出方案时优先给出结论与风险清单；默认使用中文与 Markdown 表格..."
-                className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-xl text-ink focus:outline-none"
+                className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
               />
               <div className="flex items-center justify-between gap-2">
                 <select
                   value={newMemScope}
                   onChange={(e) => setNewMemScope(e.target.value)}
-                  className="px-3 py-1.5 text-xs bg-surface border border-line rounded-lg text-ink"
+                  className="px-3 py-1.5 text-xs bg-surface border border-line rounded-full text-ink"
                 >
                   <option value="personal">个人偏好 (personal)</option>
                   <option value="workspace">工作区事实 (workspace)</option>
@@ -387,7 +433,7 @@ export const BrainView: React.FC = () => {
                 </select>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   保存记忆
@@ -406,8 +452,10 @@ export const BrainView: React.FC = () => {
                   <button
                     key={f.id}
                     onClick={() => setMemFilter(f.id)}
-                    className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
-                      memFilter === f.id ? 'bg-accent text-surface border-accent' : 'bg-surface border-line text-muted hover:text-ink'
+                    className={`px-3 py-1 rounded-full border transition cursor-pointer ${
+                      memFilter === f.id
+                        ? 'bg-brand-soft text-brand border-brand/30 font-semibold'
+                        : 'bg-surface border-line text-muted hover:text-ink'
                     }`}
                   >
                     {f.label}
@@ -420,9 +468,9 @@ export const BrainView: React.FC = () => {
                   onChange={(e) => setMemQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && loadMemories()}
                   placeholder="检索记忆关键词..."
-                  className="px-3 py-1 text-xs bg-panel border border-line rounded-lg text-ink"
+                  className="px-3 py-1 text-xs bg-panel border border-line rounded-full text-ink focus:outline-none focus:border-brand"
                 />
-                <button onClick={loadMemories} className="px-2.5 py-1 rounded-lg border border-line text-xs text-ink cursor-pointer">
+                <button onClick={loadMemories} className="px-3 py-1 rounded-full border border-line text-xs text-ink cursor-pointer">
                   搜索
                 </button>
               </div>
@@ -438,13 +486,13 @@ export const BrainView: React.FC = () => {
                   <div key={m.id} className="p-4 rounded-2xl bg-panel/60 border border-line space-y-2.5">
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-surface border border-line font-mono text-muted">{m.scope}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-surface border border-line font-mono text-muted">{m.scope}</span>
                         <span
-                          className={`px-2 py-0.5 rounded-md font-medium ${
+                          className={`px-2 py-0.5 rounded-full font-medium ${
                             m.state === 'adopted'
                               ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                               : m.state === 'cand'
-                                ? 'bg-blue-500/15 text-blue-600'
+                                ? 'bg-brand-soft text-brand'
                                 : 'bg-subtle text-muted'
                           }`}
                         >
@@ -472,7 +520,7 @@ export const BrainView: React.FC = () => {
                               setEditingMemId('');
                               loadMemories();
                             }}
-                            className="px-3 py-1 rounded-lg bg-accent text-surface text-xs cursor-pointer"
+                            className="px-3.5 py-1 rounded-full bg-accent text-surface text-xs cursor-pointer"
                           >
                             保存修改
                           </button>
@@ -482,7 +530,7 @@ export const BrainView: React.FC = () => {
                       <div className="text-sm text-ink whitespace-pre-wrap leading-relaxed">{m.content}</div>
                     )}
 
-                    <div className="flex items-center justify-end gap-2 pt-1 text-xs">
+                    <div className="flex items-center justify-end gap-3 pt-1 text-xs">
                       <button
                         onClick={() => {
                           setEditingMemId(m.id);
@@ -521,7 +569,7 @@ export const BrainView: React.FC = () => {
                             await api.restoreMemory(m.id);
                             loadMemories();
                           }}
-                          className="inline-flex items-center gap-1 text-blue-600 cursor-pointer"
+                          className="inline-flex items-center gap-1 text-brand cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           恢复

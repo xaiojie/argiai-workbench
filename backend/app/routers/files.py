@@ -29,6 +29,12 @@ def list_files(path: str = "", ctn: Container = Depends(get_container)):
     return {"path": path, "items": items, "total": len(items)}
 
 
+@router.get("/tree")
+def list_files_tree(q: str = "", limit: int = 300, ctn: Container = Depends(get_container)):
+    items = ctn.files.tree(q=q, limit=max(1, min(500, limit)))
+    return {"items": items, "total": len(items)}
+
+
 @router.get("/read")
 def read_file(path: str = Query(..., min_length=1), ctn: Container = Depends(get_container)):
     return ctn.files.read_text(path)

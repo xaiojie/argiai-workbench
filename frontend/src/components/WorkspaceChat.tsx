@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
+  Upload,
   Wrench,
   X,
   XCircle,
@@ -29,6 +30,7 @@ import type {
   RunEvent,
   Session,
 } from '../types/api';
+import { MarkdownContent } from './MarkdownContent';
 
 interface WorkspaceChatProps {
   sessionId: string;
@@ -77,6 +79,15 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [showFilePicker, setShowFilePicker] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<FileItem[]>([]);
 
+  // Inline @file autocomplete state
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionStart, setMentionStart] = useState<number>(-1);
+  const [mentionIdx, setMentionIdx] = useState(0);
+
+  // Drag & drop upload state
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
   const [live, setLive] = useState<LiveState | null>(null);
   const [showReasoning, setShowReasoning] = useState(true);
   const [showTools, setShowTools] = useState(true);
@@ -86,6 +97,16 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 
   const stopStreamRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const refreshTree = async () => {
+    try {
+      const res = await api.listFilesTree();
+      setWorkspaceFiles(res.items);
+    } catch {
+      setWorkspaceFiles([]);
+    }
+  };
 
   const loadSession = async (sid: string) => {
     if (!sid) {
@@ -111,6 +132,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     stopStreamRef.current?.();
     setLive(null);
     loadSession(sessionId);
+    refreshTree();
     return () => {
       stopStreamRef.current?.();
     };
@@ -120,18 +142,74 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, live?.content, live?.tools.length, live?.confirmations.length]);
 
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.trim().toLowerCase();
+    return workspaceFiles
+      .filter((f) => !q || f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [mentionQuery, workspaceFiles]);
+
   const openFilePicker = async () => {
-    setShowFilePicker((v) => !v);
-    try {
-      const res = await api.listFiles('');
-      setWorkspaceFiles(res.items.filter((i) => !i.is_dir));
-    } catch {
-      setWorkspaceFiles([]);
-    }
+    const next = !showFilePicker;
+    setShowFilePicker(next);
+    if (next) await refreshTree();
   };
 
   const toggleFileRef = (path: string) => {
     setFileRefs((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]));
+  };
+
+  const handleInputChange = (val: string, caret: number) => {
+    setInput(val);
+    const before = val.slice(0, caret);
+    const m = before.match(/(?:^|\s)@([^\s@]*)$/);
+    if (m) {
+      const start = before.lastIndexOf('@');
+      setMentionStart(start);
+      setMentionQuery(m[1]);
+      setMentionIdx(0);
+      if (workspaceFiles.length === 0) refreshTree();
+    } else {
+      setMentionQuery(null);
+      setMentionStart(-1);
+    }
+  };
+
+  const selectMention = (file: FileItem) => {
+    if (!fileRefs.includes(file.path)) {
+      setFileRefs((prev) => [...prev, file.path]);
+    }
+    if (mentionStart >= 0 && textareaRef.current) {
+      const caret = textareaRef.current.selectionStart ?? input.length;
+      const replaced = input.slice(0, mentionStart) + input.slice(caret);
+      setInput(replaced.trimStart());
+    }
+    setMentionQuery(null);
+    setMentionStart(-1);
+    textareaRef.current?.focus();
+  };
+
+  const handleDropFiles = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const dropped = Array.from(e.dataTransfer.files || []);
+    if (!dropped.length) return;
+    setUploading(true);
+    try {
+      const uploadedPaths: string[] = [];
+      for (const f of dropped.slice(0, 5)) {
+        const res = await api.uploadFile(f, 'uploads');
+        uploadedPaths.push(res.file.path);
+      }
+      setFileRefs((prev) => Array.from(new Set([...prev, ...uploadedPaths])));
+      await refreshTree();
+      setToast(`已上传并引用 ${uploadedPaths.length} 个文件：${uploadedPaths.join(', ')}`);
+    } catch (err: any) {
+      setToast(err?.message || '拖拽上传失败');
+    } finally {
+      setUploading(false);
+    }
   };
 
   const openPreview = async (path: string) => {
@@ -148,11 +226,11 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     const prompt = input.trim();
     if (!prompt || !sessionId || live) return;
     setInput('');
+    setMentionQuery(null);
     const refsToSend = [...fileRefs];
     setFileRefs([]);
     setShowFilePicker(false);
 
-    // Optimistic user message
     const tempUser: ChatMessage = {
       id: `temp-${Date.now()}`,
       session_id: sessionId,
@@ -289,26 +367,48 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const pendingSessionApprovals = approvals.filter((a) => a.status === 'PENDING');
 
   return (
-    <div className="flex-1 flex min-w-0 h-full overflow-hidden">
+    <div
+      className="flex-1 flex min-w-0 h-full overflow-hidden relative"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={handleDropFiles}
+    >
+      {/* Drag-and-drop overlay */}
+      {dragging && (
+        <div
+          className="absolute inset-0 z-40 bg-brand-soft/85 backdrop-blur-[2px] border-2 border-dashed border-brand m-3 rounded-3xl flex flex-col items-center justify-center gap-2 pointer-events-none"
+        >
+          <Upload className="w-8 h-8 text-brand" />
+          <div className="text-sm font-semibold text-ink">松开鼠标，自动上传到工作区并加入本轮 `@引用`</div>
+          <div className="text-xs text-muted">支持最多 5 个文件，自动存入 workspace/uploads/</div>
+        </div>
+      )}
+
       {/* Main Center Conversation Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full bg-surface">
         {/* Top Bar */}
         <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0 flex items-center gap-2.5">
+            <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
             <h2 className="text-sm font-semibold text-ink truncate">{session?.title || '我的助理'}</h2>
-            <div className="hidden sm:flex items-center bg-panel border border-line rounded-lg p-0.5 text-[11px]">
+            <div className="hidden sm:flex items-center bg-panel border border-line rounded-full p-0.5 text-[11px]">
               <button
                 onClick={() => setRunner('hermes')}
-                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
-                  runner === 'hermes' ? 'bg-surface text-ink font-medium shadow-2xs' : 'text-muted hover:text-ink'
+                className={`px-2.5 py-0.5 rounded-full transition cursor-pointer ${
+                  runner === 'hermes' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
                 }`}
               >
                 Hermes 内核
               </button>
               <button
                 onClick={() => setRunner('direct')}
-                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
-                  runner === 'direct' ? 'bg-surface text-ink font-medium shadow-2xs' : 'text-muted hover:text-ink'
+                className={`px-2.5 py-0.5 rounded-full transition cursor-pointer ${
+                  runner === 'direct' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
                 }`}
               >
                 直连模型
@@ -320,16 +420,16 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             <button
               onClick={handlePromoteTask}
               disabled={!sessionId}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line text-xs text-ink hover:bg-panel transition disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-line text-xs text-ink hover:border-brand/40 hover:bg-brand-soft/40 transition disabled:opacity-40 cursor-pointer"
               title="将当前对话转为正式任务"
             >
-              <ListTodo className="w-3.5 h-3.5" />
+              <ListTodo className="w-3.5 h-3.5 text-brand" />
               <span className="hidden sm:inline">转为任务</span>
             </button>
             <button
               onClick={() => setRightOpen((v) => !v)}
-              className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                rightOpen ? 'border-accent/30 bg-panel text-ink' : 'border-line text-muted hover:text-ink'
+              className={`p-1.5 rounded-full border transition cursor-pointer ${
+                rightOpen ? 'border-brand/30 bg-brand-soft text-brand' : 'border-line text-muted hover:text-ink'
               }`}
               title="切换产物与工作区预览栏"
             >
@@ -338,17 +438,16 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           </div>
         </header>
 
-        {/* Banner if Hermes offline when Hermes selected */}
+        {/* Banner if Hermes offline */}
         {runner === 'hermes' && health && !health.hermes.ok && (
           <div className="px-4 md:px-6 py-2 bg-amber-500/10 border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300">
             <span>
-              当前未检测到运行中的 Hermes 容器（{health.hermes.detail}）。你可以执行 <code className="px-1 py-0.5 bg-black/5 dark:bg-white/10 rounded">make hermes</code> 启动，或临时切换为「直连模型」立即体验。
+              当前未检测到运行中的 Hermes 容器（{health.hermes.detail}）。可执行{' '}
+              <code className="px-1 py-0.5 bg-black/5 dark:bg-white/10 rounded">bash deploy.sh</code> 或{' '}
+              <code className="px-1 py-0.5 bg-black/5 dark:bg-white/10 rounded">make hermes</code> 启动，或切换「直连模型」立即体验。
             </span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setRunner('direct')}
-                className="underline font-medium cursor-pointer"
-              >
+            <div className="flex items-center gap-3">
+              <button onClick={() => setRunner('direct')} className="underline font-medium cursor-pointer">
                 切到直连模型
               </button>
               <button onClick={onOpenSettings} className="underline cursor-pointer">
@@ -358,12 +457,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           </div>
         )}
 
-        {toast && (
-          <div className="px-4 md:px-6 py-2 bg-subtle border-b border-line flex items-center justify-between text-xs text-ink">
-            <span>{toast}</span>
-            <button onClick={() => setToast('')} className="text-muted hover:text-ink cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
+        {(toast || uploading) && (
+          <div className="px-4 md:px-6 py-2 bg-brand-soft/60 border-b border-brand/15 flex items-center justify-between text-xs text-ink">
+            <span>{uploading ? '正在上传拖拽的文件到工作区...' : toast}</span>
+            {!uploading && (
+              <button onClick={() => setToast('')} className="text-muted hover:text-ink cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         )}
 
@@ -372,13 +473,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 && !live && (
               <div className="py-12 text-center space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-panel border border-line mx-auto flex items-center justify-center">
-                  <Sparkles className="w-5 h-5 text-ink" />
+                <div className="w-12 h-12 rounded-2xl bg-brand-soft border border-brand/20 mx-auto flex items-center justify-center">
+                  <Sparkles className="w-5 h-5 text-brand" />
                 </div>
                 <div>
                   <h3 className="text-base font-semibold text-ink">你好，今天要一起完成什么任务？</h3>
                   <p className="text-xs text-muted mt-1">
-                    支持 `@` 引用工作区文件、流式查看 Hermes 思考与工具轨迹，高危写删动作自动进入人工确认门。
+                    输入 <code className="px-1 py-0.5 rounded bg-brand-soft text-brand font-mono">@</code> 快捷引用任意工作区文件、拖拽文件直传，高危写删动作自动进入安全确认门。
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 text-left">
@@ -390,7 +491,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     <button
                       key={sample}
                       onClick={() => setInput(sample)}
-                      className="p-3 rounded-xl bg-panel border border-line hover:border-accent/40 text-xs text-ink leading-relaxed transition text-left cursor-pointer"
+                      className="p-3.5 rounded-2xl bg-panel border border-line hover:border-brand/40 hover:bg-brand-soft/30 text-xs text-ink leading-relaxed transition text-left cursor-pointer"
                     >
                       {sample}
                     </button>
@@ -402,11 +503,11 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             {messages.map((m) => (
               <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                 {m.role === 'user' ? (
-                  <div className="max-w-[85%] bg-accent text-surface rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed">
+                  <div className="max-w-[85%] bg-accent text-surface rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed shadow-2xs">
                     {m.refs && m.refs.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mb-2">
                         {m.refs.map((r) => (
-                          <span key={r} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-white/15">
+                          <span key={r} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/15">
                             <FileText className="w-3 h-3" />
                             {r}
                           </span>
@@ -427,21 +528,18 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         </div>
                       </details>
                     )}
-                    <div className="bg-panel/60 border border-line rounded-2xl px-4 py-3 text-sm text-ink whitespace-pre-wrap leading-relaxed">
-                      {m.content}
+                    <div className="bg-panel/60 border border-line rounded-2xl px-4 py-3.5">
+                      <MarkdownContent content={m.content} />
                     </div>
                   </div>
                 )}
               </div>
             ))}
 
-            {/* Persisted Pending Approvals not yet shown in live state */}
+            {/* Persisted Pending Approvals */}
             {!live &&
               pendingSessionApprovals.map((apr) => (
-                <div
-                  key={apr.id}
-                  className="border border-amber-500/40 bg-amber-500/5 rounded-2xl p-4 space-y-3"
-                >
+                <div key={apr.id} className="border border-amber-500/40 bg-amber-500/5 rounded-2xl p-4 space-y-3">
                   <div className="flex items-start gap-2.5">
                     <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1">
@@ -455,14 +553,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                   <div className="flex items-center justify-end gap-2">
                     <button
                       onClick={() => handleDecision(apr.id, 'reject')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
                     >
                       <XCircle className="w-3.5 h-3.5 text-red-500" />
                       拒绝中止
                     </button>
                     <button
                       onClick={() => handleDecision(apr.id, 'approve')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       批准放行
@@ -474,8 +572,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             {/* Live Streaming Turn */}
             {live && (
               <div className="space-y-2.5">
-                <div className="flex items-center gap-2 text-xs text-muted">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-ink" />
+                <div className="flex items-center gap-2 text-xs text-brand font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>
                     {live.status === 'waiting_approval'
                       ? '已命中高危规则，等待人工审批确认...'
@@ -490,7 +588,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-medium text-muted hover:text-ink cursor-pointer"
                     >
                       <span className="flex items-center gap-1.5">
-                        <Cpu className="w-3.5 h-3.5" />
+                        <Cpu className="w-3.5 h-3.5 text-brand" />
                         思考过程
                       </span>
                       {showReasoning ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
@@ -510,7 +608,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-medium text-muted hover:text-ink cursor-pointer"
                     >
                       <span className="flex items-center gap-1.5">
-                        <Wrench className="w-3.5 h-3.5" />
+                        <Wrench className="w-3.5 h-3.5 text-brand" />
                         工具调用轨迹（{live.tools.length} 步）
                       </span>
                       {showTools ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
@@ -525,9 +623,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                                 {t.phase === 'started' ? '执行中' : t.ok ? '成功' : '失败'}
                               </span>
                             </div>
-                            {t.preview && (
-                              <div className="mt-1 text-muted truncate font-mono">{t.preview}</div>
-                            )}
+                            {t.preview && <div className="mt-1 text-muted truncate font-mono">{t.preview}</div>}
                           </div>
                         ))}
                       </div>
@@ -536,10 +632,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 )}
 
                 {live.confirmations.map((c) => (
-                  <div
-                    key={c.confirmation_id}
-                    className="border border-amber-500/40 bg-amber-500/5 rounded-2xl p-4 space-y-3"
-                  >
+                  <div key={c.confirmation_id} className="border border-amber-500/40 bg-amber-500/5 rounded-2xl p-4 space-y-3">
                     <div className="flex items-start gap-2.5">
                       <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                       <div className="min-w-0 flex-1">
@@ -569,14 +662,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       <div className="flex items-center justify-end gap-2">
                         <button
                           onClick={() => handleDecision(c.confirmation_id, 'reject')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
                         >
                           <XCircle className="w-3.5 h-3.5 text-red-500" />
                           拒绝中止
                         </button>
                         <button
                           onClick={() => handleDecision(c.confirmation_id, 'approve')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           批准放行
@@ -587,8 +680,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 ))}
 
                 {live.content && (
-                  <div className="bg-panel/60 border border-line rounded-2xl px-4 py-3 text-sm text-ink whitespace-pre-wrap leading-relaxed">
-                    {live.content}
+                  <div className="bg-panel/60 border border-line rounded-2xl px-4 py-3.5">
+                    <MarkdownContent content={live.content} />
                   </div>
                 )}
               </div>
@@ -600,17 +693,50 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 
         {/* Composer */}
         <div className="p-3 md:p-4 border-t border-line bg-surface shrink-0">
-          <div className="max-w-3xl mx-auto">
+          <div className="max-w-3xl mx-auto relative">
+            {/* Inline @file autocomplete popover */}
+            {mentionQuery !== null && (
+              <div className="absolute bottom-full left-0 right-0 mb-2 bg-surface border border-line rounded-2xl shadow-lg p-2 z-30 max-h-56 overflow-y-auto">
+                <div className="px-2 py-1 text-[11px] font-medium text-muted flex items-center justify-between">
+                  <span>选择工作区文件（支持 ↑↓ 与 Enter 选中）</span>
+                  <span className="font-mono text-brand">@{mentionQuery || '*'}</span>
+                </div>
+                {mentionCandidates.length === 0 ? (
+                  <div className="px-2 py-3 text-xs text-muted text-center">无匹配的工作区文件，可直接拖拽文件到此处上传</div>
+                ) : (
+                  mentionCandidates.map((f, idx) => (
+                    <button
+                      key={f.path}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        selectMention(f);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs text-left cursor-pointer transition ${
+                        idx === mentionIdx ? 'bg-brand-soft text-brand font-medium' : 'text-ink hover:bg-panel'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span className="font-mono truncate">{f.path}</span>
+                      </span>
+                      <span className="text-[10px] text-muted shrink-0">{f.size} B</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
             {fileRefs.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mb-2">
                 {fileRefs.map((ref) => (
                   <span
                     key={ref}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-panel border border-line text-xs text-ink"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-soft border border-brand/20 text-xs text-brand font-medium"
                   >
-                    <FileText className="w-3 h-3 text-muted" />
-                    <span>{ref}</span>
-                    <button onClick={() => toggleFileRef(ref)} className="text-muted hover:text-ink cursor-pointer">
+                    <FileText className="w-3 h-3" />
+                    <span className="font-mono">{ref}</span>
+                    <button onClick={() => toggleFileRef(ref)} className="hover:opacity-70 cursor-pointer">
                       <X className="w-3 h-3" />
                     </button>
                   </span>
@@ -619,10 +745,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             )}
 
             {showFilePicker && (
-              <div className="mb-2 p-2.5 bg-panel border border-line rounded-xl max-h-40 overflow-y-auto">
-                <div className="text-[11px] font-medium text-muted mb-1.5">选择要 `@引用` 的工作区文件</div>
+              <div className="mb-2 p-3 bg-panel border border-line rounded-2xl max-h-44 overflow-y-auto">
+                <div className="text-[11px] font-medium text-muted mb-2 flex items-center justify-between">
+                  <span>工作区全部文件（递归检索，点选挂载上下文）</span>
+                  <span className="text-[10px]">共 {workspaceFiles.length} 个</span>
+                </div>
                 {workspaceFiles.length === 0 ? (
-                  <div className="text-xs text-muted py-2">工作区暂无文件，可在「第二大脑」上传或新建。</div>
+                  <div className="text-xs text-muted py-2">工作区暂无文件，可直接拖拽文件到此页面上传或在「第二大脑」新建。</div>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {workspaceFiles.map((f) => {
@@ -631,10 +760,10 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         <button
                           key={f.path}
                           onClick={() => toggleFileRef(f.path)}
-                          className={`px-2.5 py-1 rounded-lg text-xs border transition cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-full text-xs border transition cursor-pointer font-mono ${
                             checked
-                              ? 'bg-accent text-surface border-accent'
-                              : 'bg-surface text-ink border-line hover:border-accent/40'
+                              ? 'bg-brand text-white border-brand'
+                              : 'bg-surface text-ink border-line hover:border-brand/40'
                           }`}
                         >
                           {f.path}
@@ -646,31 +775,55 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               </div>
             )}
 
-            <div className="flex items-end gap-2 bg-panel border border-line rounded-2xl p-2 focus-within:ring-2 focus-within:ring-accent/15">
+            <div className="flex items-end gap-2 bg-panel border border-line rounded-2xl p-2 focus-within:border-brand/50 focus-within:ring-2 focus-within:ring-brand/10 transition">
               <button
                 onClick={openFilePicker}
-                className="p-2 rounded-xl text-muted hover:text-ink hover:bg-subtle transition cursor-pointer shrink-0"
+                className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${
+                  showFilePicker ? 'bg-brand-soft text-brand' : 'text-muted hover:text-brand hover:bg-subtle'
+                }`}
                 title="引用工作区文件 (@文件)"
               >
                 <AtSign className="w-4 h-4" />
               </button>
               <textarea
+                ref={textareaRef}
                 rows={1}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => handleInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                 onKeyDown={(e) => {
+                  if (mentionQuery !== null && mentionCandidates.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setMentionIdx((i) => (i + 1) % mentionCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setMentionIdx((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault();
+                      selectMention(mentionCandidates[mentionIdx] || mentionCandidates[0]);
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      setMentionQuery(null);
+                      return;
+                    }
+                  }
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     handleSend();
                   }
                 }}
-                placeholder="输入指令（Enter 发送，Shift+Enter 换行，点 @ 引用工作区文件）..."
+                placeholder="输入指令（Enter 发送，键入 @ 引用任意目录文件，或直接拖拽文件上传）..."
                 className="flex-1 bg-transparent text-sm text-ink placeholder:text-muted resize-none py-1.5 focus:outline-none max-h-40"
               />
               {live ? (
                 <button
                   onClick={handleStop}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-medium hover:bg-red-700 transition cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-red-600 text-white text-xs font-medium hover:bg-red-700 transition cursor-pointer shrink-0"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
                   停止
@@ -679,7 +832,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 <button
                   onClick={handleSend}
                   disabled={!input.trim() || !sessionId}
-                  className="p-2 rounded-xl bg-accent text-surface hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
+                  className="p-2 rounded-full bg-accent text-surface hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
                   title="发送"
                 >
                   <Send className="w-4 h-4" />
@@ -695,14 +848,11 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         <aside className="hidden lg:flex w-80 xl:w-96 border-l border-line bg-panel flex-col shrink-0">
           <div className="h-14 px-4 border-b border-line flex items-center justify-between shrink-0">
             <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
-              <FolderOpen className="w-4 h-4 text-muted" />
+              <FolderOpen className="w-4 h-4 text-brand" />
               会话产物与预览
             </span>
             {previewFile && (
-              <button
-                onClick={() => setPreviewFile(null)}
-                className="text-xs text-muted hover:text-ink cursor-pointer"
-              >
+              <button onClick={() => setPreviewFile(null)} className="text-xs text-brand hover:underline cursor-pointer">
                 返回列表
               </button>
             )}
@@ -714,15 +864,21 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 <span className="text-xs font-mono text-ink truncate">{previewFile.path}</span>
                 <a
                   href={downloadFileUrl(previewFile.path)}
-                  className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink shrink-0"
+                  className="inline-flex items-center gap-1 text-xs text-brand hover:underline shrink-0"
                 >
                   <Download className="w-3.5 h-3.5" />
                   下载
                 </a>
               </div>
-              <pre className="flex-1 overflow-auto p-4 text-xs font-mono text-ink whitespace-pre-wrap leading-relaxed">
-                {previewFile.content}
-              </pre>
+              <div className="flex-1 overflow-auto p-4">
+                {previewFile.path.endsWith('.md') ? (
+                  <MarkdownContent content={previewFile.content} />
+                ) : (
+                  <pre className="text-xs font-mono text-ink whitespace-pre-wrap leading-relaxed">
+                    {previewFile.content}
+                  </pre>
+                )}
+              </div>
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
@@ -734,7 +890,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 artifacts.map((art) => (
                   <div
                     key={art.id}
-                    className="p-3 rounded-xl bg-surface border border-line hover:border-accent/40 transition space-y-2"
+                    className="p-3 rounded-2xl bg-surface border border-line hover:border-brand/35 transition space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -746,13 +902,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     <div className="flex items-center gap-2 pt-1">
                       <button
                         onClick={() => openPreview(art.path)}
-                        className="flex-1 py-1 text-xs rounded-lg bg-panel hover:bg-subtle text-ink transition cursor-pointer"
+                        className="flex-1 py-1 text-xs rounded-full bg-brand-soft text-brand font-medium hover:opacity-85 transition cursor-pointer"
                       >
                         在线预览
                       </button>
                       <a
                         href={downloadFileUrl(art.path)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg border border-line text-muted hover:text-ink"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-full border border-line text-muted hover:text-ink"
                       >
                         <Download className="w-3 h-3" />
                         下载

@@ -157,22 +157,25 @@ def upsert_mcp_server(body: UpsertMcpBody, ctn: Container = Depends(get_containe
         rows = ctn.mcp.upsert_server(body.model_dump())
     except ValueError as exc:
         raise err("CONFIG_INVALID", str(exc))
-    return {"name": body.name, "total": len(rows)}
+    hermes_sync = ctn.hermes.sync_mcp_servers(rows)
+    return {"name": body.name, "total": len(rows), "hermes_sync": hermes_sync}
 
 
 @router.post("/mcp/servers/{name}/toggle")
 def toggle_mcp_server(name: str, body: ToggleBody, ctn: Container = Depends(get_container)):
     try:
-        ctn.mcp.set_enabled(name, body.enabled)
+        rows = ctn.mcp.set_enabled(name, body.enabled)
     except KeyError:
         raise err("NOT_FOUND", f"MCP 服务不存在：{name}")
-    return {"name": name, "enabled": body.enabled}
+    hermes_sync = ctn.hermes.sync_mcp_servers(rows)
+    return {"name": name, "enabled": body.enabled, "hermes_sync": hermes_sync}
 
 
 @router.delete("/mcp/servers/{name}")
 def delete_mcp_server(name: str, ctn: Container = Depends(get_container)):
-    ctn.mcp.remove_server(name)
-    return {"name": name, "deleted": True}
+    rows = ctn.mcp.remove_server(name)
+    hermes_sync = ctn.hermes.sync_mcp_servers(rows)
+    return {"name": name, "deleted": True, "hermes_sync": hermes_sync}
 
 
 @router.post("/mcp/servers/{name}/test")

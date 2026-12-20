@@ -157,7 +157,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
       setSkillName('');
       setSkillContent('');
       await loadSkills();
-      setNotice(`Skill「${res.name}」已导入并启用`);
+      setNotice(`Skill「${res.name}」已导入并启用${res.hermes_synced ? '，已同步落盘到 Hermes 技能目录' : ''}`);
     } catch (err: any) {
       setNotice(err?.message || '导入 Skill 失败');
     }
@@ -167,7 +167,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
     e.preventDefault();
     if (!mcpName.trim()) return;
     try {
-      await api.upsertMcpServer({
+      const res = await api.upsertMcpServer({
         name: mcpName.trim(),
         transport: mcpTransport,
         url: mcpTransport === 'http' ? mcpUrl.trim() : '',
@@ -180,7 +180,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
       setMcpCmd('');
       setMcpArgs('');
       await loadMcp();
-      setNotice('MCP 服务已保存');
+      setNotice(`MCP 服务已保存${res.hermes_sync?.synced ? '，已自动同步写入 Hermes config.yaml' : ''}`);
     } catch (err: any) {
       setNotice(err?.message || '保存 MCP 服务失败');
     }
@@ -205,8 +205,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
     <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
       <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between gap-3 shrink-0 overflow-x-auto">
         <div className="flex items-center gap-3 shrink-0">
+          <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
           <h2 className="text-sm font-semibold text-ink">能力与配置中心</h2>
-          <div className="flex items-center bg-panel border border-line rounded-xl p-0.5 text-xs">
+          <div className="flex items-center bg-panel border border-line rounded-full p-0.5 text-xs">
             {[
               { id: 'models', label: '模型与中转站', icon: Cpu },
               { id: 'skills', label: 'Skill 能力', icon: BookOpen },
@@ -218,8 +219,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
                 <button
                   key={item.id}
                   onClick={() => setTab(item.id as SettingsTab)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition cursor-pointer ${
-                    tab === item.id ? 'bg-surface text-ink font-medium shadow-2xs' : 'text-muted hover:text-ink'
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full transition cursor-pointer ${
+                    tab === item.id ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -252,8 +253,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
                     <button
                       key={p.id}
                       onClick={() => applyPreset(p)}
-                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                        providerId === p.id ? 'border-accent bg-panel shadow-2xs' : 'border-line bg-surface hover:bg-panel/60'
+                      className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                        providerId === p.id ? 'border-brand bg-brand-soft/60 shadow-2xs' : 'border-line bg-surface hover:bg-panel/60'
                       }`}
                     >
                       <div className="text-xs font-semibold text-ink">{p.name}</div>

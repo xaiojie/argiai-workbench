@@ -40,12 +40,10 @@
 ### 方式 A：Docker Compose 一键部署（推荐交付方式）
 
 ```bash
-cp .env.example .env
-# 按需修改 .env 中的 ARGI_ADMIN_PASSWORD、ARGI_AUTH_SECRET 与模型 API Key
-docker compose up -d --build
+bash deploy.sh
 ```
 
-启动后访问：`http://127.0.0.1:5180`（默认账号 `owner`，密码见 `.env` 的 `ARGI_ADMIN_PASSWORD`，默认 `argiai-local`）。
+脚本会自动初始化 `.env` 与 `var/hermes/config.yaml`，并构建启动 `hermes-init` + `hermes` + `backend` + `frontend` 全套服务。启动后访问：`http://127.0.0.1:5180`（默认账号 `owner`，密码见 `.env` 的 `ARGI_ADMIN_PASSWORD`，默认 `argiai-local`）。
 
 ### 方式 B：本地源码开发
 

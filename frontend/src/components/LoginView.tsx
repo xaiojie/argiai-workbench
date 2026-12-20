@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
 import { ArrowRight, Lock, ShieldCheck, User } from 'lucide-react';
 import { api, setToken } from '../lib/api';
+import { BrandMark } from './BrandMark';
 
 interface LoginViewProps {
   onSuccess: (subject: string) => void;
+  sessionExpired?: boolean;
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
+export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired = false }) => {
   const [account, setAccount] = useState('owner');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(sessionExpired ? '登录状态已过期，请重新登录' : '');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,14 +31,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-panel px-4">
-      <div className="w-full max-w-sm bg-surface border border-line rounded-2xl shadow-sm p-7">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-accent text-surface flex items-center justify-center font-semibold text-lg tracking-tight">
-            A
-          </div>
+      <div className="w-full max-w-sm bg-surface border border-line rounded-3xl shadow-sm p-7">
+        <div className="mb-6 space-y-2.5">
+          <BrandMark height={28} />
           <div>
-            <h1 className="text-lg font-semibold text-ink leading-tight">ArgiAI 工作台</h1>
-            <p className="text-xs text-muted">Hermes Agent 核心工作壳 · 一期 MVP</p>
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand uppercase tracking-wider">
+              <span className="w-1.5 h-1.5 rounded-full bg-brand" />
+              Hermes 核心工作台 · 一期 MVP
+            </div>
+            <p className="text-xs text-muted mt-1">类 Codex 流式工作空间 · 安全确认门 · 第二大脑</p>
           </div>
         </div>
 
@@ -44,12 +47,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
           <div>
             <label className="block text-xs font-medium text-muted mb-1.5">登录账号</label>
             <div className="relative">
-              <User className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+              <User className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:ring-2 focus:ring-accent/20"
+                className="w-full pl-10 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 transition"
                 placeholder="owner"
                 autoComplete="username"
                 required
@@ -60,12 +63,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
           <div>
             <label className="block text-xs font-medium text-muted mb-1.5">访问密码</label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+              <Lock className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:ring-2 focus:ring-accent/20"
+                className="w-full pl-10 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 transition"
                 placeholder="请输入密码（默认 argiai-local）"
                 autoComplete="current-password"
                 required
@@ -82,7 +85,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
           <button
             type="submit"
             disabled={loading}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-accent text-surface text-sm font-medium hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-accent text-surface text-sm font-medium hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
           >
             <span>{loading ? '正在验证...' : '进入工作台'}</span>
             <ArrowRight className="w-4 h-4" />
@@ -91,7 +94,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
 
         <div className="mt-6 pt-4 border-t border-line flex items-center gap-2 text-[11px] text-muted">
           <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-          <span>全接口默认 Token 鉴权保护，密码通过服务端环境变量配置</span>
+          <span>全接口默认 Token 鉴权保护，密钥由服务端环境变量隔离管理</span>
         </div>
       </div>
     </div>

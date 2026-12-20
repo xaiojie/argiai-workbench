@@ -230,6 +230,45 @@ class HermesBridge:
             written.append("env.api_key")
         return {"synced": bool(written), "written": written}
 
+    def sync_mcp_servers(self, servers: list[dict[str, Any]]) -> dict[str, Any]:
+        """将已启用的 MCP 服务同步写入 Hermes config.yaml 的 mcp_servers 节，确保 Hermes 对话可直接调用。"""
+        cfg_file = self.data_dir / "config.yaml"
+        if not cfg_file.parent.exists():
+            return {"synced": False, "count": 0, "reason": "Hermes 数据目录尚未创建"}
+        if not cfg_file.exists():
+            return {"synced": False, "count": 0, "reason": "Hermes config.yaml 尚未初始化"}
+        try:
+            loaded = yaml.safe_load(cfg_file.read_text(encoding="utf-8", errors="replace"))
+            data: dict[str, Any] = loaded if isinstance(loaded, dict) else {}
+            mcp_map: dict[str, Any] = {}
+            for s in servers:
+                if not isinstance(s, dict) or not s.get("name") or not s.get("enabled", True):
+                    continue
+                entry: dict[str, Any] = {}
+                if s.get("transport") == "stdio" or (not s.get("url") and s.get("command")):
+                    entry["command"] = str(s.get("command") or "")
+                    if s.get("args"):
+                        entry["args"] = [str(a) for a in s["args"]]
+                    if s.get("env"):
+                        entry["env"] = {str(k): str(v) for k, v in s["env"].items()}
+                else:
+                    entry["url"] = str(s.get("url") or "")
+                    if s.get("headers"):
+                        entry["headers"] = {str(k): str(v) for k, v in s["headers"].items()}
+                mcp_map[str(s["name"])] = entry
+
+            data["mcp_servers"] = mcp_map
+            tmp = cfg_file.with_name(f"config.yaml.tmp.{uuid.uuid4().hex}")
+            try:
+                tmp.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+                os.replace(tmp, cfg_file)
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
+            return {"synced": True, "count": len(mcp_map), "via": "config_yaml"}
+        except Exception as exc:
+            return {"synced": False, "count": 0, "reason": f"{type(exc).__name__}: {exc}"}
+
     def logs(self, lines: int = 80) -> dict[str, Any]:
         n = max(1, min(300, int(lines)))
         try:

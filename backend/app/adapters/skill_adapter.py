@@ -84,11 +84,13 @@ class SkillAdapter:
         except OSError:
             return ()
 
-    def _scan(self, root: Path | None, source: str) -> list[SkillRecord]:
+    def _scan(self, root: Path | None, source: str, *, exclude_dir: str = "") -> list[SkillRecord]:
         if not root or not root.exists():
             return []
         out: list[SkillRecord] = []
         for f in root.rglob("SKILL.md"):
+            if exclude_dir and exclude_dir in f.relative_to(root).parts:
+                continue
             try:
                 text = f.read_text(encoding="utf-8", errors="replace")
             except Exception:
@@ -97,12 +99,29 @@ class SkillAdapter:
             out.append(SkillRecord(f.parent.name, f, meta, body, source, self.workspace))
         return out
 
+    def _sync_to_hermes(self, skill_name: str, *, enabled: bool) -> bool:
+        """将已导入 Skill 同步落盘到 var/hermes/skills/argiai-custom/<name>/SKILL.md（停用或卸载时移除）。"""
+        if not self.hermes_skills_dir or not self.hermes_skills_dir.parent.exists():
+            return False
+        mirror_dir = self.hermes_skills_dir / "argiai-custom" / skill_name
+        local_file = self.install_dir / skill_name / "SKILL.md"
+        try:
+            if enabled and local_file.exists():
+                mirror_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(local_file, mirror_dir / "SKILL.md")
+                return True
+            if mirror_dir.exists():
+                shutil.rmtree(mirror_dir, ignore_errors=True)
+            return True
+        except Exception:
+            return False
+
     def all(self) -> list[SkillRecord]:
         fp = (self._fingerprint(self.hermes_skills_dir), self._fingerprint(self.install_dir))
         with self._lock:
             if self._cache is not None and self._cache[0] == fp:
                 return list(self._cache[1])
-            builtin = self._scan(self.hermes_skills_dir, "Hermes 内置")
+            builtin = self._scan(self.hermes_skills_dir, "Hermes 内置", exclude_dir="argiai-custom")
             local = self._scan(self.install_dir, "已导入")
             local_names = {s.name for s in local}
             merged = [s for s in builtin if s.name not in local_names] + local
@@ -137,7 +156,11 @@ class SkillAdapter:
         states = self._states()
         states[name] = bool(enabled)
         self.store.set_setting(GROUP, "states", states)
-        return {"name": name, "enabled": bool(enabled)}
+        rec = self.get(name)
+        hermes_synced = False
+        if rec and rec.source == "已导入":
+            hermes_synced = self._sync_to_hermes(name, enabled=bool(enabled))
+        return {"name": name, "enabled": bool(enabled), "hermes_synced": hermes_synced}
 
     def import_text(self, *, name: str | None, content: str, source_note: str = "inline") -> dict[str, Any]:
         text = content.strip()
@@ -156,8 +179,15 @@ class SkillAdapter:
         states = self._states()
         states[skill_name] = True
         self.store.set_setting(GROUP, "states", states)
+        hermes_synced = self._sync_to_hermes(skill_name, enabled=True)
         self.invalidate()
-        return {"name": skill_name, "source": source_note, "path": f"skills/{skill_name}/SKILL.md", "enabled": True}
+        return {
+            "name": skill_name,
+            "source": source_note,
+            "path": f"skills/{skill_name}/SKILL.md",
+            "enabled": True,
+            "hermes_synced": hermes_synced,
+        }
 
     def install_from_url(self, url_or_repo: str, name: str | None = None) -> dict[str, Any]:
         raw = url_or_repo.strip()
@@ -195,6 +225,7 @@ class SkillAdapter:
         if not s or s.source != "已导入":
             raise KeyError(name)
         shutil.rmtree(s.path.parent, ignore_errors=True)
+        self._sync_to_hermes(name, enabled=False)
         states = self._states()
         states.pop(name, None)
         self.store.set_setting(GROUP, "states", states)

@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   Clock,
   Download,
   FileCode2,
+  Loader2,
   Play,
   Plus,
   RefreshCw,
@@ -14,8 +16,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { api, downloadFileUrl } from '../lib/api';
+import { api, downloadFileUrl, streamRunEvents } from '../lib/api';
 import type { ApprovalItem, Artifact, RunEvent, RunRecord, TaskItem } from '../types/api';
+import { MarkdownContent } from './MarkdownContent';
 
 interface TasksViewProps {
   initialTaskId?: string;
@@ -24,7 +27,7 @@ interface TasksViewProps {
 
 const STATUS_BADGE: Record<string, string> = {
   pending: 'bg-subtle text-muted',
-  running: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
+  running: 'bg-brand-soft text-brand',
   waiting_approval: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
   done: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
   succeeded: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
@@ -43,10 +46,13 @@ const EVENT_LABEL: Record<string, string> = {
   receipt: '④ 终态回执',
 };
 
+const ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting_approval']);
+
 export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovalsChanged }) => {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [selectedId, setSelectedId] = useState(initialTaskId || '');
+  const [mobileShowDetail, setMobileShowDetail] = useState(Boolean(initialTaskId));
   const [detail, setDetail] = useState<{
     task: TaskItem;
     runs: RunRecord[];
@@ -55,12 +61,16 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
   } | null>(null);
   const [selectedRunId, setSelectedRunId] = useState('');
   const [runEvents, setRunEvents] = useState<RunEvent[]>([]);
+  const [streamingRunId, setStreamingRunId] = useState('');
+
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newRunner, setNewRunner] = useState<'hermes' | 'direct'>('hermes');
   const [preview, setPreview] = useState<{ path: string; content: string } | null>(null);
   const [msg, setMsg] = useState('');
+
+  const stopSseRef = useRef<(() => void) | null>(null);
 
   const loadAll = async () => {
     try {
@@ -75,7 +85,32 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     }
   };
 
-  const loadDetail = async (tid: string) => {
+  const attachLiveStream = (runId: string, tid: string) => {
+    stopSseRef.current?.();
+    setStreamingRunId(runId);
+    stopSseRef.current = streamRunEvents(
+      runId,
+      (ev: RunEvent) => {
+        if (ev.type === 'delta' || ev.type === 'reasoning') return;
+        setRunEvents((prev) => (prev.some((p) => p.seq === ev.seq) ? prev : [...prev, ev]));
+        if (ev.type === 'confirmation') {
+          onApprovalsChanged();
+          api.listApprovals('PENDING').then((a) => setApprovals(a.items)).catch(() => {});
+        }
+      },
+      async () => {
+        setStreamingRunId('');
+        await loadAll();
+        await loadDetail(tid, false);
+        onApprovalsChanged();
+      },
+      () => {
+        setStreamingRunId('');
+      },
+    );
+  };
+
+  const loadDetail = async (tid: string, subscribeIfActive = true) => {
     if (!tid) {
       setDetail(null);
       setRunEvents([]);
@@ -85,12 +120,20 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
       const d = await api.getTask(tid);
       setDetail(d);
       if (d.runs.length > 0) {
-        const rid = d.runs[0].id;
-        setSelectedRunId(rid);
+        const latest = d.runs[0];
+        setSelectedRunId(latest.id);
         setRunEvents(d.latest_events.filter((e) => e.type !== 'delta' && e.type !== 'reasoning'));
+        if (subscribeIfActive && ACTIVE_RUN_STATUSES.has(latest.status)) {
+          attachLiveStream(latest.id, tid);
+        } else {
+          stopSseRef.current?.();
+          setStreamingRunId('');
+        }
       } else {
         setSelectedRunId('');
         setRunEvents([]);
+        stopSseRef.current?.();
+        setStreamingRunId('');
       }
     } catch {
       setDetail(null);
@@ -99,21 +142,33 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
 
   useEffect(() => {
     loadAll();
+    return () => {
+      stopSseRef.current?.();
+    };
   }, []);
 
   useEffect(() => {
-    if (initialTaskId) setSelectedId(initialTaskId);
+    if (initialTaskId) {
+      setSelectedId(initialTaskId);
+      setMobileShowDetail(true);
+    }
   }, [initialTaskId]);
 
   useEffect(() => {
     loadDetail(selectedId);
   }, [selectedId]);
 
-  const handleSelectRun = async (rid: string) => {
-    setSelectedRunId(rid);
+  const handleSelectRun = async (run: RunRecord) => {
+    setSelectedRunId(run.id);
     try {
-      const r = await api.getRun(rid);
+      const r = await api.getRun(run.id);
       setRunEvents(r.events.filter((e) => e.type !== 'delta' && e.type !== 'reasoning'));
+      if (ACTIVE_RUN_STATUSES.has(r.run.status)) {
+        attachLiveStream(run.id, selectedId);
+      } else {
+        stopSseRef.current?.();
+        setStreamingRunId('');
+      }
     } catch {
       // ignore
     }
@@ -134,7 +189,8 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
       setCreating(false);
       await loadAll();
       setSelectedId(res.task.id);
-      setMsg(`任务「${res.task.title}」已创建并启动执行`);
+      setMobileShowDetail(true);
+      setMsg(`任务「${res.task.title}」已创建并启动实时执行`);
     } catch (err: any) {
       setMsg(err?.message || '创建任务失败');
     }
@@ -143,9 +199,9 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
   const handleRunTask = async (tid: string) => {
     try {
       await api.runTask(tid);
-      setMsg('已重新提交异步执行');
+      setMsg('已提交异步执行，正在实时接收回执流');
       await loadAll();
-      await loadDetail(tid);
+      await loadDetail(tid, true);
     } catch (err: any) {
       setMsg(err?.message || '启动失败');
     }
@@ -156,7 +212,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
       await api.stopRun(rid);
       setMsg('已发送取消指令');
       await loadAll();
-      await loadDetail(selectedId);
+      await loadDetail(selectedId, false);
     } catch (err: any) {
       setMsg(err?.message || '取消失败');
     }
@@ -164,7 +220,10 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
 
   const handleDeleteTask = async (tid: string) => {
     await api.deleteTask(tid);
-    if (selectedId === tid) setSelectedId('');
+    if (selectedId === tid) {
+      setSelectedId('');
+      setMobileShowDetail(false);
+    }
     await loadAll();
   };
 
@@ -188,7 +247,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
       await api.decideApproval(aid, decision);
       onApprovalsChanged();
       await loadAll();
-      if (selectedId) await loadDetail(selectedId);
+      if (selectedId) await loadDetail(selectedId, true);
     } catch (err: any) {
       setMsg(err?.message || '审批失败');
     }
@@ -198,9 +257,12 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
       {/* Header */}
       <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between shrink-0">
-        <div>
-          <h2 className="text-sm font-semibold text-ink">任务与执行空间</h2>
-          <p className="text-[11px] text-muted">异步执行、运行中取消与重跑、四段审计回执与产物落盘</p>
+        <div className="flex items-center gap-2.5">
+          <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
+          <div>
+            <h2 className="text-sm font-semibold text-ink">任务与执行空间</h2>
+            <p className="text-[11px] text-muted hidden sm:block">异步执行、实时 SSE 回执流、运行中取消重跑与产物落盘</p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -208,14 +270,14 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
               loadAll();
               if (selectedId) loadDetail(selectedId);
             }}
-            className="p-1.5 rounded-lg border border-line text-muted hover:text-ink hover:bg-panel cursor-pointer"
+            className="p-1.5 rounded-full border border-line text-muted hover:text-ink hover:bg-panel cursor-pointer"
             title="刷新"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
           <button
             onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             新建任务
@@ -224,7 +286,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
       </header>
 
       {msg && (
-        <div className="px-6 py-2 bg-subtle border-b border-line flex items-center justify-between text-xs text-ink">
+        <div className="px-6 py-2 bg-brand-soft/60 border-b border-brand/15 flex items-center justify-between text-xs text-ink">
           <span>{msg}</span>
           <button onClick={() => setMsg('')} className="text-muted hover:text-ink cursor-pointer">
             <X className="w-3.5 h-3.5" />
@@ -249,13 +311,13 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     onClick={() => handleApproval(a.id, 'reject')}
-                    className="px-2.5 py-1 rounded-lg border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
+                    className="px-3 py-1 rounded-full border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
                   >
                     拒绝
                   </button>
                   <button
                     onClick={() => handleApproval(a.id, 'approve')}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
+                    className="px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
                   >
                     批准
                   </button>
@@ -269,7 +331,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
       {/* Create Task Modal */}
       {creating && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form onSubmit={handleCreateTask} className="w-full max-w-md bg-surface border border-line rounded-2xl p-5 space-y-4 shadow-lg">
+          <form onSubmit={handleCreateTask} className="w-full max-w-md bg-surface border border-line rounded-3xl p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-ink">新建异步执行任务</h3>
               <button type="button" onClick={() => setCreating(false)} className="text-muted hover:text-ink cursor-pointer">
@@ -281,7 +343,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
               <input
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none"
+                className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
                 placeholder="例如：汇总本周工作区文件并生成简报"
                 required
               />
@@ -292,7 +354,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                 rows={4}
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none"
+                className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
                 placeholder="输入给 Hermes Agent 的具体目标与输出要求..."
               />
             </div>
@@ -308,10 +370,10 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
               </select>
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setCreating(false)} className="px-3 py-1.5 rounded-lg border border-line text-xs text-ink cursor-pointer">
+              <button type="button" onClick={() => setCreating(false)} className="px-3.5 py-1.5 rounded-full border border-line text-xs text-ink cursor-pointer">
                 取消
               </button>
-              <button type="submit" className="px-4 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium cursor-pointer">
+              <button type="submit" className="px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer">
                 创建并立即运行
               </button>
             </div>
@@ -319,10 +381,14 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
         </div>
       )}
 
-      {/* Main Split View */}
+      {/* Main Split View (Responsive on Mobile) */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Task List */}
-        <div className="w-full md:w-80 border-r border-line overflow-y-auto p-3 space-y-2 bg-panel/40 shrink-0">
+        <div
+          className={`${
+            mobileShowDetail ? 'hidden md:block' : 'block'
+          } w-full md:w-80 border-r border-line overflow-y-auto p-3 space-y-2 bg-panel/40 shrink-0`}
+        >
           {tasks.length === 0 ? (
             <div className="py-12 text-center text-xs text-muted">
               暂无任务。可点击右上角「新建任务」，或在对话工作区点击「转为任务」。
@@ -331,16 +397,19 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
             tasks.map((t) => (
               <div
                 key={t.id}
-                onClick={() => setSelectedId(t.id)}
-                className={`p-3 rounded-xl border transition cursor-pointer ${
+                onClick={() => {
+                  setSelectedId(t.id);
+                  setMobileShowDetail(true);
+                }}
+                className={`p-3 rounded-2xl border transition cursor-pointer ${
                   selectedId === t.id
-                    ? 'bg-surface border-accent/40 shadow-2xs'
-                    : 'bg-surface/60 border-line hover:border-accent/25'
+                    ? 'bg-surface border-brand/40 shadow-2xs'
+                    : 'bg-surface/60 border-line hover:border-brand/25'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="text-xs font-medium text-ink line-clamp-2">{t.title}</div>
-                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0 ${STATUS_BADGE[t.status] || STATUS_BADGE.pending}`}>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${STATUS_BADGE[t.status] || STATUS_BADGE.pending}`}>
                     {t.status}
                   </span>
                 </div>
@@ -365,8 +434,20 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
           )}
         </div>
 
-        {/* Right Detail & 4-Stage Audit Receipt */}
-        <div className="hidden md:flex flex-1 flex-col min-w-0 overflow-y-auto p-6 space-y-6">
+        {/* Right Detail & Real-time SSE 4-Stage Audit Receipt */}
+        <div
+          className={`${
+            mobileShowDetail ? 'flex' : 'hidden md:flex'
+          } flex-1 flex-col min-w-0 overflow-y-auto p-4 md:p-6 space-y-6`}
+        >
+          <button
+            onClick={() => setMobileShowDetail(false)}
+            className="md:hidden inline-flex items-center gap-1.5 text-xs text-brand font-medium self-start cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            返回任务列表
+          </button>
+
           {!detail ? (
             <div className="py-20 text-center text-xs text-muted">请选择左侧任务查看执行历史与四段审计回执</div>
           ) : (
@@ -375,19 +456,25 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-semibold text-ink">{detail.task.title}</h3>
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${STATUS_BADGE[detail.task.status] || STATUS_BADGE.pending}`}>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${STATUS_BADGE[detail.task.status] || STATUS_BADGE.pending}`}>
                       {detail.task.status}
                     </span>
+                    {streamingRunId && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-brand font-medium">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        SSE 实时同步中
+                      </span>
+                    )}
                   </div>
                   {detail.task.description && (
                     <p className="text-xs text-muted mt-1.5 whitespace-pre-wrap">{detail.task.description}</p>
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  {detail.runs[0] && ['queued', 'running', 'waiting_approval'].includes(detail.runs[0].status) ? (
+                  {detail.runs[0] && ACTIVE_RUN_STATUSES.has(detail.runs[0].status) ? (
                     <button
                       onClick={() => handleStopRun(detail.runs[0].id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600 text-white text-xs font-medium cursor-pointer"
                     >
                       <Square className="w-3.5 h-3.5 fill-current" />
                       取消运行
@@ -395,7 +482,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                   ) : (
                     <button
                       onClick={() => handleRunTask(detail.task.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
                     >
                       {detail.runs.length > 0 ? <RotateCcw className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                       {detail.runs.length > 0 ? '重新执行' : '启动执行'}
@@ -403,9 +490,9 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                   )}
                   <button
                     onClick={() => handleExportAudit(detail.task.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-ink hover:bg-panel cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-line text-xs text-ink hover:bg-panel cursor-pointer"
                   >
-                    <FileCode2 className="w-3.5 h-3.5" />
+                    <FileCode2 className="w-3.5 h-3.5 text-brand" />
                     导出 JSONL 回执
                   </button>
                 </div>
@@ -419,13 +506,13 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                     {detail.runs.map((r) => (
                       <button
                         key={r.id}
-                        onClick={() => handleSelectRun(r.id)}
-                        className={`px-3 py-1.5 rounded-xl border text-xs flex items-center gap-2 cursor-pointer ${
-                          selectedRunId === r.id ? 'border-accent bg-panel text-ink font-medium' : 'border-line text-muted hover:text-ink'
+                        onClick={() => handleSelectRun(r)}
+                        className={`px-3 py-1.5 rounded-full border text-xs flex items-center gap-2 cursor-pointer transition ${
+                          selectedRunId === r.id ? 'border-brand bg-brand-soft text-brand font-medium' : 'border-line text-muted hover:text-ink'
                         }`}
                       >
                         <span className="font-mono">{r.id}</span>
-                        <span className={`px-1.5 py-0.2 rounded text-[10px] ${STATUS_BADGE[r.status] || ''}`}>{r.status}</span>
+                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${STATUS_BADGE[r.status] || ''}`}>{r.status}</span>
                       </button>
                     ))}
                   </div>
@@ -436,11 +523,11 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
               <div>
                 <div className="text-xs font-semibold text-ink mb-2.5">四段审计回执（指令 → 授权 → 工具/确认门 → 终态产物）</div>
                 {runEvents.length === 0 ? (
-                  <div className="text-xs text-muted bg-panel rounded-xl p-4 border border-line">暂无执行回执</div>
+                  <div className="text-xs text-muted bg-panel rounded-2xl p-4 border border-line">暂无执行回执</div>
                 ) : (
                   <div className="space-y-2">
                     {runEvents.map((ev) => (
-                      <div key={ev.seq} className="p-3 rounded-xl bg-panel border border-line text-xs space-y-1.5">
+                      <div key={ev.seq} className="p-3 rounded-2xl bg-panel border border-line text-xs space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="font-medium text-ink flex items-center gap-1.5">
                             {ev.type === 'receipt' ? (
@@ -450,14 +537,14 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                                 <XCircle className="w-3.5 h-3.5 text-red-500" />
                               )
                             ) : (
-                              <Clock className="w-3.5 h-3.5 text-muted" />
+                              <Clock className="w-3.5 h-3.5 text-brand" />
                             )}
                             <span>{EVENT_LABEL[ev.type] || ev.type}</span>
                             <span className="text-[10px] font-mono text-muted">#{ev.seq}</span>
                           </span>
                           <span className="text-[11px] text-muted font-mono">{ev.at}</span>
                         </div>
-                        <pre className="text-[11px] font-mono text-muted bg-surface border border-line rounded-lg p-2 overflow-x-auto">
+                        <pre className="text-[11px] font-mono text-muted bg-surface border border-line rounded-xl p-2.5 overflow-x-auto">
                           {JSON.stringify(ev.payload, null, 2)}
                         </pre>
                       </div>
@@ -474,7 +561,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                     {detail.artifacts.map((art) => (
-                      <div key={art.id} className="p-3 rounded-xl bg-panel border border-line flex items-center justify-between gap-2">
+                      <div key={art.id} className="p-3 rounded-2xl bg-panel border border-line flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-ink truncate">{art.name}</div>
                           <div className="text-[11px] font-mono text-muted truncate">{art.path}</div>
@@ -485,13 +572,13 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                               const f = await api.readFile(art.path);
                               setPreview({ path: f.path, content: f.content });
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-surface border border-line text-xs text-ink cursor-pointer"
+                            className="px-3 py-1 rounded-full bg-brand-soft text-brand text-xs font-medium cursor-pointer"
                           >
                             预览
                           </button>
                           <a
                             href={downloadFileUrl(art.path)}
-                            className="p-1.5 rounded-lg border border-line text-muted hover:text-ink"
+                            className="p-1.5 rounded-full border border-line text-muted hover:text-ink"
                             title="下载"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -511,9 +598,13 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <pre className="p-4 text-xs font-mono text-ink whitespace-pre-wrap max-h-80 overflow-auto">
-                    {preview.content}
-                  </pre>
+                  <div className="p-4 max-h-96 overflow-auto">
+                    {preview.path.endsWith('.md') ? (
+                      <MarkdownContent content={preview.content} />
+                    ) : (
+                      <pre className="text-xs font-mono text-ink whitespace-pre-wrap">{preview.content}</pre>
+                    )}
+                  </div>
                 </div>
               )}
             </>

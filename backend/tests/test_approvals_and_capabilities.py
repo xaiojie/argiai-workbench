@@ -108,32 +108,48 @@ def test_high_risk_confirmation_gate_approve_and_reject(client: TestClient, auth
 
 
 def test_skills_mcp_and_hermes_config_writeback(client: TestClient, auth_headers: dict[str, str], isolated_root: Path):
-    # 1. Import Skill via inline SKILL.md content
+    # Pre-initialize Hermes config.yaml to verify live sync of Skills, MCP servers, and params
+    cfg_file = isolated_root / "var" / "hermes" / "config.yaml"
+    cfg_file.write_text("agent:\n  max_turns: 100\n", encoding="utf-8")
+
+    # 1. Import Skill via inline SKILL.md content & verify mirror sync into var/hermes/skills/argiai-custom/
     skill_md = "---\nname: weekly-report\ndescription: 生成周报摘要\ncategory: 办公\n---\n# 周报步骤\n1. 汇总进展"
     imp = client.post("/api/skills/import", headers=auth_headers, json={"content": skill_md})
     assert imp.status_code == 200
     assert imp.json()["name"] == "weekly-report"
+    assert imp.json()["hermes_synced"] is True
+    mirror_skill = isolated_root / "var" / "hermes" / "skills" / "argiai-custom" / "weekly-report" / "SKILL.md"
+    assert mirror_skill.exists()
 
     listed = client.get("/api/skills", headers=auth_headers).json()
     assert any(s["name"] == "weekly-report" and s["enabled"] for s in listed["items"])
 
     toggled = client.post("/api/skills/weekly-report/toggle", headers=auth_headers, json={"enabled": False})
     assert toggled.status_code == 200 and toggled.json()["enabled"] is False
+    assert not mirror_skill.exists()
 
-    # 2. MCP server CRUD
+    re_enabled = client.post("/api/skills/weekly-report/toggle", headers=auth_headers, json={"enabled": True})
+    assert re_enabled.status_code == 200 and re_enabled.json()["enabled"] is True
+    assert mirror_skill.exists()
+
+    # 2. MCP server CRUD & verify sync into Hermes config.yaml mcp_servers
     add_mcp = client.post(
         "/api/mcp/servers",
         headers=auth_headers,
         json={"name": "local-demo", "transport": "http", "url": "http://127.0.0.1:9999/mcp", "enabled": True},
     )
     assert add_mcp.status_code == 200
+    assert add_mcp.json()["hermes_sync"]["synced"] is True
+    assert "local-demo" in cfg_file.read_text(encoding="utf-8")
+
     servers = client.get("/api/mcp/servers", headers=auth_headers).json()["items"]
     assert any(s["name"] == "local-demo" for s in servers)
 
-    # 3. Hermes config write-back via mounted config.yaml fallback
-    cfg_file = isolated_root / "var" / "hermes" / "config.yaml"
-    cfg_file.write_text("agent:\n  max_turns: 100\n", encoding="utf-8")
+    tog_mcp = client.post("/api/mcp/servers/local-demo/toggle", headers=auth_headers, json={"enabled": False})
+    assert tog_mcp.status_code == 200
+    assert tog_mcp.json()["hermes_sync"]["count"] == 0
 
+    # 3. Hermes config write-back via mounted config.yaml fallback
     params = client.get("/api/hermes/params", headers=auth_headers)
     assert params.status_code == 200
     mt = next(p for p in params.json()["items"] if p["key"] == "max_turns")

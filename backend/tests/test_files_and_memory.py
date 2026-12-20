@@ -28,6 +28,16 @@ def test_files_crud_upload_search_and_sandbox(client: TestClient, auth_headers: 
     assert sr.status_code == 200
     assert any(it["path"] == "docs/spec.md" for it in sr.json()["items"])
 
+    # Recursive tree for @file autocomplete
+    tr = client.get("/api/files/tree", headers=auth_headers)
+    assert tr.status_code == 200
+    paths = [it["path"] for it in tr.json()["items"]]
+    assert "docs/spec.md" in paths and "uploads/hello.txt" in paths
+
+    tr_q = client.get("/api/files/tree", headers=auth_headers, params={"q": "spec"})
+    assert tr_q.status_code == 200
+    assert [it["path"] for it in tr_q.json()["items"]] == ["docs/spec.md"]
+
     # Path traversal must be rejected
     esc = client.get("/api/files/read", headers=auth_headers, params={"path": "../../etc/passwd"})
     assert esc.status_code == 403

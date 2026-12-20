@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { HealthSummary, Session } from '../types/api';
+import { BrandMark } from './BrandMark';
 
 export type NavTab = 'chat' | 'tasks' | 'brain' | 'settings';
 
@@ -62,18 +63,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const body = (
     <div className="h-full flex flex-col bg-panel border-r border-line w-[264px] select-none">
-      {/* Header */}
+      {/* Header with Official ARGI BrandMark */}
       <div className="h-14 px-4 flex items-center justify-between border-b border-line shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-accent text-surface flex items-center justify-center font-semibold text-sm">
-            A
-          </div>
-          <div className="leading-tight">
-            <div className="text-sm font-semibold text-ink">ArgiAI</div>
-            <div className="flex items-center gap-1.5 text-[11px] text-muted">
-              <span className={`w-1.5 h-1.5 rounded-full ${hermesOk ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              <span>{hermesOk ? 'Hermes 在线' : 'Hermes 未启动'}</span>
-            </div>
+        <div className="flex flex-col gap-0.5">
+          <BrandMark height={22} />
+          <div className="flex items-center gap-1.5 text-[10px] text-muted">
+            <span className={`w-1.5 h-1.5 rounded-full ${hermesOk ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+            <span>{hermesOk ? 'Hermes 内核在线' : 'Hermes 未启动'}</span>
           </div>
         </div>
         <button
@@ -99,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition cursor-pointer ${
                 active
-                  ? 'bg-surface text-ink font-medium shadow-xs border border-line'
+                  ? 'bg-brand-soft text-brand font-semibold border border-brand/20'
                   : 'text-muted hover:text-ink hover:bg-subtle/70 border border-transparent'
               }`}
             >
@@ -127,7 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onCreateSession();
             onCloseMobile();
           }}
-          className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink px-2 py-1 rounded-lg hover:bg-subtle transition cursor-pointer"
+          className="inline-flex items-center gap-1 text-xs text-brand hover:bg-brand-soft px-2 py-1 rounded-full font-medium transition cursor-pointer"
           title="新建对话"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -153,8 +149,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
                 className={`group flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs cursor-pointer transition ${
                   isSelected
-                    ? 'bg-subtle text-ink font-medium'
-                    : 'text-muted hover:text-ink hover:bg-subtle/60'
+                    ? 'bg-surface border border-line text-ink font-medium shadow-2xs'
+                    : 'text-muted hover:text-ink hover:bg-subtle/60 border border-transparent'
                 }`}
               >
                 <span className="truncate flex-1">{s.title}</span>
@@ -163,7 +159,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     e.stopPropagation();
                     onDeleteSession(s.id);
                   }}
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-surface text-muted hover:text-red-500 transition cursor-pointer"
+                  className="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-subtle text-muted hover:text-red-500 transition cursor-pointer"
                   title="删除会话"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -177,7 +173,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Footer */}
       <div className="p-3 border-t border-line flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-full bg-subtle border border-line flex items-center justify-center text-xs font-medium text-ink uppercase">
+          <div className="w-7 h-7 rounded-full bg-brand-soft border border-brand/20 flex items-center justify-center text-xs font-semibold text-brand uppercase">
             {subject.slice(0, 1)}
           </div>
           <div className="min-w-0">
@@ -209,9 +205,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop */}
       <aside className="hidden md:block shrink-0 h-full">{body}</aside>
-      {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={onCloseMobile} />

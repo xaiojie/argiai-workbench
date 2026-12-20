@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Menu } from 'lucide-react';
-import { api, setToken } from './lib/api';
+import { api, setToken, setUnauthorizedHandler } from './lib/api';
 import type { HealthSummary, Session } from './types/api';
 import { LoginView } from './components/LoginView';
 import { Sidebar, type NavTab } from './components/Sidebar';
@@ -8,10 +8,12 @@ import { WorkspaceChat } from './components/WorkspaceChat';
 import { TasksView } from './components/TasksView';
 import { BrainView } from './components/BrainView';
 import { SettingsView } from './components/SettingsView';
+import { BrandMark } from './components/BrandMark';
 
 export const App: React.FC = () => {
   const [authChecked, setAuthChecked] = useState(false);
   const [subject, setSubject] = useState('');
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(() => localStorage.getItem('argiai_theme') === 'dark');
@@ -26,6 +28,15 @@ export const App: React.FC = () => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('argiai_theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  // 全局 401 监听：token 过期或被吊销时平滑回到登录页
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setSubject('');
+      setSessionExpired(true);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   const refreshHealth = async () => {
     try {
@@ -65,6 +76,7 @@ export const App: React.FC = () => {
   };
 
   const bootstrapAuthed = async (sub: string) => {
+    setSessionExpired(false);
     setSubject(sub);
     setAuthChecked(true);
     await Promise.all([refreshHealth(), refreshSessions(true), refreshApprovalsCount()]);
@@ -85,7 +97,6 @@ export const App: React.FC = () => {
     })();
   }, []);
 
-  // Periodic lightweight health & approval sync
   useEffect(() => {
     if (!subject) return;
     const timer = window.setInterval(() => {
@@ -123,6 +134,7 @@ export const App: React.FC = () => {
       // ignore
     }
     setToken('');
+    setSessionExpired(false);
     setSubject('');
   };
 
@@ -135,7 +147,7 @@ export const App: React.FC = () => {
   }
 
   if (!subject) {
-    return <LoginView onSuccess={(sub) => bootstrapAuthed(sub)} />;
+    return <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub)} />;
   }
 
   return (
@@ -168,7 +180,7 @@ export const App: React.FC = () => {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="text-xs font-semibold text-ink">ArgiAI · Hermes 工作台</span>
+          <BrandMark height={18} />
           <div className="w-8" />
         </div>
 

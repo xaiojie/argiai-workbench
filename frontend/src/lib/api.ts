@@ -19,6 +19,11 @@ import type {
 } from '../types/api';
 
 const TOKEN_KEY = 'argiai_auth_token';
+let unauthorizedListener: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedListener = fn;
+}
 
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -64,6 +69,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
   }
   if (!resp.ok) {
+    if (resp.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/me') {
+      setToken('');
+      unauthorizedListener?.();
+    }
     throw new ApiError(data?.message || `请求失败 (${resp.status})`, resp.status, data?.code || 'HTTP_ERROR');
   }
   return data as T;
@@ -220,6 +229,8 @@ export const api = {
   // Files
   listFiles: (path = '') =>
     request<{ path: string; items: FileItem[]; total: number }>(`/api/files?path=${encodeURIComponent(path)}`),
+  listFilesTree: (q = '') =>
+    request<{ items: FileItem[]; total: number }>(`/api/files/tree${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   readFile: (path: string) =>
     request<FileItem & { content: string }>(`/api/files/read?path=${encodeURIComponent(path)}`),
   writeFile: (path: string, content: string) =>
@@ -278,9 +289,12 @@ export const api = {
   getSkillDetail: (name: string) =>
     request<{ name: string; content: string; meta: SkillItem }>(`/api/skills/${encodeURIComponent(name)}`),
   importSkill: (body: { name?: string; url?: string; content?: string }) =>
-    request<{ name: string; path: string }>('/api/skills/import', { method: 'POST', body: JSON.stringify(body) }),
+    request<{ name: string; path: string; hermes_synced?: boolean }>('/api/skills/import', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   toggleSkill: (name: string, enabled: boolean) =>
-    request<{ name: string; enabled: boolean }>(`/api/skills/${encodeURIComponent(name)}/toggle`, {
+    request<{ name: string; enabled: boolean; hermes_synced?: boolean }>(`/api/skills/${encodeURIComponent(name)}/toggle`, {
       method: 'POST',
       body: JSON.stringify({ enabled }),
     }),
@@ -290,14 +304,23 @@ export const api = {
   // MCP
   listMcpServers: () => request<{ items: McpServerItem[]; total: number }>('/api/mcp/servers'),
   upsertMcpServer: (body: Partial<McpServerItem> & { name: string }) =>
-    request<{ name: string; total: number }>('/api/mcp/servers', { method: 'POST', body: JSON.stringify(body) }),
+    request<{ name: string; total: number; hermes_sync?: { synced: boolean; count?: number; reason?: string } }>(
+      '/api/mcp/servers',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   toggleMcpServer: (name: string, enabled: boolean) =>
-    request<{ name: string; enabled: boolean }>(`/api/mcp/servers/${encodeURIComponent(name)}/toggle`, {
-      method: 'POST',
-      body: JSON.stringify({ enabled }),
-    }),
+    request<{ name: string; enabled: boolean; hermes_sync?: { synced: boolean; count?: number } }>(
+      `/api/mcp/servers/${encodeURIComponent(name)}/toggle`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ enabled }),
+      },
+    ),
   deleteMcpServer: (name: string) =>
-    request<{ deleted: boolean }>(`/api/mcp/servers/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    request<{ deleted: boolean; hermes_sync?: { synced: boolean; count?: number } }>(
+      `/api/mcp/servers/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
   testMcpServer: (name: string) =>
     request<{ ok: boolean; server: string; detail: string; tools: Array<{ name: string; description: string }> }>(
       `/api/mcp/servers/${encodeURIComponent(name)}/test`,
