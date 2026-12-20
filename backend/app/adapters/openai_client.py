@@ -2,12 +2,25 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any, Iterator
 
 import httpx
 
 from app.core.errors import ArgiError, err
+
+
+def _pick_proxy(base_url: str) -> str | None:
+    """安全获取代理地址，绕开 httpx 解析 macOS NO_PROXY 中裸 '::1' 导致的 InvalidURL Bug。"""
+    low = base_url.lower()
+    if any(h in low for h in ("127.0.0.1", "localhost", "::1", "api.deepseek.com", "bigmodel.cn", "aliyuncs.com", "moonshot.cn", "siliconflow.cn")):
+        return None
+    for env_name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        val = (os.environ.get(env_name) or "").strip()
+        if val.startswith(("http://", "https://", "socks5://", "socks5h://")):
+            return val
+    return None
 
 
 def mask_key(key: str) -> str:
@@ -33,6 +46,10 @@ class OpenAICompatClient:
             h["Authorization"] = f"Bearer {self.api_key}"
         return h
 
+    def _client(self, timeout: float | httpx.Timeout) -> httpx.Client:
+        proxy = _pick_proxy(self.base_url)
+        return httpx.Client(timeout=timeout, trust_env=False, proxy=proxy)
+
     def complete(
         self,
         messages: list[dict[str, Any]],
@@ -55,7 +72,7 @@ class OpenAICompatClient:
             body["tool_choice"] = "auto"
         t0 = time.time()
         try:
-            with httpx.Client(timeout=self.timeout_s, trust_env=True) as client:
+            with self._client(self.timeout_s) as client:
                 resp = client.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers())
             if resp.status_code >= 400:
                 raise err("MODEL_UNAVAILABLE", f"模型接口返回 HTTP {resp.status_code}：{resp.text[:240]}")
@@ -112,7 +129,7 @@ class OpenAICompatClient:
 
         tool_acc: dict[int, dict[str, Any]] = {}
         try:
-            with httpx.Client(timeout=httpx.Timeout(connect=10, read=self.timeout_s, write=15, pool=10), trust_env=True) as client:
+            with self._client(httpx.Timeout(connect=10, read=self.timeout_s, write=15, pool=10)) as client:
                 with client.stream("POST", f"{self.base_url}/chat/completions", json=body, headers=self._headers()) as resp:
                     if resp.status_code >= 400:
                         text = resp.read().decode("utf-8", errors="replace")
@@ -177,7 +194,7 @@ class OpenAICompatClient:
             "stream": False,
         }
         try:
-            with httpx.Client(timeout=timeout_s, trust_env=True) as client:
+            with self._client(timeout_s) as client:
                 r = client.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers())
             ms = int((time.time() - t0) * 1000)
             if r.status_code >= 400:
