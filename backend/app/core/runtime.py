@@ -26,6 +26,7 @@ class RunRequest:
     kind: str = "chat"           # chat | task
     runner: str = "hermes"       # hermes | direct
     model_tier: str = "default"
+    model_key: str = ""          # 可选："provider_id::model_id"
     file_refs: list[str] = field(default_factory=list)
     history: list[dict[str, str]] = field(default_factory=list)
     system: str = ""
@@ -209,7 +210,7 @@ class RunManager:
         self._ensure_pool()
         rid = f"R-{uuid.uuid4().hex[:10]}"
         runner_name = (req.runner or self.container.default_runner(req.tenant_id)).strip().lower()
-        runner_obj = self.container.make_runner(runner_name, tenant_id=req.tenant_id)
+        runner_obj = self.container.make_runner(runner_name, tenant_id=req.tenant_id, model_key=req.model_key)
         run = self.container.store.create_run(
             run_id=rid,
             tenant_id=req.tenant_id,
@@ -217,7 +218,7 @@ class RunManager:
             session_id=req.session_id,
             task_id=req.task_id,
             runner=runner_obj.name,
-            model=self.container.active_model_name(req.model_tier, tenant_id=req.tenant_id),
+            model=self.container.active_model_name(req.model_tier, tenant_id=req.tenant_id, model_key=req.model_key),
             kind=req.kind,
             prompt=req.prompt,
         )

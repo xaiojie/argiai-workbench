@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -13,6 +14,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   Sparkles,
@@ -25,6 +27,8 @@ import {
 import { api, downloadFileUrl, streamRunEvents } from '../lib/api';
 import type {
   ApprovalItem,
+  AvailableModelItem,
+  AvailableModelsCatalog,
   ChatMessage,
   FileItem,
   HealthSummary,
@@ -32,6 +36,7 @@ import type {
   Session,
 } from '../types/api';
 import { MarkdownContent } from './MarkdownContent';
+import { ModelIcon } from './ModelIcon';
 
 interface WorkspaceChatProps {
   sessionId: string;
@@ -121,10 +126,89 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [previewFile, setPreviewFile] = useState<{ path: string; content: string } | null>(null);
   const [toast, setToast] = useState('');
 
+  // Selectable chat models from configured providers
+  const [modelCatalog, setModelCatalog] = useState<AvailableModelsCatalog | null>(null);
+  const [selectedModelKey, setSelectedModelKey] = useState<string>(
+    () => localStorage.getItem('argiai_preferred_model_key') || '',
+  );
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
+  const modelPickerRef = useRef<HTMLDivElement | null>(null);
+
   const stopStreamRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const titleTimersRef = useRef<number[]>([]);
+
+  const refreshModels = async () => {
+    try {
+      const cat = await api.listAvailableModels();
+      setModelCatalog(cat);
+      setSelectedModelKey((prev) => {
+        if (prev && cat.items.some((m) => m.id === prev)) return prev;
+        return cat.default_model_key || cat.items[0]?.id || '';
+      });
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    refreshModels();
+  }, []);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const onOutside = (ev: MouseEvent) => {
+      if (modelPickerRef.current && !modelPickerRef.current.contains(ev.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onOutside);
+    return () => window.removeEventListener('mousedown', onOutside);
+  }, [modelMenuOpen]);
+
+  const activeModel: AvailableModelItem | null = useMemo(() => {
+    if (!modelCatalog || modelCatalog.items.length === 0) return null;
+    return (
+      modelCatalog.items.find((m) => m.id === selectedModelKey) ||
+      modelCatalog.items.find((m) => m.id === modelCatalog.default_model_key) ||
+      modelCatalog.items[0] ||
+      null
+    );
+  }, [modelCatalog, selectedModelKey]);
+
+  const filteredProviders = useMemo(() => {
+    if (!modelCatalog) return [];
+    const kw = modelSearch.trim().toLowerCase();
+    if (!kw) return modelCatalog.providers;
+    return modelCatalog.providers
+      .map((p) => ({
+        ...p,
+        models: p.models.filter(
+          (m) =>
+            m.display_name.toLowerCase().includes(kw) ||
+            m.model_id.toLowerCase().includes(kw) ||
+            p.name.toLowerCase().includes(kw),
+        ),
+      }))
+      .filter((p) => p.models.length > 0);
+  }, [modelCatalog, modelSearch]);
+
+  const handleSelectModel = async (item: AvailableModelItem) => {
+    setSelectedModelKey(item.id);
+    localStorage.setItem('argiai_preferred_model_key', item.id);
+    setModelMenuOpen(false);
+    setModelSearch('');
+    if (sessionId && !readOnly) {
+      try {
+        await api.updateSession(sessionId, { model_key: item.id });
+        setSession((prev) => (prev ? { ...prev, model_key: item.id } : prev));
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   useEffect(() => {
     localStorage.setItem('argiai_right_open', rightOpen ? '1' : '0');
@@ -180,6 +264,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       setSession(detail.session);
       setMessages(detail.messages);
       setApprovals(detail.approvals);
+      if (detail.session?.model_key) {
+        setSelectedModelKey(detail.session.model_key);
+      }
     } catch {
       // ignore if deleted
     }
@@ -329,8 +416,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     setMessages((prev) => [...prev, tempUser]);
 
     try {
-      // 默认始终沿用服务端配置的执行引擎（默认 Hermes），不在前台暴露底层切换
-      const started = await api.sendMessage(sessionId, prompt, refsToSend);
+      // 发送用户所选模型（默认沿用平台默认模型，选中其他模型时后端自动路由至对应供应商即时执行）
+      const started = await api.sendMessage(
+        sessionId,
+        prompt,
+        refsToSend,
+        undefined,
+        activeModel?.id || selectedModelKey || undefined,
+      );
       const initialLive: LiveState = {
         runId: started.run_id,
         runner: started.runner,
@@ -988,19 +1081,10 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               </div>
             )}
 
-            <div className="flex items-end gap-2 bg-panel border border-line rounded-2xl p-2 focus-within:border-brand/50 focus-within:ring-2 focus-within:ring-brand/10 transition">
-              <button
-                onClick={openFilePicker}
-                className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${
-                  showFilePicker ? 'bg-brand-soft text-brand' : 'text-muted hover:text-brand hover:bg-subtle'
-                }`}
-                title="引用工作区文件 (@文件)"
-              >
-                <AtSign className="w-4 h-4" />
-              </button>
+            <div className="bg-panel border border-line rounded-2xl p-2.5 focus-within:border-brand/50 focus-within:ring-2 focus-within:ring-brand/10 transition">
               <textarea
                 ref={textareaRef}
-                rows={1}
+                rows={2}
                 value={input}
                 disabled={readOnly}
                 onChange={(e) => handleInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
@@ -1032,27 +1116,167 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     handleSend();
                   }
                 }}
-                placeholder={readOnly ? '当前角色为只读访客权限，仅支持浏览历史对话与工作区文件...' : '输入指令（Enter 发送，键入 @ 引用任意目录文件，或直接拖拽文件上传）...'}
-                className="flex-1 bg-transparent text-sm text-ink placeholder:text-muted resize-none py-1.5 focus:outline-none max-h-40 disabled:opacity-60"
+                placeholder={readOnly ? '当前角色为只读访客权限，仅支持浏览历史对话与工作区文件...' : '输入指令（Enter 发送，Shift+Enter 换行，键入 @ 引用工作区文件，或直接拖拽上传）...'}
+                className="w-full bg-transparent text-sm text-ink placeholder:text-muted resize-none px-1.5 py-1 focus:outline-none max-h-40 disabled:opacity-60"
               />
-              {live ? (
-                <button
-                  onClick={handleStop}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-red-600 text-white text-xs font-medium hover:bg-red-700 transition cursor-pointer shrink-0"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                  停止
-                </button>
-              ) : (
-                <button
-                  onClick={handleSend}
-                  disabled={readOnly || !input.trim() || !sessionId}
-                  className="p-2 rounded-full bg-accent text-surface hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
-                  title={readOnly ? '只读权限不可发送' : '发送'}
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1.5 mt-1 border-t border-line/60">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={openFilePicker}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs transition cursor-pointer shrink-0 ${
+                      showFilePicker ? 'bg-brand-soft text-brand font-medium' : 'text-muted hover:text-brand hover:bg-subtle'
+                    }`}
+                    title="引用工作区文件 (@文件)"
+                  >
+                    <AtSign className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">文件</span>
+                  </button>
+
+                  {/* Chat Model Selector Pill */}
+                  <div className="relative" ref={modelPickerRef}>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        const next = !modelMenuOpen;
+                        setModelMenuOpen(next);
+                        if (next) refreshModels();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:border-brand/50 transition cursor-pointer disabled:opacity-50 max-w-[220px] sm:max-w-[280px]"
+                      title={activeModel ? `${activeModel.provider_name} · ${activeModel.model_id}` : '选择对话模型'}
+                    >
+                      <ModelIcon
+                        icon={activeModel?.icon || activeModel?.provider_icon || 'deepseek'}
+                        size={15}
+                      />
+                      <span className="font-medium truncate">
+                        {activeModel?.display_name || '默认模型'}
+                      </span>
+                      {activeModel?.capabilities?.includes('reasoning') && (
+                        <span className="hidden sm:inline px-1.5 py-0.5 rounded-md text-[10px] bg-brand-soft text-brand font-semibold shrink-0">
+                          思考
+                        </span>
+                      )}
+                      <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" />
+                    </button>
+
+                    {modelMenuOpen && (
+                      <div className="absolute bottom-full left-0 mb-2 w-80 max-w-[88vw] bg-surface border border-line rounded-2xl shadow-2xl p-2 z-40">
+                        <div className="px-2 py-1.5 flex items-center justify-between gap-2 border-b border-line mb-1.5">
+                          <span className="text-[11px] font-semibold text-ink">选择对话模型</span>
+                          {modelCatalog?.tenant_override ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 font-medium">
+                              租户独立通道
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-muted">
+                              共 {modelCatalog?.items.length || 0} 个可用
+                            </span>
+                          )}
+                        </div>
+
+                        {(modelCatalog?.items.length || 0) > 5 && (
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 mb-1.5 rounded-xl bg-panel border border-line">
+                            <Search className="w-3.5 h-3.5 text-muted" />
+                            <input
+                              value={modelSearch}
+                              onChange={(e) => setModelSearch(e.target.value)}
+                              placeholder="搜索模型或供应商..."
+                              className="flex-1 bg-transparent text-xs text-ink focus:outline-none"
+                            />
+                          </div>
+                        )}
+
+                        <div className="max-h-72 overflow-y-auto space-y-2 pr-0.5">
+                          {filteredProviders.length === 0 ? (
+                            <div className="py-6 text-center text-xs text-muted">
+                              暂无已启用的对话模型
+                            </div>
+                          ) : (
+                            filteredProviders.map((prov) => (
+                              <div key={prov.id} className="space-y-0.5">
+                                <div className="px-2 py-1 flex items-center gap-1.5 text-[10px] font-semibold text-muted uppercase tracking-wider">
+                                  <ModelIcon icon={prov.icon} size={12} />
+                                  <span className="truncate">{prov.name}</span>
+                                </div>
+                                {prov.models.map((m) => {
+                                  const isSel = activeModel?.id === m.id;
+                                  return (
+                                    <button
+                                      key={m.id}
+                                      type="button"
+                                      onClick={() => handleSelectModel(m)}
+                                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                                        isSel
+                                          ? 'bg-brand-soft text-brand'
+                                          : 'text-ink hover:bg-panel'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <ModelIcon icon={m.icon} fallback={prov.icon} size={16} />
+                                        <div className="min-w-0">
+                                          <div className="text-xs font-medium truncate flex items-center gap-1.5">
+                                            <span className="truncate">{m.display_name}</span>
+                                            {m.is_default && (
+                                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-brand/15 text-brand font-semibold shrink-0">
+                                                默认
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="text-[10px] text-muted font-mono truncate">
+                                            {m.model_id}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        {m.capabilities?.includes('reasoning') && (
+                                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-brand/10 text-brand font-medium">
+                                            推理
+                                          </span>
+                                        )}
+                                        {m.capabilities?.includes('vision') && (
+                                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 font-medium">
+                                            视觉
+                                          </span>
+                                        )}
+                                        {isSel && <Check className="w-3.5 h-3.5 text-brand" />}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {live ? (
+                    <button
+                      onClick={handleStop}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600 text-white text-xs font-medium hover:bg-red-700 transition cursor-pointer shrink-0"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      停止
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handleSend}
+                      disabled={readOnly || !input.trim() || !sessionId}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-accent text-surface text-xs font-medium hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
+                      title={readOnly ? '只读权限不可发送' : '发送 (Enter)'}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">发送</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>

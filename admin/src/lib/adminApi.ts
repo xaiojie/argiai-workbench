@@ -429,4 +429,57 @@ export const adminApi = {
     req<{ id: string; deleted: boolean }>(`/api/admin/community/contents/${encodeURIComponent(cid)}`, {
       method: 'DELETE',
     }),
+
+  // Model Providers & Model Catalog (Schema v4)
+  listModelProviders: () =>
+    req<{ items: any[]; total: number; presets: any[]; icons: Array<{ id: string; label: string }> }>('/api/admin/model-providers'),
+  createModelProvider: (body: any) =>
+    req<{ item: any }>('/api/admin/model-providers', { method: 'POST', body: JSON.stringify(body) }),
+  updateModelProvider: (pid: string, body: any) =>
+    req<{ item: any; hermes_sync?: any }>(`/api/admin/model-providers/${encodeURIComponent(pid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteModelProvider: (pid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/model-providers/${encodeURIComponent(pid)}`, {
+      method: 'DELETE',
+    }),
+  probeModelProvider: (pid: string, body?: any) =>
+    req<any>(`/api/admin/model-providers/${encodeURIComponent(pid)}/probe`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+  fetchProviderModels: (pid: string, body?: { base_url?: string; api_key?: string; auto_enable?: boolean; chat_only?: boolean }) =>
+    req<{
+      ok: boolean;
+      provider_id: string;
+      fetched_count: number;
+      added_count: number;
+      skipped_non_chat?: number;
+      ms: number;
+      error?: string;
+      items: any[];
+    }>(`/api/admin/model-providers/${encodeURIComponent(pid)}/fetch-models`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+
+  listProviderModels: (params?: { provider_id?: string; enabled?: string; q?: string }) =>
+    req<{ items: any[]; total: number; icons: Array<{ id: string; label: string }> }>(`/api/admin/models${qs(params || {})}`),
+  createProviderModel: (body: any) =>
+    req<{ item: any; hermes_sync?: any }>('/api/admin/models', { method: 'POST', body: JSON.stringify(body) }),
+  updateProviderModel: (mid: string, body: any) =>
+    req<{ item: any; hermes_sync?: any }>(`/api/admin/models/${encodeURI(mid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  batchProviderModels: (body: { ids: string[]; enabled?: boolean; delete?: boolean }) =>
+    req<{ ok: boolean; affected: number }>('/api/admin/models/batch', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteProviderModel: (mid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/models/${encodeURI(mid)}`, {
+      method: 'DELETE',
+    }),
 };

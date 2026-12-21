@@ -207,18 +207,6 @@ export const App: React.FC = () => {
     setSubject('');
   };
 
-  if (!authChecked) {
-    return (
-      <div className="h-screen flex items-center justify-center bg-surface text-xs text-muted">
-        正在初始化 ArgiAI 工作台...
-      </div>
-    );
-  }
-
-  if (!subject) {
-    return <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub, true)} />;
-  }
-
   const isFeatOn = (k: string) => features[k] !== false;
   const hasPerm = (p: string) => permissions.length === 0 || permissions.includes('*') || permissions.includes(p);
   const readOnlyChat = !hasPerm('session.write');
@@ -232,10 +220,23 @@ export const App: React.FC = () => {
   });
 
   useEffect(() => {
+    if (!subject) return;
     if (visibleTabs.length > 0 && !visibleTabs.includes(activeTab)) {
       setActiveTab(visibleTabs[0]);
     }
-  }, [features, permissions]);
+  }, [subject, features, permissions, activeTab]);
+
+  if (!authChecked) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-surface text-xs text-muted">
+        正在初始化 ArgiAI 工作台...
+      </div>
+    );
+  }
+
+  if (!subject) {
+    return <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub, true)} />;
+  }
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-surface text-ink">

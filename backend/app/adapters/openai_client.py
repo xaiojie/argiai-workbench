@@ -229,6 +229,51 @@ class OpenAICompatClient:
                 })
             yield {"type": "tool_calls", "tool_calls": calls}
 
+    def list_models(self, timeout_s: float = 15.0) -> dict[str, Any]:
+        """向 OpenAI 兼容接口发起 GET /models 真实拉取可用模型列表。"""
+        t0 = time.time()
+        if not self.base_url:
+            return {"ok": False, "models": [], "total": 0, "ms": 0, "error": "Base URL 不能为空"}
+        try:
+            with self._client(timeout_s) as client:
+                r = client.get(f"{self.base_url}/models", headers=self._headers())
+            ms = int((time.time() - t0) * 1000)
+            if r.status_code >= 400:
+                return {"ok": False, "models": [], "total": 0, "ms": ms, "error": f"HTTP {r.status_code}: {r.text[:240]}"}
+            data = r.json()
+            raw_list = data.get("data") if isinstance(data, dict) else None
+            if not isinstance(raw_list, list) and isinstance(data, dict):
+                raw_list = data.get("models")
+            if not isinstance(raw_list, list) and isinstance(data, list):
+                raw_list = data
+            if not isinstance(raw_list, list):
+                return {"ok": False, "models": [], "total": 0, "ms": ms, "error": "返回格式未包含 data/models 列表"}
+
+            seen: set[str] = set()
+            items: list[dict[str, Any]] = []
+            for row in raw_list:
+                if isinstance(row, str):
+                    mid = row.strip()
+                    owned_by = ""
+                    ctx_len = 0
+                elif isinstance(row, dict):
+                    mid = str(row.get("id") or row.get("name") or row.get("model") or "").strip()
+                    owned_by = str(row.get("owned_by") or row.get("provider") or "").strip()
+                    ctx_len = int(row.get("context_length") or row.get("context_window") or 0)
+                else:
+                    continue
+                if not mid or mid in seen:
+                    continue
+                seen.add(mid)
+                items.append({
+                    "id": mid,
+                    "owned_by": owned_by,
+                    "context_length": ctx_len,
+                })
+            return {"ok": True, "models": items, "total": len(items), "ms": ms}
+        except Exception as exc:
+            return {"ok": False, "models": [], "total": 0, "ms": int((time.time() - t0) * 1000), "error": f"{type(exc).__name__}: {exc}"}
+
     def probe(self, model: str | None = None, timeout_s: float = 20.0) -> dict[str, Any]:
         """真实发起一次极简 chat/completions 探测，验证 Base URL + Key + Model 全通。"""
         t0 = time.time()

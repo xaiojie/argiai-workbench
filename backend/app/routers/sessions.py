@@ -19,17 +19,20 @@ router = APIRouter(prefix="/api/sessions", tags=["主对话工作区"])
 class CreateSessionBody(BaseModel):
     title: str = "新对话"
     runner: str | None = None
+    model_key: str | None = None
 
 
 class UpdateSessionBody(BaseModel):
     title: str | None = None
     runner: str | None = None
+    model_key: str | None = None
 
 
 class SendMessageBody(BaseModel):
     prompt: str = Field(..., min_length=1)
     file_refs: list[str] = Field(default_factory=list)
     runner: str | None = None
+    model_key: str | None = None
 
 
 class PromoteTaskBody(BaseModel):
@@ -68,6 +71,7 @@ def create_session(
         runner=runner,
         tenant_id=principal.tenant_id,
         owner_id=principal.username,
+        model_key=(payload.model_key or "").strip(),
     )
     return session
 
@@ -169,8 +173,14 @@ def send_message(
     runner = (body.runner or ctn.default_runner()).strip().lower()
     if runner not in ("hermes", "direct"):
         runner = ctn.default_runner()
+    chosen_model_key = (body.model_key if body.model_key is not None else session.get("model_key") or "").strip()
+    sess_patch: dict[str, str] = {}
     if runner != session.get("runner"):
-        ctn.store.update_session(session_id, {"runner": runner})
+        sess_patch["runner"] = runner
+    if chosen_model_key != (session.get("model_key") or ""):
+        sess_patch["model_key"] = chosen_model_key
+    if sess_patch:
+        ctn.store.update_session(session_id, sess_patch)
 
     tenant = ctn.store.get_tenant(principal.tenant_id) or {}
     tenant_sys = str((tenant.get("config") or {}).get("system_prompt") or "").strip()
@@ -184,12 +194,13 @@ def send_message(
             task_id=session.get("task_id", ""),
             kind="chat",
             runner=runner,
+            model_key=chosen_model_key,
             file_refs=body.file_refs,
             history=history,
             system=tenant_sys,
         )
     )
-    return {"run_id": run["id"], "status": run["status"], "runner": run["runner"], "session_id": session_id}
+    return {"run_id": run["id"], "status": run["status"], "runner": run["runner"], "model": run.get("model", ""), "session_id": session_id}
 
 
 @router.post("/{session_id}/promote-task")

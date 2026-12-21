@@ -1,38 +1,30 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
+  Boxes,
   Cpu,
   Eye,
   Plug,
   Plus,
   RefreshCw,
   Save,
-  Sparkles,
+  Server,
   Terminal,
   Trash2,
   Zap,
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, Modal, SectionHeader, ToggleSwitch } from './UiKit';
+import { ModelManagementView } from './ModelManagementView';
 
 export const CapabilitiesSection: React.FC<{
   me: AuthMe;
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({ me, onToast }) => {
-  const [subTab, setSubTab] = useState<'models' | 'skills' | 'mcp' | 'hermes'>('models');
+  const [subTab, setSubTab] = useState<'providers' | 'models' | 'skills' | 'mcp' | 'hermes'>('providers');
+  const [modelFilterPid, setModelFilterPid] = useState('');
+  const [modelCounts, setModelCounts] = useState({ providers: 0, models: 0, enabledModels: 0 });
   const canManage = me.is_super_admin || me.permissions.includes('capability.manage');
-
-  // Models state
-  const [presets, setPresets] = useState<any[]>([]);
-  const [mProvider, setMProvider] = useState('deepseek');
-  const [mBaseUrl, setMBaseUrl] = useState('');
-  const [mModel, setMModel] = useState('');
-  const [mKey, setMKey] = useState('');
-  const [mKeyMasked, setMKeyMasked] = useState('');
-  const [mRunner, setMRunner] = useState<'hermes' | 'direct'>('hermes');
-  const [syncHermes, setSyncHermes] = useState(true);
-  const [probeRes, setProbeRes] = useState<any>(null);
-  const [savingModel, setSavingModel] = useState(false);
 
   // Skills state
   const [skills, setSkills] = useState<any[]>([]);
@@ -60,18 +52,6 @@ export const CapabilitiesSection: React.FC<{
   const [logsModal, setLogsModal] = useState(false);
   const [hermesLogs, setHermesLogs] = useState('');
 
-  const loadModels = async () => {
-    const res = await adminApi.getModelConfig();
-    setPresets(res.presets || []);
-    const c = res.config || {};
-    setMProvider(c.provider_id || 'deepseek');
-    setMBaseUrl(c.base_url || '');
-    setMModel(c.model || '');
-    setMKeyMasked(c.api_key_masked || '');
-    setMKey('');
-    setMRunner(c.default_runner || 'hermes');
-  };
-
   const loadSkills = async () => {
     const res = await adminApi.listSkills();
     setSkills(res.items || []);
@@ -92,8 +72,7 @@ export const CapabilitiesSection: React.FC<{
   useEffect(() => {
     (async () => {
       try {
-        if (subTab === 'models') await loadModels();
-        else if (subTab === 'skills') await loadSkills();
+        if (subTab === 'skills') await loadSkills();
         else if (subTab === 'mcp') await loadMcps();
         else if (subTab === 'hermes') await loadHermes();
       } catch (err: any) {
@@ -101,41 +80,6 @@ export const CapabilitiesSection: React.FC<{
       }
     })();
   }, [subTab]);
-
-  const handleSaveModel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingModel(true);
-    try {
-      const res: any = await adminApi.saveModelConfig({
-        provider_id: mProvider,
-        base_url: mBaseUrl,
-        model: mModel,
-        api_key: mKey,
-        default_runner: mRunner,
-        sync_hermes: syncHermes,
-      });
-      onToast(`模型通道已保存${res?.hermes_sync?.ok ? '并同步至 Hermes' : ''}`);
-      await loadModels();
-    } catch (err: any) {
-      onToast(err?.message || '保存失败', false);
-    } finally {
-      setSavingModel(false);
-    }
-  };
-
-  const handleProbeModel = async () => {
-    setProbeRes({ loading: true });
-    try {
-      const res = await adminApi.probeModel({
-        base_url: mBaseUrl || undefined,
-        model: mModel || undefined,
-        api_key: mKey || undefined,
-      });
-      setProbeRes(res);
-    } catch (err: any) {
-      setProbeRes({ ok: false, error: err?.message || '探测失败' });
-    }
-  };
 
   const handleImportSkill = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,7 +156,8 @@ export const CapabilitiesSection: React.FC<{
 
       <div className="flex flex-wrap gap-2">
         {[
-          { id: 'models', label: '模型与中转站', icon: Sparkles },
+          { id: 'providers', label: `模型供应商管理${modelCounts.providers ? ` (${modelCounts.providers})` : ''}`, icon: Server },
+          { id: 'models', label: `模型管理${modelCounts.models ? ` (${modelCounts.enabledModels}/${modelCounts.models})` : ''}`, icon: Boxes },
           { id: 'skills', label: `Skills 技能库 (${skills.length})`, icon: BookOpen },
           { id: 'mcp', label: `MCP 工具服务 (${mcps.length})`, icon: Plug },
           { id: 'hermes', label: 'Hermes 参数与日志', icon: Cpu },
@@ -223,7 +168,10 @@ export const CapabilitiesSection: React.FC<{
             <button
               key={t.id}
               type="button"
-              onClick={() => setSubTab(t.id as any)}
+              onClick={() => {
+                if (t.id === 'models' && subTab !== 'models') setModelFilterPid('');
+                setSubTab(t.id as any);
+              }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 active ? 'bg-brand text-white border-brand' : 'bg-surface border-line text-muted hover:text-ink'
               }`}
@@ -235,96 +183,19 @@ export const CapabilitiesSection: React.FC<{
         })}
       </div>
 
-      {/* 1. Models */}
-      {subTab === 'models' && (
-        <Card title="全局默认模型与 OpenAI 兼容中转站配置" subtitle="支持 DeepSeek、OpenAI、通义千问、智谱、Moonshot、硅基流动、自定义中转站与本地 Ollama">
-          <form onSubmit={handleSaveModel} className="space-y-4 max-w-2xl">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">供应商预设</label>
-                <select
-                  value={mProvider}
-                  disabled={!canManage}
-                  onChange={(e) => {
-                    const pid = e.target.value;
-                    setMProvider(pid);
-                    const found = presets.find((p) => p.id === pid);
-                    if (found) {
-                      setMBaseUrl(found.base_url || '');
-                      setMModel(found.models?.default || '');
-                    }
-                  }}
-                  className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink"
-                >
-                  {presets.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name || p.id}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">默认执行引擎</label>
-                <select
-                  value={mRunner}
-                  disabled={!canManage}
-                  onChange={(e) => setMRunner(e.target.value as any)}
-                  className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink"
-                >
-                  <option value="hermes">Hermes Agent 内核（推荐）</option>
-                  <option value="direct">直连 OpenAI 兼容多步代理</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">接口地址 (Base URL)</label>
-                <input value={mBaseUrl} disabled={!canManage} onChange={(e) => setMBaseUrl(e.target.value)} className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted mb-1">默认模型标识</label>
-                <input value={mModel} disabled={!canManage} onChange={(e) => setMModel(e.target.value)} className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">
-                API Key {mKeyMasked ? `（当前已保存：${mKeyMasked}，留空保持不变）` : ''}
-              </label>
-              <input
-                type="password"
-                value={mKey}
-                disabled={!canManage}
-                onChange={(e) => setMKey(e.target.value)}
-                placeholder="输入新 API Key 覆盖保存"
-                className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
-              />
-            </div>
-
-            <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
-              <input type="checkbox" checked={syncHermes} disabled={!canManage} onChange={(e) => setSyncHermes(e.target.checked)} className="accent-brand" />
-              <span>保存时同步写入 Hermes 容器 <code>config.yaml / .env</code></span>
-            </label>
-
-            <div className="flex items-center gap-2.5 flex-wrap pt-1">
-              {canManage && (
-                <button type="submit" disabled={savingModel} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer disabled:opacity-50">
-                  <Save className="w-3.5 h-3.5" />
-                  {savingModel ? '保存中...' : '保存模型配置'}
-                </button>
-              )}
-              <button type="button" onClick={handleProbeModel} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-line text-ink hover:bg-subtle cursor-pointer">
-                <Zap className="w-3.5 h-3.5 text-amber-500" />
-                测试模型连通性
-              </button>
-            </div>
-
-            {probeRes && (
-              <div className={`p-3 rounded-xl text-xs border ${probeRes.loading ? 'bg-panel border-line text-muted' : probeRes.ok ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-600'}`}>
-                {probeRes.loading ? '正在测试上游模型接口连通性...' : probeRes.ok ? `连通成功（延迟 ${probeRes.ms || 0} ms，可用模型数：${probeRes.models_count ?? 'OK'}）` : `连通失败：${probeRes.error || probeRes.detail || '未知错误'}`}
-              </div>
-            )}
-          </form>
-        </Card>
+      {/* 1. Model Providers & Model Catalog */}
+      {(subTab === 'providers' || subTab === 'models') && (
+        <ModelManagementView
+          mode={subTab}
+          canManage={canManage}
+          onToast={onToast}
+          initialProviderFilter={modelFilterPid}
+          onCountsChange={setModelCounts}
+          onSwitchToModels={(pid) => {
+            setModelFilterPid(pid);
+            setSubTab('models');
+          }}
+        />
       )}
 
       {/* 2. Skills */}

@@ -52,6 +52,15 @@ class UpsertMcpBody(BaseModel):
 
 
 # ---------------- 模型与中转站 ----------------
+@router.get("/models/available")
+def list_available_models(
+    principal: Principal = Depends(require_perm("session.read", "capability.read")),
+    ctn: Container = Depends(get_container),
+):
+    """前台工作台与社区助理抽屉拉取当前已启用的模型列表（按供应商分组，含开源品牌图标标识）。"""
+    return ctn.available_models_catalog(tenant_id=principal.tenant_id)
+
+
 @router.get("/models/config")
 def get_model_config(
     principal: Principal = Depends(require_perm("capability.read")),

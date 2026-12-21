@@ -220,3 +220,93 @@ def test_cms_tenant_model_override_and_token_analytics(client: TestClient, auth_
     assert adata["summary"]["total_tokens"] == 1500
     assert adata["summary"]["total_runs"] == 1
     assert adata["by_model"][0]["model"] == "gpt-4o-mini"
+
+
+def test_model_providers_fetch_icons_and_workbench_selection(client, auth_headers, monkeypatch):
+    """验证 Schema v4：模型供应商管理、真实拉取 /v1/models、含斜杠模型 ID 编辑、开源图标配置与工作台对话模型切换。"""
+    from app.adapters.openai_client import OpenAICompatClient
+
+    # 1. Default provider seeded automatically
+    p0 = client.get("/api/admin/model-providers", headers=auth_headers)
+    assert p0.status_code == 200
+    assert p0.json()["total"] >= 1
+    assert len(p0.json()["icons"]) >= 30
+
+    # 2. Create secondary SiliconFlow provider with configurable icon
+    cp = client.post(
+        "/api/admin/model-providers",
+        headers=auth_headers,
+        json={
+            "id": "siliconflow",
+            "name": "硅基流动测试通道",
+            "provider_type": "siliconcloud",
+            "icon": "siliconcloud",
+            "base_url": "https://api.siliconflow.cn/v1",
+            "api_key": "sk-sf-test-12345678",
+            "enabled": True,
+        },
+    )
+    assert cp.status_code == 200
+    pid = cp.json()["item"]["id"]
+    assert cp.json()["item"]["icon"] == "siliconcloud"
+
+    # 3. Mock upstream GET /v1/models and fetch models (including slash-containing IDs + non-chat filtering)
+    def _fake_list_models(self, timeout_s: float = 15.0):
+        return {
+            "ok": True,
+            "ms": 88,
+            "total": 3,
+            "models": [
+                {"id": "deepseek-ai/DeepSeek-R1", "owned_by": "deepseek", "context_length": 64000},
+                {"id": "Qwen/Qwen2.5-72B-Instruct", "owned_by": "qwen", "context_length": 128000},
+                {"id": "BAAI/bge-m3-embedding", "owned_by": "baai", "context_length": 8192},
+            ],
+        }
+
+    monkeypatch.setattr(OpenAICompatClient, "list_models", _fake_list_models)
+    fm = client.post(
+        f"/api/admin/model-providers/{pid}/fetch-models",
+        headers=auth_headers,
+        json={"chat_only": True, "auto_enable": True},
+    )
+    assert fm.status_code == 200
+    fdata = fm.json()
+    assert fdata["ok"] is True
+    assert fdata["fetched_count"] == 3
+    assert fdata["added_count"] == 2
+    assert fdata["skipped_non_chat"] == 1
+
+    # 4. Update slash-containing model ID icon & display_name via {mid:path}
+    target_mid = f"{pid}::deepseek-ai/DeepSeek-R1"
+    um = client.patch(
+        f"/api/admin/models/{target_mid}",
+        headers=auth_headers,
+        json={"display_name": "硅基 DeepSeek R1 思考版", "icon": "deepseek", "enabled": True},
+    )
+    assert um.status_code == 200
+    assert um.json()["item"]["display_name"] == "硅基 DeepSeek R1 思考版"
+    assert um.json()["item"]["icon"] == "deepseek"
+    assert "reasoning" in um.json()["item"]["capabilities"]
+
+    # 5. Workbench available models endpoint returns grouped providers + icons
+    av = client.get("/api/models/available", headers=auth_headers)
+    assert av.status_code == 200
+    av_data = av.json()
+    ids = [m["id"] for m in av_data["items"]]
+    assert target_mid in ids
+
+    # 6. Session creation & update bind selected model_key + container resolves isolated provider
+    sess = client.post(
+        "/api/sessions",
+        headers=auth_headers,
+        json={"title": "多模型测试会话", "model_key": target_mid},
+    )
+    assert sess.status_code == 200
+    assert sess.json()["model_key"] == target_mid
+
+    resolved = client.app.state.container.resolve_model_selection(target_mid, tenant_id="default")
+    assert resolved["model"] == "deepseek-ai/DeepSeek-R1"
+    assert resolved["base_url"] == "https://api.siliconflow.cn/v1"
+    assert resolved["api_key"] == "sk-sf-test-12345678"
+    assert resolved["use_hermes"] is False
+

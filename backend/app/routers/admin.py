@@ -18,6 +18,15 @@ from pydantic import BaseModel, Field
 
 from app.core.container import Container
 from app.core.errors import err
+from app.core.model_catalog import (
+    ICON_CATALOG,
+    PROVIDER_PRESETS,
+    infer_model_capabilities,
+    infer_model_group,
+    infer_model_icon,
+    is_likely_non_chat_model,
+    prettify_model_name,
+)
 from app.core.rbac import (
     ALL_PERMISSION_CODES,
     DEFAULT_FEATURES,
@@ -1725,3 +1734,461 @@ def admin_delete_cms_content(
         ip=get_client_ip(request),
     )
     return {"id": cid, "deleted": True}
+
+
+# ==============================================================================
+# 13. 模型供应商管理与模型目录管理（可配置开源图标 + 真实 /v1/models 一键拉取）
+# ==============================================================================
+class CreateProviderBody(BaseModel):
+    id: str = ""
+    name: str = Field(..., min_length=1, max_length=120)
+    provider_type: str = "openai"
+    icon: str = "openai"
+    base_url: str = ""
+    api_key: str = ""
+    enabled: bool = True
+    is_default: bool = False
+    sync_hermes: bool = False
+    sort_order: int = 0
+    description: str = ""
+
+
+class UpdateProviderBody(BaseModel):
+    name: str | None = None
+    provider_type: str | None = None
+    icon: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    enabled: bool | None = None
+    is_default: bool | None = None
+    sync_hermes: bool | None = None
+    sort_order: int | None = None
+    description: str | None = None
+
+
+class ProviderActionOverrideBody(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+    auto_enable: bool = False
+    chat_only: bool = True
+
+
+class CreateProviderModelBody(BaseModel):
+    provider_id: str = Field(..., min_length=1)
+    model_id: str = Field(..., min_length=1, max_length=180)
+    display_name: str = ""
+    icon: str = ""
+    group_name: str = ""
+    capabilities: list[str] | None = None
+    context_length: int = 128000
+    enabled: bool = True
+    is_default: bool = False
+    sort_order: int = 0
+
+
+class UpdateProviderModelBody(BaseModel):
+    display_name: str | None = None
+    icon: str | None = None
+    group_name: str | None = None
+    capabilities: list[str] | None = None
+    context_length: int | None = None
+    enabled: bool | None = None
+    is_default: bool | None = None
+    sort_order: int | None = None
+
+
+class BatchProviderModelsBody(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+    enabled: bool | None = None
+    delete: bool = False
+
+
+@router.get("/model-providers")
+def admin_list_model_providers(
+    _: Principal = Depends(require_perm("capability.read")),
+    ctn: Container = Depends(get_container),
+):
+    provs = ctn.store.list_model_providers(include_secret=False)
+    models = ctn.store.list_provider_models()
+    by_prov: dict[str, list[dict[str, Any]]] = {}
+    for m in models:
+        by_prov.setdefault(m["provider_id"], []).append(m)
+    items = []
+    for p in provs:
+        p_models = by_prov.get(p["id"], [])
+        items.append({
+            **p,
+            "model_count": len(p_models),
+            "enabled_model_count": sum(1 for m in p_models if m["enabled"]),
+            "default_model_id": next((m["model_id"] for m in p_models if m["is_default"]), ""),
+        })
+    return {
+        "items": items,
+        "total": len(items),
+        "presets": PROVIDER_PRESETS,
+        "icons": ICON_CATALOG,
+    }
+
+
+@router.post("/model-providers")
+def admin_create_model_provider(
+    body: CreateProviderBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    raw_id = re.sub(r"[^a-zA-Z0-9_-]", "-", (body.id or body.provider_type or "provider").strip().lower()).strip("-")
+    if not raw_id:
+        raw_id = f"prov-{int(time.time())}"
+    pid = raw_id
+    if ctn.store.get_model_provider(pid):
+        pid = f"{raw_id}-{int(time.time()) % 10000}"
+
+    prov = ctn.store.create_model_provider(
+        provider_id=pid,
+        name=body.name.strip(),
+        provider_type=body.provider_type.strip() or "openai",
+        icon=body.icon.strip() or infer_model_icon(body.provider_type, "openai"),
+        base_url=body.base_url.strip(),
+        api_key=body.api_key.strip(),
+        enabled=body.enabled,
+        is_default=body.is_default,
+        sync_hermes=body.sync_hermes,
+        sort_order=body.sort_order,
+        description=body.description.strip(),
+    )
+    if prov["is_default"]:
+        ctn.sync_default_to_legacy_channel()
+    ctn.record_audit(
+        principal,
+        action="model_provider.create",
+        target_type="model_provider",
+        target_id=prov["id"],
+        summary=f"新增模型供应商：{prov['name']}（{prov['base_url'] or '未填地址'}）",
+        detail={"provider_type": prov["provider_type"], "icon": prov["icon"]},
+        ip=get_client_ip(request),
+    )
+    return {"item": prov}
+
+
+@router.patch("/model-providers/{pid}")
+def admin_update_model_provider(
+    pid: str,
+    body: UpdateProviderBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    existing = ctn.store.get_model_provider(pid)
+    if not existing:
+        raise err("NOT_FOUND", f"模型供应商不存在：{pid}")
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    updated = ctn.store.update_model_provider(pid, patch)
+    hermes_sync = None
+    if updated and (updated["is_default"] or updated["sync_hermes"]):
+        hermes_sync = ctn.sync_default_to_legacy_channel(sync_hermes=updated["sync_hermes"])
+    ctn.record_audit(
+        principal,
+        action="model_provider.update",
+        target_type="model_provider",
+        target_id=pid,
+        summary=f"更新模型供应商：{existing['name']}",
+        detail={"fields": [k for k in patch.keys() if k != "api_key"]},
+        ip=get_client_ip(request),
+    )
+    return {"item": updated, "hermes_sync": hermes_sync}
+
+
+@router.delete("/model-providers/{pid}")
+def admin_delete_model_provider(
+    pid: str,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    existing = ctn.store.get_model_provider(pid)
+    if not existing:
+        raise err("NOT_FOUND", f"模型供应商不存在：{pid}")
+    ctn.store.delete_model_provider(pid)
+    ctn.record_audit(
+        principal,
+        action="model_provider.delete",
+        target_type="model_provider",
+        target_id=pid,
+        summary=f"删除模型供应商及其模型：{existing['name']}",
+        ip=get_client_ip(request),
+    )
+    return {"id": pid, "deleted": True}
+
+
+@router.post("/model-providers/{pid}/probe")
+def admin_probe_model_provider(
+    pid: str,
+    body: ProviderActionOverrideBody | None = None,
+    _: Principal = Depends(require_perm("capability.manage", "capability.read")),
+    ctn: Container = Depends(get_container),
+):
+    prov = ctn.store.get_model_provider(pid, include_secret=True)
+    if not prov:
+        raise err("NOT_FOUND", f"模型供应商不存在：{pid}")
+    ov = body or ProviderActionOverrideBody()
+    base_url = (ov.base_url or prov["base_url"] or "").strip()
+    raw_key = (ov.api_key or "").strip()
+    api_key = prov.get("api_key") or "" if (not raw_key or raw_key.startswith("••")) else raw_key
+    p_models = ctn.store.list_provider_models(provider_id=pid)
+    probe_model = (ov.model or "").strip() or next((m["model_id"] for m in p_models if m["is_default"]), "") or next((m["model_id"] for m in p_models if m["enabled"]), "") or (p_models[0]["model_id"] if p_models else "deepseek-chat")
+    client = ctn.make_model_client({"base_url": base_url, "api_key": api_key, "model": probe_model})
+    res = client.probe(model=probe_model)
+    ctn.store.update_model_provider(
+        pid,
+        {
+            "last_status": "ok" if res.get("ok") else "error",
+            "last_latency_ms": int(res.get("ms") or 0),
+            "last_checked_at": utcnow(),
+        },
+    )
+    return {**res, "provider_id": pid, "base_url": base_url}
+
+
+@router.post("/model-providers/{pid}/fetch-models")
+def admin_fetch_provider_models(
+    pid: str,
+    request: Request,
+    body: ProviderActionOverrideBody | None = None,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    """向模型供应商真实发起 GET /v1/models 一键拉取模型列表并写入模型库（自动推断开源品牌图标与能力标签）。"""
+    prov = ctn.store.get_model_provider(pid, include_secret=True)
+    if not prov:
+        raise err("NOT_FOUND", f"模型供应商不存在：{pid}")
+    ov = body or ProviderActionOverrideBody()
+    base_url = (ov.base_url or prov["base_url"] or "").strip()
+    raw_key = (ov.api_key or "").strip()
+    api_key = prov.get("api_key") or "" if (not raw_key or raw_key.startswith("••")) else raw_key
+
+    # 若表单中提供了新地址或新 Key，先落库以便后续一致
+    save_patch: dict[str, Any] = {}
+    if ov.base_url and ov.base_url.strip() != prov["base_url"]:
+        save_patch["base_url"] = ov.base_url.strip()
+    if raw_key and not raw_key.startswith("••"):
+        save_patch["api_key"] = raw_key
+    if save_patch:
+        ctn.store.update_model_provider(pid, save_patch)
+
+    client = ctn.make_model_client({"base_url": base_url, "api_key": api_key, "model": "probe"})
+    res = client.list_models()
+    ctn.store.update_model_provider(
+        pid,
+        {
+            "last_status": "ok" if res.get("ok") else "error",
+            "last_latency_ms": int(res.get("ms") or 0),
+            "last_checked_at": utcnow(),
+        },
+    )
+    if not res.get("ok"):
+        return {
+            "ok": False,
+            "provider_id": pid,
+            "fetched_count": 0,
+            "added_count": 0,
+            "ms": res.get("ms", 0),
+            "error": res.get("error", "拉取模型失败"),
+            "items": [],
+        }
+
+    existing_ids = {m["model_id"] for m in ctn.store.list_provider_models(provider_id=pid)}
+    has_any_enabled = any(m["enabled"] for m in ctn.store.list_provider_models(provider_id=pid))
+    has_global_default = any(m["is_default"] for m in ctn.store.list_provider_models())
+
+    fetched_raw = res.get("models") or []
+    added_count = 0
+    skipped_non_chat = 0
+    for idx, entry in enumerate(fetched_raw):
+        mid = str(entry.get("id") or "").strip()
+        if not mid:
+            continue
+        if ov.chat_only and is_likely_non_chat_model(mid):
+            skipped_non_chat += 1
+            continue
+        is_new = mid not in existing_ids
+        if is_new:
+            added_count += 1
+        # 若该供应商此前没有任何已启用模型且拉取总数 <= 12，默认全部启用方便立即使用；否则按 auto_enable 或保留前 3 个
+        auto_on = bool(ov.auto_enable) or (not has_any_enabled and (len(fetched_raw) <= 12 or idx < 3))
+        make_def = (not has_global_default) and idx == 0 and prov.get("is_default", False)
+        if make_def:
+            has_global_default = True
+        ctn.store.upsert_provider_model(
+            provider_id=pid,
+            model_id=mid,
+            display_name=prettify_model_name(mid),
+            icon=infer_model_icon(mid, prov["icon"]),
+            group_name=infer_model_group(mid, prov["name"]),
+            capabilities=infer_model_capabilities(mid),
+            context_length=int(entry.get("context_length") or 128000),
+            enabled=auto_on,
+            is_default=make_def,
+            sort_order=idx,
+            source="fetched",
+            preserve_existing_config=True,
+        )
+
+    items = ctn.store.list_provider_models(provider_id=pid)
+    ctn.record_audit(
+        principal,
+        action="model_provider.fetch_models",
+        target_type="model_provider",
+        target_id=pid,
+        summary=f"从供应商「{prov['name']}」拉取模型：共 {len(fetched_raw)} 个，新增 {added_count} 个",
+        detail={"fetched": len(fetched_raw), "added": added_count, "skipped_non_chat": skipped_non_chat, "ms": res.get("ms", 0)},
+        ip=get_client_ip(request),
+    )
+    return {
+        "ok": True,
+        "provider_id": pid,
+        "fetched_count": len(fetched_raw),
+        "added_count": added_count,
+        "skipped_non_chat": skipped_non_chat,
+        "ms": res.get("ms", 0),
+        "items": items,
+    }
+
+
+@router.get("/models")
+def admin_list_provider_models(
+    provider_id: str = "",
+    enabled: str = "",
+    q: str = "",
+    _: Principal = Depends(require_perm("capability.read")),
+    ctn: Container = Depends(get_container),
+):
+    provs = {p["id"]: p for p in ctn.store.list_model_providers(include_secret=False)}
+    rows = ctn.store.list_provider_models(
+        provider_id=provider_id or None,
+        enabled_only=(enabled == "true"),
+        q=q,
+    )
+    if enabled == "false":
+        rows = [r for r in rows if not r["enabled"]]
+    items = []
+    for r in rows:
+        p = provs.get(r["provider_id"]) or {}
+        items.append({
+            **r,
+            "provider_name": p.get("name") or r["provider_id"],
+            "provider_icon": p.get("icon") or "openai",
+            "provider_enabled": bool(p.get("enabled", True)),
+        })
+    return {"items": items, "total": len(items), "icons": ICON_CATALOG}
+
+
+@router.post("/models")
+def admin_create_provider_model(
+    body: CreateProviderModelBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    prov = ctn.store.get_model_provider(body.provider_id)
+    if not prov:
+        raise err("NOT_FOUND", f"模型供应商不存在：{body.provider_id}")
+    item = ctn.store.upsert_provider_model(
+        provider_id=prov["id"],
+        model_id=body.model_id.strip(),
+        display_name=body.display_name.strip() or prettify_model_name(body.model_id),
+        icon=body.icon.strip() or infer_model_icon(body.model_id, prov["icon"]),
+        group_name=body.group_name.strip() or infer_model_group(body.model_id, prov["name"]),
+        capabilities=body.capabilities or infer_model_capabilities(body.model_id),
+        context_length=body.context_length,
+        enabled=body.enabled,
+        is_default=body.is_default,
+        sort_order=body.sort_order,
+        source="manual",
+        preserve_existing_config=False,
+    )
+    hermes_sync = None
+    if item["is_default"]:
+        ctn.store.update_model_provider(prov["id"], {"is_default": True})
+        hermes_sync = ctn.sync_default_to_legacy_channel()
+    ctn.record_audit(
+        principal,
+        action="provider_model.create",
+        target_type="model",
+        target_id=item["id"],
+        summary=f"手动添加模型：{item['display_name']}（{item['model_id']}）",
+        ip=get_client_ip(request),
+    )
+    return {"item": item, "hermes_sync": hermes_sync}
+
+
+@router.post("/models/batch")
+def admin_batch_provider_models(
+    body: BatchProviderModelsBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    affected = ctn.store.batch_update_provider_models(body.ids, enabled=body.enabled, delete=body.delete)
+    ctn.record_audit(
+        principal,
+        action="provider_model.batch",
+        target_type="model",
+        target_id="batch",
+        summary=f"批量{'删除' if body.delete else ('启用' if body.enabled else '停用')} {affected} 个模型",
+        detail={"count": affected, "delete": body.delete, "enabled": body.enabled},
+        ip=get_client_ip(request),
+    )
+    return {"ok": True, "affected": affected}
+
+
+@router.patch("/models/{mid:path}")
+def admin_update_provider_model(
+    mid: str,
+    body: UpdateProviderModelBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    existing = ctn.store.get_provider_model(mid)
+    if not existing:
+        raise err("NOT_FOUND", f"模型不存在：{mid}")
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    updated = ctn.store.update_provider_model(mid, patch)
+    hermes_sync = None
+    if updated and updated["is_default"]:
+        ctn.store.update_model_provider(updated["provider_id"], {"is_default": True})
+        hermes_sync = ctn.sync_default_to_legacy_channel()
+    ctn.record_audit(
+        principal,
+        action="provider_model.update",
+        target_type="model",
+        target_id=mid,
+        summary=f"更新模型配置：{existing['display_name']}（{', '.join(patch.keys())}）",
+        detail=patch,
+        ip=get_client_ip(request),
+    )
+    return {"item": updated, "hermes_sync": hermes_sync}
+
+
+@router.delete("/models/{mid:path}")
+def admin_delete_provider_model(
+    mid: str,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    existing = ctn.store.get_provider_model(mid)
+    if not existing:
+        raise err("NOT_FOUND", f"模型不存在：{mid}")
+    ctn.store.delete_provider_model(mid)
+    ctn.record_audit(
+        principal,
+        action="provider_model.delete",
+        target_type="model",
+        target_id=mid,
+        summary=f"删除模型：{existing['display_name']}（{existing['model_id']}）",
+        ip=get_client_ip(request),
+    )
+    return {"id": mid, "deleted": True}

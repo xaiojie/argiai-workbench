@@ -14,6 +14,13 @@ from app.adapters.openai_client import OpenAICompatClient, mask_key
 from app.adapters.skill_adapter import SkillAdapter
 from app.adapters.sqlite_memory import MemoryAdapter
 from app.core.config import Config
+from app.core.model_catalog import (
+    PROVIDER_PRESETS,
+    infer_model_capabilities,
+    infer_model_group,
+    infer_model_icon,
+    prettify_model_name,
+)
 from app.core.policy import ThinPolicy
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_TENANT_ID, Principal
 from app.core.receipts import Receipts
@@ -75,6 +82,7 @@ class Container:
             default_timeout_s=int(self.config.get("executor.approval_timeout_s", 300) or 300),
         )
         self.runs = RunManager(self)
+        self._ensure_default_provider_seeded()
 
     # ---------------- 安全策略热加载 ----------------
     def _build_policy(self) -> ThinPolicy:
@@ -206,9 +214,232 @@ class Container:
             "preferences": saved.get("preferences") if isinstance(saved.get("preferences"), dict) else {},
         }
 
-    # ---------------- 模型与中转站配置（支持全局默认 + 租户级独立 Key 覆盖） ----------------
+    # ---------------- 模型供应商与模型目录（Schema v4 + 兼容旧 model_channel 与租户独立覆写） ----------------
+    def _ensure_default_provider_seeded(self) -> None:
+        try:
+            existing = self.store.list_model_providers()
+            if existing:
+                return
+            cfg = self.model_config()
+            pid = (cfg.get("provider_id") or "deepseek").strip() or "deepseek"
+            preset = next((p for p in PROVIDER_PRESETS if p["id"] == pid), None)
+            prov = self.store.create_model_provider(
+                provider_id=pid,
+                name=(preset["name"] if preset else pid.upper()),
+                provider_type=(preset["provider_type"] if preset else pid),
+                icon=(preset["icon"] if preset else infer_model_icon(pid, "openai")),
+                base_url=cfg.get("base_url") or (preset["base_url"] if preset else ""),
+                api_key=cfg.get("api_key") or "",
+                enabled=True,
+                is_default=True,
+                sync_hermes=True,
+                sort_order=0,
+                description=(preset["description"] if preset else "默认大模型通道"),
+            )
+            default_mid = (cfg.get("model") or "deepseek-chat").strip()
+            self.store.upsert_provider_model(
+                provider_id=prov["id"],
+                model_id=default_mid,
+                display_name=prettify_model_name(default_mid),
+                icon=infer_model_icon(default_mid, prov["icon"]),
+                group_name=infer_model_group(default_mid, prov["name"]),
+                capabilities=infer_model_capabilities(default_mid),
+                enabled=True,
+                is_default=True,
+                sort_order=0,
+                source="preset",
+            )
+            if preset:
+                for idx, extra_mid in enumerate(preset.get("default_models") or [], start=1):
+                    if extra_mid != default_mid:
+                        self.store.upsert_provider_model(
+                            provider_id=prov["id"],
+                            model_id=extra_mid,
+                            display_name=prettify_model_name(extra_mid),
+                            icon=infer_model_icon(extra_mid, prov["icon"]),
+                            group_name=infer_model_group(extra_mid, prov["name"]),
+                            capabilities=infer_model_capabilities(extra_mid),
+                            enabled=True,
+                            is_default=False,
+                            sort_order=idx,
+                            source="preset",
+                        )
+        except Exception:
+            pass
+
+    def sync_default_to_legacy_channel(self, *, sync_hermes: bool | None = None) -> dict[str, Any] | None:
+        """将当前默认供应商与默认模型同步回写 settings.model_channel 与 Hermes 引擎。"""
+        provs = self.store.list_model_providers(include_secret=True)
+        models = self.store.list_provider_models()
+        def_model = next((m for m in models if m["is_default"]), None)
+        def_prov = None
+        if def_model:
+            def_prov = next((p for p in provs if p["id"] == def_model["provider_id"]), None)
+        if not def_prov:
+            def_prov = next((p for p in provs if p["is_default"]), provs[0] if provs else None)
+        if not def_prov:
+            return None
+        if not def_model:
+            def_model = next((m for m in models if m["provider_id"] == def_prov["id"] and m["enabled"]), None)
+        mid = def_model["model_id"] if def_model else self.model_config()["model"]
+        patch: dict[str, Any] = {
+            "provider_id": def_prov["provider_type"] or def_prov["id"],
+            "base_url": def_prov["base_url"],
+            "model": mid,
+        }
+        if def_prov.get("api_key"):
+            patch["api_key"] = def_prov["api_key"]
+        self.store.set_settings_bulk("model_channel", patch)
+        should_sync = def_prov.get("sync_hermes", False) if sync_hermes is None else sync_hermes
+        if should_sync and def_prov.get("base_url") and mid:
+            return self.hermes.sync_model_channel(
+                provider=def_prov["provider_type"] or def_prov["id"],
+                base_url=def_prov["base_url"],
+                model=mid,
+                api_key=def_prov.get("api_key") or "",
+            )
+        return None
+
+    def available_models_catalog(self, *, tenant_id: str | None = None) -> dict[str, Any]:
+        """返回前端工作台对话框可选模型目录（含供应商分组、品牌图标、能力标签与当前默认模型）。"""
+        cfg = self.model_config(tenant_id=tenant_id)
+        if cfg.get("scope") == "tenant":
+            mid = cfg["model"]
+            t_icon = infer_model_icon(mid, infer_model_icon(cfg["provider_id"], "openai"))
+            t_item = {
+                "id": f"tenant::{mid}",
+                "provider_id": f"tenant:{cfg['tenant_id']}",
+                "provider_name": "租户独立模型通道",
+                "provider_icon": t_icon,
+                "model_id": mid,
+                "display_name": prettify_model_name(mid),
+                "icon": t_icon,
+                "group_name": "租户独立通道",
+                "capabilities": infer_model_capabilities(mid),
+                "context_length": 128000,
+                "is_default": True,
+            }
+            return {
+                "default_model_key": t_item["id"],
+                "tenant_override": True,
+                "providers": [{
+                    "id": t_item["provider_id"],
+                    "name": t_item["provider_name"],
+                    "icon": t_icon,
+                    "is_default": True,
+                    "models": [t_item],
+                }],
+                "items": [t_item],
+            }
+
+        provs = self.store.list_model_providers(enabled_only=True, include_secret=False)
+        prov_map = {p["id"]: p for p in provs}
+        models = self.store.list_provider_models(enabled_only=True)
+        grouped: dict[str, dict[str, Any]] = {}
+        flat: list[dict[str, Any]] = []
+        default_key = ""
+
+        for m in models:
+            p = prov_map.get(m["provider_id"])
+            if not p:
+                continue
+            item = {
+                "id": m["id"],
+                "provider_id": p["id"],
+                "provider_name": p["name"],
+                "provider_icon": p["icon"],
+                "model_id": m["model_id"],
+                "display_name": m["display_name"] or m["model_id"],
+                "icon": m["icon"] or infer_model_icon(m["model_id"], p["icon"]),
+                "group_name": m["group_name"] or p["name"],
+                "capabilities": m["capabilities"],
+                "context_length": m["context_length"],
+                "is_default": m["is_default"],
+            }
+            flat.append(item)
+            if m["is_default"] and not default_key:
+                default_key = m["id"]
+            g = grouped.setdefault(
+                p["id"],
+                {
+                    "id": p["id"],
+                    "name": p["name"],
+                    "icon": p["icon"],
+                    "is_default": p["is_default"],
+                    "models": [],
+                },
+            )
+            g["models"].append(item)
+
+        if not default_key and flat:
+            default_key = flat[0]["id"]
+            flat[0]["is_default"] = True
+
+        ordered_providers = [grouped[p["id"]] for p in provs if p["id"] in grouped]
+        return {
+            "default_model_key": default_key,
+            "tenant_override": False,
+            "providers": ordered_providers,
+            "items": flat,
+        }
+
+    def resolve_model_selection(self, model_key: str = "", *, tenant_id: str | None = None) -> dict[str, Any]:
+        """解析某次对话/任务所选模型：支持 `provider_id::model_id`、纯 `model_id`、租户独立覆写与全局默认。"""
+        cfg = self.model_config(tenant_id=tenant_id)
+        if cfg.get("scope") == "tenant":
+            return {
+                "model_key": f"tenant::{cfg['model']}",
+                "provider_id": cfg["provider_id"],
+                "model": cfg["model"],
+                "base_url": cfg["base_url"],
+                "api_key": cfg["api_key"],
+                "use_hermes": False,
+                "scope": "tenant",
+            }
+
+        raw_key = (model_key or "").strip()
+        selected_model = None
+        if raw_key:
+            selected_model = self.store.get_provider_model(raw_key)
+            if not selected_model and "::" not in raw_key:
+                for m in self.store.list_provider_models(enabled_only=True):
+                    if m["model_id"] == raw_key:
+                        selected_model = m
+                        break
+
+        if not selected_model:
+            all_enabled = self.store.list_provider_models(enabled_only=True)
+            selected_model = next((m for m in all_enabled if m["is_default"]), all_enabled[0] if all_enabled else None)
+
+        if selected_model:
+            prov = self.store.get_model_provider(selected_model["provider_id"], include_secret=True)
+            if prov and prov.get("enabled"):
+                is_global_default = bool(selected_model.get("is_default")) and bool(prov.get("is_default") or prov.get("sync_hermes"))
+                # 若选中的模型不是全局默认同步给 Hermes 的那一个，自动走 DirectAgentRunner 按该供应商独立 base_url/key/model 即时执行
+                use_hermes = is_global_default and cfg["default_runner"] == "hermes" and (selected_model["model_id"] == cfg["model"])
+                return {
+                    "model_key": selected_model["id"],
+                    "provider_id": prov["id"],
+                    "model": selected_model["model_id"],
+                    "base_url": prov["base_url"] or cfg["base_url"],
+                    "api_key": prov.get("api_key") or cfg["api_key"],
+                    "use_hermes": use_hermes,
+                    "scope": "global",
+                }
+
+        return {
+            "model_key": "",
+            "provider_id": cfg["provider_id"],
+            "model": cfg["model"],
+            "base_url": cfg["base_url"],
+            "api_key": cfg["api_key"],
+            "use_hermes": cfg["default_runner"] == "hermes",
+            "scope": "global",
+        }
+
     def provider_presets(self) -> list[dict[str, Any]]:
-        return list(self.config.get("providers", []) or [])
+        cfg_presets = list(self.config.get("providers", []) or [])
+        return PROVIDER_PRESETS if PROVIDER_PRESETS else cfg_presets
 
     def tenant_model_override_raw(self, tenant_id: str) -> dict[str, Any]:
         return self.store.get_settings(f"model_channel:{tenant_id}")
@@ -263,7 +494,9 @@ class Container:
     def default_runner(self, tenant_id: str | None = None) -> str:
         return self.model_config(tenant_id=tenant_id)["default_runner"]
 
-    def active_model_name(self, tier: str = "default", tenant_id: str | None = None) -> str:
+    def active_model_name(self, tier: str = "default", tenant_id: str | None = None, model_key: str = "") -> str:
+        if model_key:
+            return self.resolve_model_selection(model_key, tenant_id=tenant_id)["model"]
         return self.model_config(tenant_id=tenant_id)["model"]
 
     def make_model_client(self, override: dict[str, Any] | None = None, *, tenant_id: str | None = None) -> OpenAICompatClient:
@@ -289,11 +522,11 @@ class Container:
             policy=self.policy,
         )
 
-    def make_direct_runner(self, tenant_id: str | None = None) -> DirectAgentRunner:
+    def make_direct_runner(self, tenant_id: str | None = None, model_override: dict[str, Any] | None = None) -> DirectAgentRunner:
         try:
-            mc = self.make_model_client(tenant_id=tenant_id)
+            mc = self.make_model_client(model_override, tenant_id=tenant_id)
         except TypeError:
-            mc = self.make_model_client()
+            mc = self.make_model_client(model_override)
         return DirectAgentRunner(
             model_client=mc,
             store=self.store,
@@ -306,12 +539,24 @@ class Container:
             max_steps=int(self.config.get("executor.max_steps", 10) or 10),
         )
 
-    def make_runner(self, name: str | None = None, *, tenant_id: str | None = None):
+    def make_runner(self, name: str | None = None, *, tenant_id: str | None = None, model_key: str = ""):
         cfg = self.model_config(tenant_id=tenant_id)
         # 若该租户启用了独立模型通道/API Key，自动走租户隔离直连代理，避免密钥与计费串入共享 Hermes 容器
         if cfg.get("scope") == "tenant":
             return self.make_direct_runner(tenant_id=tenant_id)
         chosen = (name or cfg["default_runner"]).strip().lower()
+        if model_key:
+            resolved = self.resolve_model_selection(model_key, tenant_id=tenant_id)
+            if chosen == "direct" or not resolved.get("use_hermes"):
+                return self.make_direct_runner(
+                    tenant_id=tenant_id,
+                    model_override={
+                        "base_url": resolved["base_url"],
+                        "api_key": resolved["api_key"],
+                        "model": resolved["model"],
+                    },
+                )
+            return self.make_hermes_runner(tenant_id=tenant_id)
         if chosen == "direct":
             return self.make_direct_runner(tenant_id=tenant_id)
         return self.make_hermes_runner(tenant_id=tenant_id)

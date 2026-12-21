@@ -53,8 +53,38 @@ export interface Session {
   title: string;
   task_id: string;
   runner: 'hermes' | 'direct';
+  model_key?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface AvailableModelItem {
+  id: string;
+  provider_id: string;
+  provider_name: string;
+  provider_icon: string;
+  model_id: string;
+  display_name: string;
+  icon: string;
+  group_name: string;
+  capabilities: string[];
+  context_length: number;
+  is_default: boolean;
+}
+
+export interface AvailableModelProvider {
+  id: string;
+  name: string;
+  icon: string;
+  is_default: boolean;
+  models: AvailableModelItem[];
+}
+
+export interface AvailableModelsCatalog {
+  default_model_key: string;
+  tenant_override: boolean;
+  providers: AvailableModelProvider[];
+  items: AvailableModelItem[];
 }
 
 export interface ChatMessage {

@@ -2,6 +2,7 @@ import type {
   ApprovalItem,
   Artifact,
   AuthMe,
+  AvailableModelsCatalog,
   ChatMessage,
   FileItem,
   HealthSummary,
@@ -218,8 +219,8 @@ export const api = {
   // Sessions & Chat
   listSessions: (q = '') =>
     request<{ items: Session[]; total: number }>(`/api/sessions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  createSession: (title = '新对话', runner?: 'hermes' | 'direct') =>
-    request<Session>('/api/sessions', { method: 'POST', body: JSON.stringify({ title, runner }) }),
+  createSession: (title = '新对话', runner?: 'hermes' | 'direct', model_key?: string) =>
+    request<Session>('/api/sessions', { method: 'POST', body: JSON.stringify({ title, runner, model_key }) }),
   getSession: (id: string) =>
     request<{
       session: Session;
@@ -228,15 +229,22 @@ export const api = {
       artifacts: Artifact[];
       approvals: ApprovalItem[];
     }>(`/api/sessions/${encodeURIComponent(id)}`),
-  updateSession: (id: string, patch: Partial<Pick<Session, 'title' | 'runner'>>) =>
+  updateSession: (id: string, patch: Partial<Pick<Session, 'title' | 'runner' | 'model_key'>>) =>
     request<Session>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteSession: (id: string) =>
     request<{ deleted: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  sendMessage: (sessionId: string, prompt: string, file_refs: string[] = [], runner?: 'hermes' | 'direct') =>
-    request<{ run_id: string; status: string; runner: string; session_id: string }>(
+  sendMessage: (
+    sessionId: string,
+    prompt: string,
+    file_refs: string[] = [],
+    runner?: 'hermes' | 'direct',
+    model_key?: string,
+  ) =>
+    request<{ run_id: string; status: string; runner: string; model?: string; session_id: string }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-      { method: 'POST', body: JSON.stringify({ prompt, file_refs, runner }) },
+      { method: 'POST', body: JSON.stringify({ prompt, file_refs, runner, model_key }) },
     ),
+  listAvailableModels: () => request<AvailableModelsCatalog>('/api/models/available'),
   promoteSessionToTask: (sessionId: string, title?: string, run_immediately = false) =>
     request<{ task: TaskItem; run: RunRecord | null }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/promote-task`,

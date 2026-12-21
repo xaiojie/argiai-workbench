@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_QUOTAS, DEFAULT_TENANT_ID, SYSTEM_ROLES
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   title TEXT NOT NULL,
   task_id TEXT DEFAULT '',
   runner TEXT DEFAULT 'hermes',
+  model_key TEXT DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT
@@ -273,6 +274,43 @@ CREATE TABLE IF NOT EXISTS token_usage (
   status TEXT NOT NULL DEFAULT 'succeeded',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS model_providers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  provider_type TEXT NOT NULL DEFAULT 'openai',
+  icon TEXT NOT NULL DEFAULT 'openai',
+  base_url TEXT NOT NULL DEFAULT '',
+  api_key TEXT DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sync_hermes INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  description TEXT DEFAULT '',
+  last_status TEXT DEFAULT '',
+  last_latency_ms INTEGER NOT NULL DEFAULT 0,
+  last_checked_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS provider_models (
+  id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT '',
+  group_name TEXT NOT NULL DEFAULT '',
+  capabilities_json TEXT DEFAULT '["chat","tools"]',
+  context_length INTEGER NOT NULL DEFAULT 128000,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'fetched',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pmodels_provider ON provider_models(provider_id, enabled);
 """
 
 # -------------------- MySQL 8.0+ / 8.4 InnoDB UTF8MB4 DDL --------------------
@@ -355,6 +393,7 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       title VARCHAR(255) NOT NULL,
       task_id VARCHAR(64) NOT NULL DEFAULT '',
       runner VARCHAR(32) NOT NULL DEFAULT 'hermes',
+      model_key VARCHAR(191) NOT NULL DEFAULT '',
       created_at VARCHAR(40) NOT NULL,
       updated_at VARCHAR(40) NOT NULL,
       deleted_at VARCHAR(40) NULL,
@@ -573,6 +612,47 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       KEY idx_usage_model (model)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS model_providers (
+      id VARCHAR(64) PRIMARY KEY,
+      name VARCHAR(128) NOT NULL,
+      provider_type VARCHAR(64) NOT NULL DEFAULT 'openai',
+      icon VARCHAR(128) NOT NULL DEFAULT 'openai',
+      base_url VARCHAR(512) NOT NULL DEFAULT '',
+      api_key TEXT,
+      enabled TINYINT NOT NULL DEFAULT 1,
+      is_default TINYINT NOT NULL DEFAULT 0,
+      sync_hermes TINYINT NOT NULL DEFAULT 0,
+      sort_order INT NOT NULL DEFAULT 0,
+      description VARCHAR(512) NOT NULL DEFAULT '',
+      last_status VARCHAR(32) NOT NULL DEFAULT '',
+      last_latency_ms INT NOT NULL DEFAULT 0,
+      last_checked_at VARCHAR(40) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_mprov_enabled (enabled, sort_order)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS provider_models (
+      id VARCHAR(191) PRIMARY KEY,
+      provider_id VARCHAR(64) NOT NULL,
+      model_id VARCHAR(191) NOT NULL,
+      display_name VARCHAR(191) NOT NULL,
+      icon VARCHAR(128) NOT NULL DEFAULT '',
+      group_name VARCHAR(64) NOT NULL DEFAULT '',
+      capabilities_json TEXT,
+      context_length INT NOT NULL DEFAULT 128000,
+      enabled TINYINT NOT NULL DEFAULT 0,
+      is_default TINYINT NOT NULL DEFAULT 0,
+      sort_order INT NOT NULL DEFAULT 0,
+      source VARCHAR(32) NOT NULL DEFAULT 'fetched',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_pmodels_provider (provider_id, enabled),
+      KEY idx_pmodels_default (is_default)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
 
 ALL_TABLES: tuple[str, ...] = (
@@ -590,16 +670,19 @@ ALL_TABLES: tuple[str, ...] = (
     "memories",
     "community_contents",
     "token_usage",
+    "model_providers",
+    "provider_models",
     "settings",
     "idem",
     "revoked_tokens",
     "schema_meta",
 )
 
-# 旧 SQLite 库升级补列清单
+# 旧 SQLite/MySQL 库升级补列清单
 _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("sessions", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
     ("sessions", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
+    ("sessions", "model_key", "VARCHAR(191) NOT NULL DEFAULT ''"),
     ("tasks", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
     ("tasks", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
     ("runs", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
@@ -1339,15 +1422,16 @@ class SqliteStore:
         *,
         tenant_id: str = DEFAULT_TENANT_ID,
         owner_id: str = "owner",
+        model_key: str = "",
     ) -> dict[str, Any]:
         sid = f"S-{uuid.uuid4().hex[:10]}"
         now = utcnow()
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO sessions(id, tenant_id, owner_id, title, task_id, runner, created_at, updated_at, deleted_at) "
-                "VALUES(?,?,?,?,?,?,?,?,NULL)",
-                (sid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "新对话", task_id, runner, now, now),
+                "INSERT INTO sessions(id, tenant_id, owner_id, title, task_id, runner, model_key, created_at, updated_at, deleted_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,NULL)",
+                (sid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "新对话", task_id, runner, (model_key or "").strip(), now, now),
             )
             if self.dialect == "mysql":
                 cur.close()
@@ -1395,7 +1479,7 @@ class SqliteStore:
             return self._fetchall(conn, sql, args)
 
     def update_session(self, sid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        allowed = {"title", "task_id", "runner", "deleted_at"}
+        allowed = {"title", "task_id", "runner", "model_key", "deleted_at"}
         clean = {k: v for k, v in patch.items() if k in allowed}
         if not clean:
             return self.get_session(sid, include_deleted=True)
@@ -2395,6 +2479,326 @@ class SqliteStore:
             "by_model": sorted(by_model.values(), key=lambda x: x["total_tokens"], reverse=True),
             "by_tenant": sorted(by_tenant.values(), key=lambda x: x["total_tokens"], reverse=True),
         }
+
+    # ---------------- Model Providers & Provider Models ----------------
+    def _decode_provider(self, row: dict[str, Any] | None, *, include_secret: bool = False) -> dict[str, Any] | None:
+        if not row:
+            return None
+        d = dict(row)
+        d["enabled"] = bool(d.get("enabled"))
+        d["is_default"] = bool(d.get("is_default"))
+        d["sync_hermes"] = bool(d.get("sync_hermes"))
+        d["sort_order"] = int(d.get("sort_order") or 0)
+        d["last_latency_ms"] = int(d.get("last_latency_ms") or 0)
+        raw_key = str(d.get("api_key") or "")
+        d["has_key"] = bool(raw_key) or d.get("provider_type") == "ollama"
+        if len(raw_key) > 8:
+            d["api_key_masked"] = f"{raw_key[:4]}••••{raw_key[-4:]}"
+        elif raw_key:
+            d["api_key_masked"] = "••••••"
+        else:
+            d["api_key_masked"] = ""
+        if not include_secret:
+            d.pop("api_key", None)
+        return d
+
+    def list_model_providers(self, *, enabled_only: bool = False, include_secret: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM model_providers WHERE 1=1"
+        args: list[Any] = []
+        if enabled_only:
+            sql += " AND enabled=1"
+        sql += " ORDER BY is_default DESC, sort_order ASC, created_at ASC"
+        with self._conn() as conn:
+            rows = self._fetchall(conn, sql, args)
+        return [p for p in (self._decode_provider(r, include_secret=include_secret) for r in rows) if p]
+
+    def get_model_provider(self, pid: str, *, include_secret: bool = False) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = self._fetchone(conn, "SELECT * FROM model_providers WHERE id=?", (pid.strip(),))
+        return self._decode_provider(row, include_secret=include_secret)
+
+    def create_model_provider(
+        self,
+        *,
+        provider_id: str,
+        name: str,
+        provider_type: str = "openai",
+        icon: str = "openai",
+        base_url: str = "",
+        api_key: str = "",
+        enabled: bool = True,
+        is_default: bool = False,
+        sync_hermes: bool = False,
+        sort_order: int = 0,
+        description: str = "",
+    ) -> dict[str, Any]:
+        pid = (provider_id or f"prov-{uuid.uuid4().hex[:8]}").strip()
+        now = utcnow()
+        with self._lock, self._conn() as conn:
+            if is_default:
+                c0 = self._exec(conn, "UPDATE model_providers SET is_default=0")
+                if self.dialect == "mysql":
+                    c0.close()
+            cur = self._exec(
+                conn,
+                "INSERT INTO model_providers(id, name, provider_type, icon, base_url, api_key, enabled, is_default, "
+                "sync_hermes, sort_order, description, last_status, last_latency_ms, last_checked_at, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    pid,
+                    name.strip() or pid,
+                    (provider_type or "openai").strip(),
+                    (icon or provider_type or "openai").strip(),
+                    (base_url or "").strip().rstrip("/"),
+                    (api_key or "").strip(),
+                    1 if enabled else 0,
+                    1 if is_default else 0,
+                    1 if sync_hermes else 0,
+                    int(sort_order or 0),
+                    (description or "").strip(),
+                    "",
+                    0,
+                    "",
+                    now,
+                    now,
+                ),
+            )
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_model_provider(pid)  # type: ignore[return-value]
+
+    def update_model_provider(self, pid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        existing = self.get_model_provider(pid, include_secret=True)
+        if not existing:
+            return None
+        allowed = {
+            "name",
+            "provider_type",
+            "icon",
+            "base_url",
+            "api_key",
+            "enabled",
+            "is_default",
+            "sync_hermes",
+            "sort_order",
+            "description",
+            "last_status",
+            "last_latency_ms",
+            "last_checked_at",
+        }
+        cols: dict[str, Any] = {}
+        for k, v in patch.items():
+            if k not in allowed or v is None:
+                continue
+            if k in ("enabled", "is_default", "sync_hermes"):
+                cols[k] = 1 if bool(v) else 0
+            elif k == "base_url":
+                cols[k] = str(v).strip().rstrip("/")
+            elif k == "api_key":
+                sval = str(v).strip()
+                if sval and not sval.startswith("••"):
+                    cols[k] = sval
+            elif k in ("sort_order", "last_latency_ms"):
+                cols[k] = int(v)
+            else:
+                cols[k] = str(v).strip()
+        if not cols:
+            return self.get_model_provider(pid)
+        sets = ", ".join(f"{k}=?" for k in cols)
+        with self._lock, self._conn() as conn:
+            if cols.get("is_default") == 1:
+                c0 = self._exec(conn, "UPDATE model_providers SET is_default=0 WHERE id<>?", (pid,))
+                if self.dialect == "mysql":
+                    c0.close()
+            cur = self._exec(conn, f"UPDATE model_providers SET {sets}, updated_at=? WHERE id=?", (*cols.values(), utcnow(), pid))
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_model_provider(pid)
+
+    def delete_model_provider(self, pid: str) -> bool:
+        with self._lock, self._conn() as conn:
+            c1 = self._exec(conn, "DELETE FROM provider_models WHERE provider_id=?", (pid,))
+            if self.dialect == "mysql":
+                c1.close()
+            cur = self._exec(conn, "DELETE FROM model_providers WHERE id=?", (pid,))
+            affected = cur.rowcount
+            if self.dialect == "mysql":
+                cur.close()
+        return affected > 0
+
+    def _decode_provider_model(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not row:
+            return None
+        d = dict(row)
+        d["enabled"] = bool(d.get("enabled"))
+        d["is_default"] = bool(d.get("is_default"))
+        d["context_length"] = int(d.get("context_length") or 128000)
+        d["sort_order"] = int(d.get("sort_order") or 0)
+        try:
+            caps = json.loads(d.pop("capabilities_json", None) or '["chat","tools"]')
+            d["capabilities"] = caps if isinstance(caps, list) else ["chat", "tools"]
+        except Exception:
+            d["capabilities"] = ["chat", "tools"]
+        return d
+
+    def list_provider_models(
+        self,
+        *,
+        provider_id: str | None = None,
+        enabled_only: bool = False,
+        q: str = "",
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM provider_models WHERE 1=1"
+        args: list[Any] = []
+        if provider_id and provider_id.strip():
+            sql += " AND provider_id=?"
+            args.append(provider_id.strip())
+        if enabled_only:
+            sql += " AND enabled=1"
+        if q.strip():
+            sql += " AND (model_id LIKE ? OR display_name LIKE ? OR group_name LIKE ?)"
+            pat = f"%{q.strip()}%"
+            args.extend([pat, pat, pat])
+        sql += " ORDER BY is_default DESC, enabled DESC, sort_order ASC, display_name ASC"
+        with self._conn() as conn:
+            rows = self._fetchall(conn, sql, args)
+        return [m for m in (self._decode_provider_model(r) for r in rows) if m]
+
+    def get_provider_model(self, mid: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = self._fetchone(conn, "SELECT * FROM provider_models WHERE id=?", (mid.strip(),))
+        return self._decode_provider_model(row)
+
+    def upsert_provider_model(
+        self,
+        *,
+        provider_id: str,
+        model_id: str,
+        display_name: str = "",
+        icon: str = "",
+        group_name: str = "",
+        capabilities: list[str] | None = None,
+        context_length: int = 128000,
+        enabled: bool = False,
+        is_default: bool = False,
+        sort_order: int = 0,
+        source: str = "fetched",
+        preserve_existing_config: bool = False,
+    ) -> dict[str, Any]:
+        pid = provider_id.strip()
+        raw_mid = model_id.strip()
+        key = f"{pid}::{raw_mid}"
+        existing = self.get_provider_model(key)
+        now = utcnow()
+        if existing:
+            if preserve_existing_config:
+                # 拉取同步时保留管理员已经自定义好的展示名、图标、开关与默认态
+                return existing
+            patch: dict[str, Any] = {
+                "display_name": display_name.strip() or existing["display_name"],
+                "icon": icon.strip() or existing["icon"],
+                "group_name": group_name.strip() or existing["group_name"],
+                "capabilities": capabilities if capabilities is not None else existing["capabilities"],
+                "context_length": context_length or existing["context_length"],
+                "enabled": enabled,
+                "is_default": is_default,
+                "sort_order": sort_order,
+            }
+            return self.update_provider_model(key, patch) or existing
+
+        caps_json = json.dumps(capabilities if capabilities is not None else ["chat", "tools"], ensure_ascii=False)
+        with self._lock, self._conn() as conn:
+            if is_default:
+                c0 = self._exec(conn, "UPDATE provider_models SET is_default=0")
+                if self.dialect == "mysql":
+                    c0.close()
+            cur = self._exec(
+                conn,
+                "INSERT INTO provider_models(id, provider_id, model_id, display_name, icon, group_name, capabilities_json, "
+                "context_length, enabled, is_default, sort_order, source, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    key,
+                    pid,
+                    raw_mid,
+                    (display_name or raw_mid).strip(),
+                    (icon or "").strip(),
+                    (group_name or "").strip(),
+                    caps_json,
+                    int(context_length or 128000),
+                    1 if (enabled or is_default) else 0,
+                    1 if is_default else 0,
+                    int(sort_order or 0),
+                    (source or "fetched").strip(),
+                    now,
+                    now,
+                ),
+            )
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_provider_model(key)  # type: ignore[return-value]
+
+    def update_provider_model(self, mid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        existing = self.get_provider_model(mid)
+        if not existing:
+            return None
+        cols: dict[str, Any] = {}
+        for k in ("display_name", "icon", "group_name", "source"):
+            if k in patch and patch[k] is not None:
+                cols[k] = str(patch[k]).strip()
+        if "capabilities" in patch and isinstance(patch["capabilities"], list):
+            cols["capabilities_json"] = json.dumps([str(c).strip() for c in patch["capabilities"] if str(c).strip()], ensure_ascii=False)
+        if "context_length" in patch and patch["context_length"] is not None:
+            cols["context_length"] = max(1024, int(patch["context_length"]))
+        if "sort_order" in patch and patch["sort_order"] is not None:
+            cols["sort_order"] = int(patch["sort_order"])
+        if "enabled" in patch and patch["enabled"] is not None:
+            cols["enabled"] = 1 if bool(patch["enabled"]) else 0
+        if "is_default" in patch and patch["is_default"] is not None:
+            cols["is_default"] = 1 if bool(patch["is_default"]) else 0
+            if cols["is_default"] == 1:
+                cols["enabled"] = 1
+        if not cols:
+            return existing
+        sets = ", ".join(f"{k}=?" for k in cols)
+        with self._lock, self._conn() as conn:
+            if cols.get("is_default") == 1:
+                c0 = self._exec(conn, "UPDATE provider_models SET is_default=0 WHERE id<>?", (mid,))
+                if self.dialect == "mysql":
+                    c0.close()
+            cur = self._exec(conn, f"UPDATE provider_models SET {sets}, updated_at=? WHERE id=?", (*cols.values(), utcnow(), mid))
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_provider_model(mid)
+
+    def batch_update_provider_models(self, ids: list[str], *, enabled: bool | None = None, delete: bool = False) -> int:
+        clean = [i.strip() for i in ids if i and i.strip()]
+        if not clean:
+            return 0
+        placeholders = ",".join("?" for _ in clean)
+        with self._lock, self._conn() as conn:
+            if delete:
+                cur = self._exec(conn, f"DELETE FROM provider_models WHERE id IN ({placeholders})", clean)
+            elif enabled is not None:
+                cur = self._exec(
+                    conn,
+                    f"UPDATE provider_models SET enabled=?, updated_at=? WHERE id IN ({placeholders})",
+                    [1 if enabled else 0, utcnow(), *clean],
+                )
+            else:
+                return 0
+            affected = cur.rowcount
+            if self.dialect == "mysql":
+                cur.close()
+        return affected
+
+    def delete_provider_model(self, mid: str) -> bool:
+        with self._lock, self._conn() as conn:
+            cur = self._exec(conn, "DELETE FROM provider_models WHERE id=?", (mid.strip(),))
+            affected = cur.rowcount
+            if self.dialect == "mysql":
+                cur.close()
+        return affected > 0
 
     # ---------------- Metrics ----------------
     def stats(self, *, tenant_id: str | None = None) -> dict[str, int]:
