@@ -64,6 +64,7 @@ export interface AuthState {
   subject: string;
   displayName: string;
   avatarColor: string;
+  avatarUrl?: string;
   roleTitle: string;
   canAccessAdmin?: boolean;
   tenantName?: string;
@@ -76,6 +77,7 @@ export const EMPTY_AUTH: AuthState = {
   subject: "",
   displayName: "",
   avatarColor: "#7C3AED",
+  avatarUrl: "",
   roleTitle: "",
   canAccessAdmin: false,
   tenantName: "",
@@ -148,6 +150,7 @@ export async function checkBackendAuth(): Promise<AuthState> {
       subject: String(data.subject || "owner"),
       displayName: String(data.display_name || data.subject || "owner"),
       avatarColor: String(data.avatar_color || "#7C3AED"),
+      avatarUrl: String(data.avatar_url || ""),
       roleTitle: String(data.role_title || "ArgiAI 成员"),
       canAccessAdmin: Boolean(data.can_access_admin),
       tenantName: String(data.tenant_name || ""),
@@ -177,6 +180,7 @@ export async function loginBackend(account: string, password: string, remember =
     subject: String(data.subject || acc),
     displayName: String(data.display_name || data.subject || acc),
     avatarColor: String(data.avatar_color || "#7C3AED"),
+    avatarUrl: String(data.avatar_url || ""),
     roleTitle: String(data.role_title || "ArgiAI 工作台成员"),
     canAccessAdmin: Boolean(data.can_access_admin),
     tenantName: String(data.tenant_name || ""),
@@ -214,6 +218,7 @@ export interface UnifiedProfileData {
     role_title: string;
     bio: string;
     avatar_color: string;
+    avatar_url?: string;
     preferences: Record<string, any>;
   };
   stats: {
@@ -241,12 +246,27 @@ export async function updateUnifiedProfile(patch: {
   role_title?: string;
   bio?: string;
   avatar_color?: string;
+  avatar_url?: string;
 }): Promise<UnifiedProfileData["profile"]> {
   const res = await apiJson<{ profile: UnifiedProfileData["profile"] }>("/api/profile", {
     method: "PATCH",
     body: JSON.stringify(patch),
   });
   return res.profile;
+}
+
+export async function uploadBackendAvatar(file: File): Promise<{ avatar_url: string; profile: UnifiedProfileData["profile"] }> {
+  const token = getAuthToken();
+  const fd = new FormData();
+  fd.append("file", file);
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const resp = await fetch("/api/profile/avatar", { method: "POST", headers, body: fd });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.message || `上传头像失败 (${resp.status})`);
+  }
+  return data;
 }
 
 export async function toggleBackendBookmark(item: {

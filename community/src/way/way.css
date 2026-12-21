@@ -5368,3 +5368,27 @@ a.cir-ess-item:hover b { color: var(--w-purple); }
   white-space: pre-wrap; max-height: 46vh; overflow-y: auto;
   padding: 12px 14px; border-radius: 12px; background: var(--w-bg-soft, #f8fafc); border: 1px solid var(--w-line, #e5e7eb);
 }
+
+/* 可点击更换头像与预设头像网格 */
+.argi-prof-avatar-btn {
+  position: relative; border: none; padding: 0; background: transparent;
+  cursor: pointer; border-radius: 18px; overflow: hidden; flex: none;
+}
+.argi-prof-avatar-mask {
+  position: absolute; inset: 0; background: rgba(15, 23, 42, 0.52); color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 10.5px; font-weight: 600; opacity: 0; transition: opacity 0.16s ease;
+}
+.argi-prof-avatar-btn:hover .argi-prof-avatar-mask { opacity: 1; }
+.argi-stat-card.active { border-color: var(--w-purple, #7c3aed); box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.12); }
+.argi-av-upload-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.argi-av-upload-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.argi-av-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.argi-av-preset {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 8px 6px; border-radius: 12px; border: 1px solid var(--w-line);
+  background: var(--w-bg-soft); color: var(--w-txt); font-size: 11px; font-weight: 500;
+  cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease;
+}
+.argi-av-preset:hover { border-color: var(--w-purple); }
+.argi-av-preset.on { border-color: var(--w-purple); background: var(--w-lav); color: var(--w-purple); font-weight: 700; }

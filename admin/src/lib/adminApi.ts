@@ -122,6 +122,7 @@ export interface AuthMe {
   can_access_admin: boolean;
   display_name: string;
   avatar_color: string;
+  avatar_url?: string;
   role_title: string;
   features: Record<string, boolean>;
 }
@@ -154,6 +155,7 @@ export interface UserItem {
   role_title: string;
   bio: string;
   avatar_color: string;
+  avatar_url?: string;
   email: string;
   status: 'active' | 'disabled';
   last_login_at: string;

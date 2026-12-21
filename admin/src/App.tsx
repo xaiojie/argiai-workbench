@@ -272,12 +272,20 @@ export const App: React.FC = () => {
 
       <div className="p-3 border-t border-line space-y-2 shrink-0">
         <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl bg-panel">
-          <span
-            className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
-            style={{ background: me.avatar_color || '#7C3AED' }}
-          >
-            {(me.display_name || me.subject).slice(0, 1).toUpperCase()}
-          </span>
+          {me.avatar_url && (me.avatar_url.startsWith('/') || me.avatar_url.startsWith('http')) ? (
+            <img
+              src={me.avatar_url}
+              alt={me.display_name || me.subject}
+              className="w-8 h-8 rounded-full object-cover shrink-0 border border-line"
+            />
+          ) : (
+            <span
+              className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
+              style={{ background: me.avatar_color || '#7C3AED' }}
+            >
+              {(me.display_name || me.subject).slice(0, 1).toUpperCase()}
+            </span>
+          )}
           <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-ink truncate">{me.display_name || me.subject}</div>
             <div className="text-[10px] text-muted truncate">{me.role_name}</div>

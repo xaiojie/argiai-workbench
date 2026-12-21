@@ -62,6 +62,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         health.router,
         auth.router,
         profile.router,
+        profile.avatars_router,
         sessions.router,
         tasks.router,
         approvals.router,

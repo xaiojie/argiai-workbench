@@ -95,3 +95,51 @@ def test_unified_profile_bookmarks_and_password_change(client: TestClient, auth_
     )
     assert ok_pw.status_code == 200
     assert client.post("/api/auth/login", json={"account": "owner", "password": "new-secure-pass"}).status_code == 200
+
+
+def test_avatar_upload_and_session_approval_mode(client, auth_headers):
+    """验证真实图片头像上传持久化、免鉴权静态访问、预设头像切换及会话审批模式（high_risk/always/auto）。"""
+    # 1x1 transparent PNG bytes
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+        b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    up = client.post(
+        "/api/profile/avatar",
+        headers=auth_headers,
+        files={"file": ("avatar.png", png_bytes, "image/png")},
+    )
+    assert up.status_code == 200
+    av_url = up.json()["avatar_url"]
+    assert av_url.startswith("/api/avatars/") and av_url.endswith(".png")
+
+    # Public GET avatar works without Authorization header (for <img> tags across all SPAs)
+    img_resp = client.get(av_url)
+    assert img_resp.status_code == 200
+    assert img_resp.headers["content-type"] == "image/png"
+    assert img_resp.content == png_bytes
+
+    # Reflected in /api/auth/me and /api/profile
+    me = client.get("/api/auth/me", headers=auth_headers).json()
+    assert me["avatar_url"] == av_url
+
+    # Reject non-image payload
+    bad = client.post(
+        "/api/profile/avatar",
+        headers=auth_headers,
+        files={"file": ("fake.png", b"not-a-png", "image/png")},
+    )
+    assert bad.status_code == 422
+
+    # Preset avatar update
+    preset_r = client.patch("/api/profile", headers=auth_headers, json={"avatar_url": "preset:argi-bot"})
+    assert preset_r.status_code == 200 and preset_r.json()["profile"]["avatar_url"] == "preset:argi-bot"
+
+    # Session approval_mode create & update
+    s1 = client.post("/api/sessions", headers=auth_headers, json={"title": "严格审批会话", "approval_mode": "always"})
+    assert s1.status_code == 200 and s1.json()["approval_mode"] == "always"
+    sid = s1.json()["id"]
+    s2 = client.patch(f"/api/sessions/{sid}", headers=auth_headers, json={"approval_mode": "auto"})
+    assert s2.status_code == 200 and s2.json()["approval_mode"] == "auto"
+

@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS users (
   role_title TEXT DEFAULT '',
   bio TEXT DEFAULT '',
   avatar_color TEXT DEFAULT '#7C3AED',
+  avatar_url TEXT DEFAULT '',
   email TEXT DEFAULT '',
   preferences_json TEXT DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'active',
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   task_id TEXT DEFAULT '',
   runner TEXT DEFAULT 'hermes',
   model_key TEXT DEFAULT '',
+  approval_mode TEXT DEFAULT 'high_risk',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT
@@ -356,6 +358,7 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       role_title VARCHAR(128) NOT NULL DEFAULT '',
       bio TEXT,
       avatar_color VARCHAR(32) NOT NULL DEFAULT '#7C3AED',
+      avatar_url VARCHAR(512) NOT NULL DEFAULT '',
       email VARCHAR(191) NOT NULL DEFAULT '',
       preferences_json LONGTEXT,
       status VARCHAR(32) NOT NULL DEFAULT 'active',
@@ -394,6 +397,7 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       task_id VARCHAR(64) NOT NULL DEFAULT '',
       runner VARCHAR(32) NOT NULL DEFAULT 'hermes',
       model_key VARCHAR(191) NOT NULL DEFAULT '',
+      approval_mode VARCHAR(32) NOT NULL DEFAULT 'high_risk',
       created_at VARCHAR(40) NOT NULL,
       updated_at VARCHAR(40) NOT NULL,
       deleted_at VARCHAR(40) NULL,
@@ -680,9 +684,11 @@ ALL_TABLES: tuple[str, ...] = (
 
 # 旧 SQLite/MySQL 库升级补列清单
 _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
+    ("users", "avatar_url", "VARCHAR(512) NOT NULL DEFAULT ''"),
     ("sessions", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
     ("sessions", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
     ("sessions", "model_key", "VARCHAR(191) NOT NULL DEFAULT ''"),
+    ("sessions", "approval_mode", "VARCHAR(32) NOT NULL DEFAULT 'high_risk'"),
     ("tasks", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
     ("tasks", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
     ("runs", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
@@ -1239,6 +1245,7 @@ class SqliteStore:
         role_title: str = "ArgiAI 工作台成员",
         bio: str = "正在使用 ArgiAI 智能工作台与阿吉社区",
         avatar_color: str = "#7C3AED",
+        avatar_url: str = "",
         email: str = "",
         status: str = "active",
         user_id: str | None = None,
@@ -1250,8 +1257,8 @@ class SqliteStore:
             cur = self._exec(
                 conn,
                 "INSERT INTO users(id, username, tenant_id, role_id, password_hash, display_name, role_title, bio, "
-                "avatar_color, email, preferences_json, status, last_login_at, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "avatar_color, avatar_url, email, preferences_json, status, last_login_at, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     uid,
                     uname,
@@ -1262,6 +1269,7 @@ class SqliteStore:
                     role_title.strip(),
                     bio.strip(),
                     avatar_color.strip() or "#7C3AED",
+                    (avatar_url or "").strip(),
                     email.strip(),
                     json.dumps({}, ensure_ascii=False),
                     status,
@@ -1279,7 +1287,7 @@ class SqliteStore:
         if not existing:
             return None
         real_id = existing["id"]
-        allowed = {"tenant_id", "role_id", "password_hash", "display_name", "role_title", "bio", "avatar_color", "email", "status", "last_login_at"}
+        allowed = {"tenant_id", "role_id", "password_hash", "display_name", "role_title", "bio", "avatar_color", "avatar_url", "email", "status", "last_login_at"}
         cols: dict[str, Any] = {k: v for k, v in patch.items() if k in allowed and v is not None}
         if "preferences" in patch and isinstance(patch["preferences"], dict):
             cols["preferences_json"] = json.dumps({**existing.get("preferences", {}), **patch["preferences"]}, ensure_ascii=False)
@@ -1423,15 +1431,17 @@ class SqliteStore:
         tenant_id: str = DEFAULT_TENANT_ID,
         owner_id: str = "owner",
         model_key: str = "",
+        approval_mode: str = "high_risk",
     ) -> dict[str, Any]:
         sid = f"S-{uuid.uuid4().hex[:10]}"
         now = utcnow()
+        amode = approval_mode if approval_mode in ("high_risk", "always", "auto") else "high_risk"
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO sessions(id, tenant_id, owner_id, title, task_id, runner, model_key, created_at, updated_at, deleted_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,NULL)",
-                (sid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "新对话", task_id, runner, (model_key or "").strip(), now, now),
+                "INSERT INTO sessions(id, tenant_id, owner_id, title, task_id, runner, model_key, approval_mode, created_at, updated_at, deleted_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,NULL)",
+                (sid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "新对话", task_id, runner, (model_key or "").strip(), amode, now, now),
             )
             if self.dialect == "mysql":
                 cur.close()
@@ -1479,7 +1489,7 @@ class SqliteStore:
             return self._fetchall(conn, sql, args)
 
     def update_session(self, sid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        allowed = {"title", "task_id", "runner", "model_key", "deleted_at"}
+        allowed = {"title", "task_id", "runner", "model_key", "approval_mode", "deleted_at"}
         clean = {k: v for k, v in patch.items() if k in allowed}
         if not clean:
             return self.get_session(sid, include_deleted=True)

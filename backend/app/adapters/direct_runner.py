@@ -150,22 +150,31 @@ class DirectAgentRunner:
         if not authz.allowed:
             return False, None, f"权限被拒绝：{authz.reason}"
 
-        # 2. 安全确认门高危风险判定
+        # 2. 安全确认门风险判定（遵循当前对话审批模式：high_risk | always | auto）
         file_exists = False
         if tool_name == "write_file" and args.get("path"):
             file_exists = self.files.exists(str(args["path"]))
         risk = self.policy.assess_tool_risk(tool_name, args, file_exists=file_exists)
-        if risk.requires_approval:
+        amode = getattr(ctx, "approval_mode", "high_risk") or "high_risk"
+        need_approval = False
+        if amode == "always":
+            need_approval = True
+        elif amode == "auto":
+            need_approval = False
+        else:
+            need_approval = risk.requires_approval
+
+        if need_approval:
             if ctx.approvals is None:
                 return False, None, "高危操作被拦截：当前未启用审批协调器"
             decision = ctx.approvals.request_and_wait(
                 ctx=ctx,
-                action=risk.action,
+                action=risk.action if risk.requires_approval else f"tool.{tool_name}",
                 tool_name=tool_name,
-                title=risk.title,
-                reason=risk.reason,
+                title=risk.title if risk.requires_approval else f"严格审批模式：确认执行工具 {tool_name}",
+                reason=risk.reason if risk.requires_approval else "当前对话已开启「严格逐项审批」模式，每次工具调用需人工放行",
                 args=args,
-                risk_level=risk.risk_level,
+                risk_level=risk.risk_level if risk.requires_approval else "medium",
             )
             if not decision.get("approved"):
                 return False, None, f"人工审批拒绝了该高危操作（status={decision.get('status')}）"

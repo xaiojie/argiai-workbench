@@ -17,16 +17,19 @@ import {
   Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   Upload,
   Wrench,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { api, downloadFileUrl, streamRunEvents } from '../lib/api';
 import type {
   ApprovalItem,
+  ApprovalMode,
   AvailableModelItem,
   AvailableModelsCatalog,
   ChatMessage,
@@ -72,6 +75,36 @@ interface LiveState {
 const RIGHT_DEFAULT_W = 340;
 const RIGHT_MIN_W = 260;
 const RIGHT_MAX_W = 640;
+
+const APPROVAL_MODES: Array<{
+  id: ApprovalMode;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  badgeClass: string;
+}> = [
+  {
+    id: 'high_risk',
+    label: '高危确认（默认）',
+    shortLabel: '高危确认',
+    desc: '只读自动执行，覆盖/删除文件、危险命令与外部写入需人工确认',
+    badgeClass: 'text-brand border-brand/30 bg-brand-soft/60',
+  },
+  {
+    id: 'always',
+    label: '严格逐项审批',
+    shortLabel: '严格审批',
+    desc: '每次工具调用与写操作均挂起等待人工放行，适合敏感生产环境',
+    badgeClass: 'text-amber-700 dark:text-amber-300 border-amber-500/35 bg-amber-500/12',
+  },
+  {
+    id: 'auto',
+    label: '自动放行（免审批）',
+    shortLabel: '自动放行',
+    desc: '权限范围内自动批准工具执行并审计留痕，适合高频批处理',
+    badgeClass: 'text-emerald-700 dark:text-emerald-300 border-emerald-500/35 bg-emerald-500/12',
+  },
+];
 
 function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
@@ -135,6 +168,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [modelSearch, setModelSearch] = useState('');
   const modelPickerRef = useRef<HTMLDivElement | null>(null);
 
+  // Per-session approval mode selector
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>(() => {
+    const saved = localStorage.getItem('argiai_approval_mode');
+    return saved === 'always' || saved === 'auto' || saved === 'high_risk' ? saved : 'high_risk';
+  });
+  const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
+  const approvalPickerRef = useRef<HTMLDivElement | null>(null);
+
   const stopStreamRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -158,15 +199,37 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!modelMenuOpen) return;
+    if (!modelMenuOpen && !approvalMenuOpen) return;
     const onOutside = (ev: MouseEvent) => {
-      if (modelPickerRef.current && !modelPickerRef.current.contains(ev.target as Node)) {
+      if (modelMenuOpen && modelPickerRef.current && !modelPickerRef.current.contains(ev.target as Node)) {
         setModelMenuOpen(false);
+      }
+      if (approvalMenuOpen && approvalPickerRef.current && !approvalPickerRef.current.contains(ev.target as Node)) {
+        setApprovalMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', onOutside);
     return () => window.removeEventListener('mousedown', onOutside);
-  }, [modelMenuOpen]);
+  }, [modelMenuOpen, approvalMenuOpen]);
+
+  const activeApprovalDef = useMemo(
+    () => APPROVAL_MODES.find((m) => m.id === approvalMode) || APPROVAL_MODES[0],
+    [approvalMode],
+  );
+
+  const handleSelectApprovalMode = async (mode: ApprovalMode) => {
+    setApprovalMode(mode);
+    localStorage.setItem('argiai_approval_mode', mode);
+    setApprovalMenuOpen(false);
+    if (sessionId && !readOnly) {
+      try {
+        await api.updateSession(sessionId, { approval_mode: mode });
+        setSession((prev) => (prev ? { ...prev, approval_mode: mode } : prev));
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const activeModel: AvailableModelItem | null = useMemo(() => {
     if (!modelCatalog || modelCatalog.items.length === 0) return null;
@@ -266,6 +329,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       setApprovals(detail.approvals);
       if (detail.session?.model_key) {
         setSelectedModelKey(detail.session.model_key);
+      }
+      if (
+        detail.session?.approval_mode === 'high_risk' ||
+        detail.session?.approval_mode === 'always' ||
+        detail.session?.approval_mode === 'auto'
+      ) {
+        setApprovalMode(detail.session.approval_mode);
       }
     } catch {
       // ignore if deleted
@@ -423,6 +493,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         refsToSend,
         undefined,
         activeModel?.id || selectedModelKey || undefined,
+        approvalMode,
       );
       const initialLive: LiveState = {
         runId: started.run_id,
@@ -1250,6 +1321,68 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                             ))
                           )}
                         </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Approval Mode Selector Pill */}
+                  <div className="relative" ref={approvalPickerRef}>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        setModelMenuOpen(false);
+                        setApprovalMenuOpen((v) => !v);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs border transition cursor-pointer disabled:opacity-50 shrink-0 ${activeApprovalDef.badgeClass}`}
+                      title={`审批模式：${activeApprovalDef.label} — ${activeApprovalDef.desc}`}
+                    >
+                      {approvalMode === 'always' ? (
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      ) : approvalMode === 'auto' ? (
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="font-medium whitespace-nowrap">{activeApprovalDef.shortLabel}</span>
+                      <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                    </button>
+
+                    {approvalMenuOpen && (
+                      <div className="absolute bottom-full left-0 mb-2 w-72 max-w-[88vw] bg-surface border border-line rounded-2xl shadow-2xl p-2 z-40 space-y-1">
+                        <div className="px-2 py-1 text-[11px] font-semibold text-ink border-b border-line mb-1">
+                          工具执行审批模式
+                        </div>
+                        {APPROVAL_MODES.map((m) => {
+                          const selected = approvalMode === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleSelectApprovalMode(m.id)}
+                              className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                                selected ? 'bg-brand-soft/80 text-brand' : 'text-ink hover:bg-panel'
+                              }`}
+                            >
+                              <div className="mt-0.5 shrink-0">
+                                {m.id === 'always' ? (
+                                  <ShieldAlert className="w-4 h-4 text-amber-500" />
+                                ) : m.id === 'auto' ? (
+                                  <Zap className="w-4 h-4 text-emerald-500" />
+                                ) : (
+                                  <ShieldCheck className="w-4 h-4 text-brand" />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold flex items-center justify-between gap-1">
+                                  <span>{m.label}</span>
+                                  {selected && <Check className="w-3.5 h-3.5 text-brand shrink-0" />}
+                                </div>
+                                <p className="text-[10.5px] text-muted leading-snug mt-0.5">{m.desc}</p>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

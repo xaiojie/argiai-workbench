@@ -5,7 +5,6 @@ import {
   LogOut,
   Moon,
   Search,
-  ShieldCheck,
   Sparkles,
   Sun,
   UserRound,
@@ -14,6 +13,7 @@ import type { V2Module } from "../data/v2PageCatalog";
 import { MODULE_LABEL } from "./wayLang";
 import type { Nav } from "./WayBits";
 import { BrandMark } from "./BrandMark";
+import { UserAvatar } from "./UserAvatar";
 import { NAV_ITEMS } from "./wayNav";
 import { useUiLang, useUiTheme } from "./i18n";
 import type { AuthState } from "./workbenchBridge";
@@ -69,8 +69,6 @@ export function WayShell({
       window.removeEventListener("keydown", onKey);
     };
   }, [menuOpen]);
-
-  const initial = (auth.displayName || auth.subject || "A").slice(0, 1).toUpperCase();
 
   return (
     <div className="way-root" data-theme={theme}>
@@ -157,9 +155,12 @@ export function WayShell({
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
                 >
-                  <span className="argi-avatar-dot" style={{ background: auth.avatarColor || "#7C3AED" }}>
-                    {initial}
-                  </span>
+                  <UserAvatar
+                    name={auth.displayName || auth.subject}
+                    avatarUrl={auth.avatarUrl}
+                    avatarColor={auth.avatarColor}
+                    size={26}
+                  />
                   <span className="argi-avatar-name way-hide-sm">{auth.displayName || auth.subject}</span>
                   <ChevronDown size={13} className="way-hide-sm" />
                 </button>
@@ -167,9 +168,12 @@ export function WayShell({
                 {menuOpen ? (
                   <div className="argi-user-dropdown" role="menu">
                     <div className="argi-ud-head">
-                      <span className="argi-avatar-dot lg" style={{ background: auth.avatarColor || "#7C3AED" }}>
-                        {initial}
-                      </span>
+                      <UserAvatar
+                        name={auth.displayName || auth.subject}
+                        avatarUrl={auth.avatarUrl}
+                        avatarColor={auth.avatarColor}
+                        size={36}
+                      />
                       <div className="argi-ud-meta">
                         <b>{auth.displayName || auth.subject}</b>
                         <span>@{auth.subject} · {auth.roleTitle || "成员"}</span>
@@ -190,12 +194,6 @@ export function WayShell({
                       <Sparkles size={14} />
                       <span>{t("AI 工作台")}</span>
                     </a>
-                    {auth.canAccessAdmin ? (
-                      <a href="/admin/" className="argi-ud-item">
-                        <ShieldCheck size={14} />
-                        <span>{t("管理后台")}</span>
-                      </a>
-                    ) : null}
                     <button
                       type="button"
                       className="argi-ud-item"

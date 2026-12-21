@@ -71,6 +71,8 @@ class HermesRunner:
             req.system.strip()
             or "你是 ArgiAI 工作台助理，底层由 Hermes Agent 驱动。请直接、准确地解决用户问题，需要操作工作区文件或工具时直接调用工具并给出清晰结论。"
         ]
+        if req.approval_mode == "always":
+            parts.append("【严格审批模式】当前对话处于严格逐项审批模式：执行任何修改文件、删除、写回或终端命令前，务必谨慎说明将要执行的具体操作并等待系统安全确认门放行。")
         mem_ctx = self.memory.prompt_context(tenant_id=req.tenant_id) if self.memory else ""
         if mem_ctx:
             parts.append(mem_ctx)
@@ -409,25 +411,47 @@ class HermesRunner:
                         "reason": desc,
                         "args": meta_args if (cmd or meta_args) else (ev.get("arguments") or ev),
                     })
-                    self.store.update_run(ctx.run_id, {"status": "waiting_approval"})
-                    if req.task_id:
-                        self.store.update_task(req.task_id, {"status": "waiting_approval"})
-                    yield self.receipts.emit(
-                        run_id=ctx.run_id,
-                        session_id=req.session_id,
-                        task_id=req.task_id,
-                        event_type="confirmation",
-                        actor="governance",
-                        payload={
-                            "confirmation_id": apr["id"],
-                            "status": "PENDING",
-                            "title": apr["title"],
-                            "reason": apr["reason"],
-                            "tool_name": apr["tool_name"],
-                            "args": apr["args"],
-                            "hermes_run_id": hermes_rid,
-                        },
-                    )
+                    if getattr(ctx, "approval_mode", "high_risk") == "auto":
+                        self.store.decide_confirmation(apr["id"], "approve", "auto_policy", "当前对话审批模式为「自动放行」")
+                        self.submit_approval(hermes_rid, req_id, True, "auto_policy", exec_gen if isinstance(exec_gen, int) else None)
+                        yield self.receipts.emit(
+                            run_id=ctx.run_id,
+                            session_id=req.session_id,
+                            task_id=req.task_id,
+                            event_type="confirmation",
+                            actor="auto_policy",
+                            payload={
+                                "confirmation_id": apr["id"],
+                                "status": "APPROVED",
+                                "decision": "approve",
+                                "decided_by": "auto_policy",
+                                "title": apr["title"],
+                                "reason": "当前对话处于自动放行模式，已自动批准并审计留痕",
+                                "tool_name": apr["tool_name"],
+                                "args": apr["args"],
+                                "hermes_run_id": hermes_rid,
+                            },
+                        )
+                    else:
+                        self.store.update_run(ctx.run_id, {"status": "waiting_approval"})
+                        if req.task_id:
+                            self.store.update_task(req.task_id, {"status": "waiting_approval"})
+                        yield self.receipts.emit(
+                            run_id=ctx.run_id,
+                            session_id=req.session_id,
+                            task_id=req.task_id,
+                            event_type="confirmation",
+                            actor="governance",
+                            payload={
+                                "confirmation_id": apr["id"],
+                                "status": "PENDING",
+                                "title": apr["title"],
+                                "reason": apr["reason"],
+                                "tool_name": apr["tool_name"],
+                                "args": apr["args"],
+                                "hermes_run_id": hermes_rid,
+                            },
+                        )
                 elif name.startswith("run."):
                     status = name[4:].lower()
                 if status in _TERMINAL:

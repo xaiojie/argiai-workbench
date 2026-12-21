@@ -8,11 +8,12 @@ import { WorkspaceChat } from './components/WorkspaceChat';
 import { TasksView } from './components/TasksView';
 import { BrainView } from './components/BrainView';
 import { SettingsView } from './components/SettingsView';
+import { ProfileView, type ProfileSubTab } from './components/ProfileView';
 import { BrandMark } from './components/BrandMark';
 
 function readInitialTab(): NavTab {
   const t = new URLSearchParams(window.location.search).get('tab');
-  if (t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat') return t;
+  if (t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat' || t === 'profile') return t;
   return 'chat';
 }
 
@@ -21,12 +22,13 @@ export const App: React.FC = () => {
   const [subject, setSubject] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [avatarColor, setAvatarColor] = useState('#7C3AED');
+  const [avatarUrl, setAvatarUrl] = useState('');
   const [roleTitle, setRoleTitle] = useState('ArgiAI 工作台成员');
-  const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [features, setFeatures] = useState<Record<string, boolean>>({});
   const [permissions, setPermissions] = useState<string[]>([]);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>(readInitialTab);
+  const [profileSubTab, setProfileSubTab] = useState<ProfileSubTab>('overview');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(
     () => (localStorage.getItem('argiai_theme') || localStorage.getItem('way-theme')) === 'dark',
@@ -63,8 +65,8 @@ export const App: React.FC = () => {
       if (me.authenticated) {
         setDisplayName(me.display_name || me.subject);
         setAvatarColor(me.avatar_color || '#7C3AED');
+        setAvatarUrl(me.avatar_url || '');
         setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
-        setCanAccessAdmin(Boolean(me.can_access_admin));
         setFeatures(me.features || {});
         setPermissions(me.permissions || []);
       }
@@ -145,8 +147,8 @@ export const App: React.FC = () => {
         if (me.authenticated) {
           setDisplayName(me.display_name || me.subject);
           setAvatarColor(me.avatar_color || '#7C3AED');
+          setAvatarUrl(me.avatar_url || '');
           setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
-          setCanAccessAdmin(Boolean(me.can_access_admin));
           setFeatures(me.features || {});
           setPermissions(me.permissions || []);
           await bootstrapAuthed(me.subject);
@@ -221,6 +223,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!subject) return;
+    if (activeTab === 'profile') return;
     if (visibleTabs.length > 0 && !visibleTabs.includes(activeTab)) {
       setActiveTab(visibleTabs[0]);
     }
@@ -245,6 +248,10 @@ export const App: React.FC = () => {
         visibleTabs={visibleTabs}
         readOnly={readOnlyChat}
         onSelectTab={setActiveTab}
+        onOpenProfile={(sub = 'overview') => {
+          setProfileSubTab(sub);
+          setActiveTab('profile');
+        }}
         sessions={sessions}
         activeSessionId={activeSessionId}
         onSelectSession={setActiveSessionId}
@@ -256,9 +263,8 @@ export const App: React.FC = () => {
         subject={subject}
         displayName={displayName || subject}
         avatarColor={avatarColor}
+        avatarUrl={avatarUrl}
         roleTitle={roleTitle}
-        canAccessAdmin={canAccessAdmin}
-        onProfileUpdated={refreshProfileIdentity}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
         onLogout={handleLogout}
@@ -305,11 +311,29 @@ export const App: React.FC = () => {
           )}
           {activeTab === 'brain' && (isFeatOn('memory') || isFeatOn('files')) && <BrainView />}
           {activeTab === 'settings' && <SettingsView onConfigChanged={refreshHealth} />}
-          {visibleTabs.length === 0 && (
+          {activeTab === 'profile' && (
+            <ProfileView
+              initialSubTab={profileSubTab}
+              dark={dark}
+              onToggleTheme={() => setDark((d) => !d)}
+              onProfileUpdated={refreshProfileIdentity}
+              onOpenSession={(sid) => {
+                if (sid) setActiveSessionId(sid);
+                setActiveTab('chat');
+              }}
+              onOpenTasks={(tid) => {
+                if (tid) setFocusedTaskId(tid);
+                setActiveTab('tasks');
+              }}
+              onOpenBrain={() => setActiveTab('brain')}
+              onLogout={handleLogout}
+            />
+          )}
+          {visibleTabs.length === 0 && activeTab !== 'profile' && (
             <div className="flex-1 flex items-center justify-center p-6 text-center">
               <div className="max-w-sm space-y-2">
                 <div className="text-sm font-semibold text-ink">当前租户暂未开启任何工作台能力模块</div>
-                <p className="text-xs text-muted">请联系租户管理员前往后台（/admin）开启对话、任务、第二大脑等能力开关。</p>
+                <p className="text-xs text-muted">请联系平台或租户管理员开启对话、任务、第二大脑等能力开关。</p>
               </div>
             </div>
           )}

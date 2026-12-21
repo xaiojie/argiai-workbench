@@ -27,6 +27,7 @@ class RunRequest:
     runner: str = "hermes"       # hermes | direct
     model_tier: str = "default"
     model_key: str = ""          # 可选："provider_id::model_id"
+    approval_mode: str = "high_risk"  # high_risk | always | auto
     file_refs: list[str] = field(default_factory=list)
     history: list[dict[str, str]] = field(default_factory=list)
     system: str = ""
@@ -39,6 +40,7 @@ class RunContext:
     tenant_id: str = "default"
     session_id: str = ""
     task_id: str = ""
+    approval_mode: str = "high_risk"
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
     approvals: ApprovalBroker | None = field(default=None, repr=False)
 
@@ -232,6 +234,7 @@ class RunManager:
             tenant_id=req.tenant_id,
             session_id=req.session_id,
             task_id=req.task_id,
+            approval_mode=req.approval_mode if req.approval_mode in ("high_risk", "always", "auto") else "high_risk",
             cancel=cancel_ev,
             approvals=self.container.approvals,
         )

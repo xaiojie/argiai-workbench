@@ -11,18 +11,42 @@ export interface AuthMe {
   can_access_admin?: boolean;
   display_name?: string;
   avatar_color?: string;
+  avatar_url?: string;
   role_title?: string;
   features?: Record<string, boolean>;
   auth_enabled: boolean;
 }
 
 export interface UserProfile {
+  id?: string;
   account: string;
+  tenant_name?: string;
+  role_name?: string;
   display_name: string;
   role_title: string;
   bio: string;
   avatar_color: string;
+  avatar_url?: string;
+  email?: string;
   preferences?: Record<string, any>;
+}
+
+export interface UnifiedProfilePayload {
+  profile: UserProfile;
+  stats: {
+    sessions: number;
+    tasks: number;
+    memories: number;
+    files: number;
+    pending_approvals: number;
+    bookmarks: number;
+    enrollments: number;
+  };
+  recent_sessions: Array<{ id: string; title: string; updated_at: string }>;
+  recent_tasks: Array<{ id: string; title: string; status: string; updated_at: string }>;
+  recent_memories: Array<{ id: string; scope: string; content: string; updated_at: string }>;
+  bookmarks: Array<{ route: string; title: string; kind: string; module: string; saved_at: string }>;
+  enrollments: Array<{ route: string; title: string; kind: string; note: string; state: string; created_at: string }>;
 }
 
 export interface HealthSummary {
@@ -48,12 +72,15 @@ export interface HealthSummary {
   };
 }
 
+export type ApprovalMode = 'high_risk' | 'always' | 'auto';
+
 export interface Session {
   id: string;
   title: string;
   task_id: string;
   runner: 'hermes' | 'direct';
   model_key?: string;
+  approval_mode?: ApprovalMode;
   created_at: string;
   updated_at: string;
 }

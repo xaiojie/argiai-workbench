@@ -15,23 +15,24 @@ import {
   Plus,
   Settings,
   ShieldAlert,
-  ShieldCheck,
   Sun,
   Trash2,
   UserRound,
   X,
 } from 'lucide-react';
-import { api } from '../lib/api';
 import type { HealthSummary, Session } from '../types/api';
 import { BrandMark } from './BrandMark';
+import { UserAvatar } from './UserAvatar';
+import type { ProfileSubTab } from './ProfileView';
 
-export type NavTab = 'chat' | 'tasks' | 'brain' | 'settings';
+export type NavTab = 'chat' | 'tasks' | 'brain' | 'settings' | 'profile';
 
 interface SidebarProps {
   activeTab: NavTab;
   visibleTabs?: NavTab[];
   readOnly?: boolean;
   onSelectTab: (tab: NavTab) => void;
+  onOpenProfile: (subTab?: ProfileSubTab) => void;
   sessions: Session[];
   activeSessionId: string;
   onSelectSession: (id: string) => void;
@@ -43,9 +44,8 @@ interface SidebarProps {
   subject: string;
   displayName: string;
   avatarColor: string;
+  avatarUrl: string;
   roleTitle: string;
-  canAccessAdmin?: boolean;
-  onProfileUpdated: () => void;
   dark: boolean;
   onToggleTheme: () => void;
   onLogout: () => void;
@@ -53,14 +53,13 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+const NAV_ITEMS: Array<{ id: Exclude<NavTab, 'profile'>; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'chat', label: '我的助理', icon: MessageSquare },
   { id: 'tasks', label: '任务中心', icon: CheckSquare },
   { id: 'brain', label: '第二大脑', icon: Brain },
   { id: 'settings', label: '能力与配置', icon: Settings },
 ];
 
-const AVATAR_SWATCHES = ['#7C3AED', '#2563EB', '#059669', '#D97706', '#DC2626', '#0F172A'];
 const LEFT_DEFAULT_W = 256;
 const LEFT_MIN_W = 200;
 const LEFT_MAX_W = 420;
@@ -70,6 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   visibleTabs,
   readOnly = false,
   onSelectTab,
+  onOpenProfile,
   sessions,
   activeSessionId,
   onSelectSession,
@@ -81,9 +81,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   subject,
   displayName,
   avatarColor,
+  avatarUrl,
   roleTitle,
-  canAccessAdmin = false,
-  onProfileUpdated,
   dark,
   onToggleTheme,
   onLogout,
@@ -103,20 +102,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingId, setEditingId] = useState('');
   const [editingTitle, setEditingTitle] = useState('');
 
-  // Account menu + Profile/Password Modal
+  // Account menu popover
   const [accountOpen, setAccountOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
-  const [profileModal, setProfileModal] = useState<'profile' | 'password' | null>(null);
-
-  const [formName, setFormName] = useState(displayName);
-  const [formRole, setFormRole] = useState(roleTitle);
-  const [formBio, setFormBio] = useState('');
-  const [formColor, setFormColor] = useState(avatarColor);
-  const [oldPwd, setOldPwd] = useState('');
-  const [newPwd, setNewPwd] = useState('');
-  const [confirmPwd, setConfirmPwd] = useState('');
-  const [modalMsg, setModalMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [modalSaving, setModalSaving] = useState(false);
 
   useEffect(() => {
     localStorage.setItem('argiai_left_collapsed', collapsed ? '1' : '0');
@@ -140,72 +128,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [accountOpen]);
 
-  const openProfileEditor = async (mode: 'profile' | 'password') => {
+  const jumpProfile = (sub: ProfileSubTab) => {
     setAccountOpen(false);
-    setModalMsg(null);
-    setProfileModal(mode);
-    if (mode === 'profile') {
-      try {
-        const res = await api.getProfile();
-        setFormName(res.profile.display_name || displayName);
-        setFormRole(res.profile.role_title || roleTitle);
-        setFormBio(res.profile.bio || '');
-        setFormColor(res.profile.avatar_color || avatarColor);
-      } catch {
-        setFormName(displayName);
-        setFormRole(roleTitle);
-        setFormColor(avatarColor);
-      }
-    } else {
-      setOldPwd('');
-      setNewPwd('');
-      setConfirmPwd('');
-    }
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setModalSaving(true);
-    setModalMsg(null);
-    try {
-      await api.updateProfile({
-        display_name: formName.trim(),
-        role_title: formRole.trim(),
-        bio: formBio.trim(),
-        avatar_color: formColor,
-      });
-      onProfileUpdated();
-      setModalMsg({ ok: true, text: '个人资料已保存并同步至阿吉社区。' });
-    } catch (err: any) {
-      setModalMsg({ ok: false, text: err?.message || '保存失败' });
-    } finally {
-      setModalSaving(false);
-    }
-  };
-
-  const handleSavePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setModalMsg(null);
-    if (newPwd.length < 6) {
-      setModalMsg({ ok: false, text: '新密码至少 6 位' });
-      return;
-    }
-    if (newPwd !== confirmPwd) {
-      setModalMsg({ ok: false, text: '两次输入的新密码不一致' });
-      return;
-    }
-    setModalSaving(true);
-    try {
-      await api.changePassword(oldPwd, newPwd);
-      setOldPwd('');
-      setNewPwd('');
-      setConfirmPwd('');
-      setModalMsg({ ok: true, text: '密码已更新，下次登录请使用新密码。' });
-    } catch (err: any) {
-      setModalMsg({ ok: false, text: err?.message || '修改失败' });
-    } finally {
-      setModalSaving(false);
-    }
+    onOpenProfile(sub);
+    onCloseMobile();
   };
 
   const startResize = (e: React.MouseEvent) => {
@@ -249,56 +175,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const serviceOk = Boolean(
     health?.default_runner === 'direct' ? health?.direct?.ok : health?.hermes?.ok ?? true,
   );
-  const initial = (displayName || subject || 'A').slice(0, 1).toUpperCase();
 
   const accountPopover = accountOpen ? (
     <div className="absolute bottom-full left-2 right-2 mb-2 min-w-[220px] bg-surface border border-line rounded-2xl shadow-xl p-2 z-50 space-y-0.5">
       <div className="px-2.5 py-2 border-b border-line mb-1 flex items-center gap-2.5">
-        <div
-          className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
-          style={{ background: avatarColor || '#7C3AED' }}
-        >
-          {initial}
-        </div>
+        <UserAvatar name={displayName || subject} avatarUrl={avatarUrl} avatarColor={avatarColor} size={34} />
         <div className="min-w-0">
           <div className="text-xs font-semibold text-ink truncate">{displayName || subject}</div>
           <div className="text-[11px] text-muted truncate">@{subject} · {roleTitle}</div>
         </div>
       </div>
 
-      <a
-        href="/profile/overview"
-        className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-brand-soft hover:text-brand transition"
-      >
-        <span className="flex items-center gap-2">
-          <UserRound className="w-3.5 h-3.5" />
-          个人中心（社区与工作台）
-        </span>
-        <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
-      </a>
-      {canAccessAdmin && (
-        <a
-          href="/admin/"
-          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-brand-soft hover:text-brand transition"
-        >
-          <span className="flex items-center gap-2">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            管理后台 (/admin)
-          </span>
-          <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
-        </a>
-      )}
       <button
         type="button"
-        onClick={() => openProfileEditor('profile')}
-        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-subtle transition cursor-pointer text-left"
+        onClick={() => jumpProfile('overview')}
+        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-brand-soft hover:text-brand transition cursor-pointer text-left"
       >
-        <Pencil className="w-3.5 h-3.5" />
-        编辑个人资料
+        <UserRound className="w-3.5 h-3.5" />
+        个人中心
       </button>
       <button
         type="button"
-        onClick={() => openProfileEditor('password')}
+        onClick={() => jumpProfile('edit')}
+        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-subtle transition cursor-pointer text-left"
+      >
+        <Pencil className="w-3.5 h-3.5" />
+        更换头像与个人资料
+      </button>
+      <button
+        type="button"
+        onClick={() => jumpProfile('security')}
         className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-subtle transition cursor-pointer text-left"
       >
         <KeyRound className="w-3.5 h-3.5" />
@@ -524,12 +430,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="flex items-center gap-2.5 min-w-0 flex-1 p-1.5 rounded-xl hover:bg-subtle/80 transition cursor-pointer text-left"
           title="打开个人中心与账号菜单"
         >
-          <div
-            className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
-            style={{ background: avatarColor || '#7C3AED' }}
-          >
-            {initial}
-          </div>
+          <UserAvatar name={displayName || subject} avatarUrl={avatarUrl} avatarColor={avatarColor} size={32} />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-ink truncate">{displayName || subject}</div>
             <div className="text-[10px] text-muted truncate">{roleTitle || '个人中心'}</div>
@@ -618,11 +519,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => setAccountOpen((v) => !v)}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white cursor-pointer hover:opacity-90 transition"
-          style={{ background: avatarColor || '#7C3AED' }}
+          className="cursor-pointer hover:opacity-90 transition rounded-full"
           title={`${displayName || subject} · 打开个人中心菜单`}
         >
-          {initial}
+          <UserAvatar name={displayName || subject} avatarUrl={avatarUrl} avatarColor={avatarColor} size={32} />
         </button>
       </div>
     </div>
@@ -649,160 +549,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={onCloseMobile} />
           <div className="relative z-10 h-full">{renderExpandedBody(true)}</div>
-        </div>
-      )}
-
-      {/* In-Workbench Profile / Password Modal */}
-      {profileModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[4px] flex items-center justify-center p-4"
-          onClick={() => setProfileModal(null)}
-        >
-          <div
-            className="w-full max-w-md bg-surface border border-line rounded-3xl p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">
-                {profileModal === 'profile' ? '编辑个人资料（全站同步）' : '修改登录密码'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setProfileModal(null)}
-                className="p-1.5 rounded-full text-muted hover:text-ink hover:bg-subtle cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {profileModal === 'profile' ? (
-              <form onSubmit={handleSaveProfile} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-medium text-muted mb-1">显示昵称</label>
-                  <input
-                    value={formName}
-                    onChange={(e) => setFormName(e.target.value)}
-                    required
-                    maxLength={32}
-                    className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-muted mb-1">角色 / 头衔</label>
-                  <input
-                    value={formRole}
-                    onChange={(e) => setFormRole(e.target.value)}
-                    maxLength={48}
-                    className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-muted mb-1">个人简介</label>
-                  <textarea
-                    rows={2}
-                    value={formBio}
-                    onChange={(e) => setFormBio(e.target.value)}
-                    maxLength={160}
-                    className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-muted mb-1.5">头像主题色</label>
-                  <div className="flex items-center gap-2">
-                    {AVATAR_SWATCHES.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setFormColor(c)}
-                        className={`w-7 h-7 rounded-full cursor-pointer transition ${
-                          formColor === c ? 'ring-2 ring-offset-2 ring-ink scale-110' : ''
-                        }`}
-                        style={{ background: c }}
-                      />
-                    ))}
-                  </div>
-                </div>
-                {modalMsg && (
-                  <div
-                    className={`text-xs px-3 py-2 rounded-xl border ${
-                      modalMsg.ok
-                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-400'
-                    }`}
-                  >
-                    {modalMsg.text}
-                  </div>
-                )}
-                <div className="flex items-center justify-between pt-1">
-                  <a href="/profile/overview" className="text-xs text-brand hover:underline">
-                    去完整个人中心 →
-                  </a>
-                  <button
-                    type="submit"
-                    disabled={modalSaving}
-                    className="px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {modalSaving ? '保存中...' : '保存资料'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={handleSavePassword} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-medium text-muted mb-1">当前密码</label>
-                  <input
-                    type="password"
-                    value={oldPwd}
-                    onChange={(e) => setOldPwd(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-muted mb-1">新密码（至少 6 位）</label>
-                  <input
-                    type="password"
-                    value={newPwd}
-                    onChange={(e) => setNewPwd(e.target.value)}
-                    required
-                    minLength={6}
-                    className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-muted mb-1">确认新密码</label>
-                  <input
-                    type="password"
-                    value={confirmPwd}
-                    onChange={(e) => setConfirmPwd(e.target.value)}
-                    required
-                    minLength={6}
-                    className="w-full px-3 py-2 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                  />
-                </div>
-                {modalMsg && (
-                  <div
-                    className={`text-xs px-3 py-2 rounded-xl border ${
-                      modalMsg.ok
-                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-400'
-                    }`}
-                  >
-                    {modalMsg.text}
-                  </div>
-                )}
-                <div className="flex justify-end pt-1">
-                  <button
-                    type="submit"
-                    disabled={modalSaving}
-                    className="px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {modalSaving ? '更新中...' : '更新密码'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
         </div>
       )}
     </>

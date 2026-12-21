@@ -1,17 +1,37 @@
 """统一用户档案与全栈联动个人中心（多租户隔离：联动本租户对话/任务/记忆/文件 + 个人社区收藏/报名）。"""
 from __future__ import annotations
 
+import re
+import time
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.core.container import Container
+from app.core.errors import err
 from app.core.rbac import DEFAULT_TENANT_ID, Principal
 from app.routers.deps import get_container, get_principal
 from app.store.sqlite_store import utcnow
 
 router = APIRouter(prefix="/api/profile", tags=["统一个人中心"])
+avatars_router = APIRouter(prefix="/api/avatars", tags=["用户头像"])
+
+_AVATAR_MAX_BYTES = 2 * 1024 * 1024  # 2MB
+_AVATAR_FILE_RE = re.compile(r"^[a-zA-Z0-9_-]{3,80}\.(png|jpg|jpeg|webp|gif)$")
+
+
+def _detect_image_ext(data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return ""
 
 
 class UpdateProfileBody(BaseModel):
@@ -19,6 +39,7 @@ class UpdateProfileBody(BaseModel):
     role_title: str | None = None
     bio: str | None = None
     avatar_color: str | None = None
+    avatar_url: str | None = None
     email: str | None = None
     preferences: dict[str, Any] | None = None
 
@@ -117,6 +138,10 @@ def update_profile(
         patch["email"] = body.email.strip()[:120]
     if body.avatar_color is not None and body.avatar_color.strip().startswith("#"):
         patch["avatar_color"] = body.avatar_color.strip()[:16]
+    if body.avatar_url is not None:
+        raw_av = body.avatar_url.strip()
+        if raw_av == "" or raw_av.startswith(("/api/avatars/", "/img/", "preset:", "https://", "http://")):
+            patch["avatar_url"] = raw_av[:500]
     if body.preferences is not None:
         patch["preferences"] = body.preferences
     if patch:
@@ -124,6 +149,59 @@ def update_profile(
         if principal.username == ctn.auth.username:
             ctn.store.set_settings_bulk("user_profile", {k: v for k, v in patch.items() if k != "email"})
     return {"profile": ctn.user_profile(principal.username)}
+
+
+@router.post("/avatar")
+async def upload_avatar(
+    file: UploadFile = File(...),
+    principal: Principal = Depends(get_principal),
+    ctn: Container = Depends(get_container),
+):
+    """上传并持久化用户自定义头像（支持 PNG/JPG/WebP/GIF，最大 2MB，三端实时生效）。"""
+    raw = await file.read(_AVATAR_MAX_BYTES + 1)
+    if not raw:
+        raise err("CONFIG_INVALID", "上传的头像文件为空")
+    if len(raw) > _AVATAR_MAX_BYTES:
+        raise err("CONFIG_INVALID", "头像图片不能超过 2MB")
+    ext = _detect_image_ext(raw)
+    if not ext:
+        raise err("CONFIG_INVALID", "仅支持 PNG、JPG、WebP、GIF 格式图片")
+
+    safe_uid = re.sub(r"[^a-zA-Z0-9_-]", "_", principal.user_id or principal.username)[:36] or "user"
+    fname = f"{safe_uid}_{int(time.time() * 1000)}.{ext}"
+    ctn.avatars_dir.mkdir(parents=True, exist_ok=True)
+
+    # 清理该用户此前上传的旧头像文件，避免磁盘堆积
+    for old in ctn.avatars_dir.glob(f"{safe_uid}_*.*"):
+        try:
+            old.unlink()
+        except Exception:
+            pass
+
+    target = (ctn.avatars_dir / fname).resolve()
+    target.write_bytes(raw)
+    avatar_url = f"/api/avatars/{fname}"
+
+    ctn.store.update_user(principal.user_id, {"avatar_url": avatar_url})
+    if principal.username == ctn.auth.username:
+        ctn.store.set_setting("user_profile", "avatar_url", avatar_url)
+    return {"avatar_url": avatar_url, "profile": ctn.user_profile(principal.username)}
+
+
+@avatars_router.get("/{filename}")
+def serve_avatar(filename: str, ctn: Container = Depends(get_container)):
+    if not _AVATAR_FILE_RE.match(filename):
+        raise err("NOT_FOUND", "头像不存在")
+    target = (ctn.avatars_dir / filename).resolve()
+    if not target.exists() or target.parent != ctn.avatars_dir:
+        raise err("NOT_FOUND", "头像不存在")
+    ext = target.suffix.lower().lstrip(".")
+    media_map = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+    return FileResponse(
+        path=str(target),
+        media_type=media_map.get(ext, "application/octet-stream"),
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @router.post("/bookmarks/toggle")

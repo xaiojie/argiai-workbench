@@ -20,12 +20,14 @@ class CreateSessionBody(BaseModel):
     title: str = "新对话"
     runner: str | None = None
     model_key: str | None = None
+    approval_mode: str | None = None
 
 
 class UpdateSessionBody(BaseModel):
     title: str | None = None
     runner: str | None = None
     model_key: str | None = None
+    approval_mode: str | None = None
 
 
 class SendMessageBody(BaseModel):
@@ -33,6 +35,7 @@ class SendMessageBody(BaseModel):
     file_refs: list[str] = Field(default_factory=list)
     runner: str | None = None
     model_key: str | None = None
+    approval_mode: str | None = None
 
 
 class PromoteTaskBody(BaseModel):
@@ -72,6 +75,7 @@ def create_session(
         tenant_id=principal.tenant_id,
         owner_id=principal.username,
         model_key=(payload.model_key or "").strip(),
+        approval_mode=(payload.approval_mode or "high_risk").strip(),
     )
     return session
 
@@ -174,11 +178,16 @@ def send_message(
     if runner not in ("hermes", "direct"):
         runner = ctn.default_runner()
     chosen_model_key = (body.model_key if body.model_key is not None else session.get("model_key") or "").strip()
+    chosen_approval = (body.approval_mode or session.get("approval_mode") or "high_risk").strip()
+    if chosen_approval not in ("high_risk", "always", "auto"):
+        chosen_approval = "high_risk"
     sess_patch: dict[str, str] = {}
     if runner != session.get("runner"):
         sess_patch["runner"] = runner
     if chosen_model_key != (session.get("model_key") or ""):
         sess_patch["model_key"] = chosen_model_key
+    if chosen_approval != (session.get("approval_mode") or "high_risk"):
+        sess_patch["approval_mode"] = chosen_approval
     if sess_patch:
         ctn.store.update_session(session_id, sess_patch)
 
@@ -195,12 +204,13 @@ def send_message(
             kind="chat",
             runner=runner,
             model_key=chosen_model_key,
+            approval_mode=chosen_approval,
             file_refs=body.file_refs,
             history=history,
             system=tenant_sys,
         )
     )
-    return {"run_id": run["id"], "status": run["status"], "runner": run["runner"], "model": run.get("model", ""), "session_id": session_id}
+    return {"run_id": run["id"], "status": run["status"], "runner": run["runner"], "model": run.get("model", ""), "approval_mode": chosen_approval, "session_id": session_id}
 
 
 @router.post("/{session_id}/promote-task")

@@ -1,5 +1,6 @@
 import type {
   ApprovalItem,
+  ApprovalMode,
   Artifact,
   AuthMe,
   AvailableModelsCatalog,
@@ -208,19 +209,35 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ old_password, new_password }),
     }),
-  getProfile: () =>
-    request<{ profile: import('../types/api').UserProfile; stats: Record<string, number> }>('/api/profile'),
+  getProfile: () => request<import('../types/api').UnifiedProfilePayload>('/api/profile'),
   updateProfile: (patch: Partial<import('../types/api').UserProfile>) =>
     request<{ profile: import('../types/api').UserProfile }>('/api/profile', {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+  uploadAvatar: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ avatar_url: string; profile: import('../types/api').UserProfile }>('/api/profile/avatar', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  toggleBookmark: (route: string, title: string) =>
+    request<{ bookmarked: boolean }>('/api/profile/bookmarks/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ route, title }),
+    }),
+  removeEnrollment: (route: string) =>
+    request<{ enrolled: boolean }>(`/api/profile/enrollments?route=${encodeURIComponent(route)}`, {
+      method: 'DELETE',
+    }),
 
   // Sessions & Chat
   listSessions: (q = '') =>
     request<{ items: Session[]; total: number }>(`/api/sessions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  createSession: (title = '新对话', runner?: 'hermes' | 'direct', model_key?: string) =>
-    request<Session>('/api/sessions', { method: 'POST', body: JSON.stringify({ title, runner, model_key }) }),
+  createSession: (title = '新对话', runner?: 'hermes' | 'direct', model_key?: string, approval_mode?: ApprovalMode) =>
+    request<Session>('/api/sessions', { method: 'POST', body: JSON.stringify({ title, runner, model_key, approval_mode }) }),
   getSession: (id: string) =>
     request<{
       session: Session;
@@ -229,7 +246,7 @@ export const api = {
       artifacts: Artifact[];
       approvals: ApprovalItem[];
     }>(`/api/sessions/${encodeURIComponent(id)}`),
-  updateSession: (id: string, patch: Partial<Pick<Session, 'title' | 'runner' | 'model_key'>>) =>
+  updateSession: (id: string, patch: Partial<Pick<Session, 'title' | 'runner' | 'model_key' | 'approval_mode'>>) =>
     request<Session>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteSession: (id: string) =>
     request<{ deleted: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -239,10 +256,11 @@ export const api = {
     file_refs: string[] = [],
     runner?: 'hermes' | 'direct',
     model_key?: string,
+    approval_mode?: ApprovalMode,
   ) =>
-    request<{ run_id: string; status: string; runner: string; model?: string; session_id: string }>(
+    request<{ run_id: string; status: string; runner: string; model?: string; approval_mode?: ApprovalMode; session_id: string }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-      { method: 'POST', body: JSON.stringify({ prompt, file_refs, runner, model_key }) },
+      { method: 'POST', body: JSON.stringify({ prompt, file_refs, runner, model_key, approval_mode }) },
     ),
   listAvailableModels: () => request<AvailableModelsCatalog>('/api/models/available'),
   promoteSessionToTask: (sessionId: string, title?: string, run_immediately = false) =>

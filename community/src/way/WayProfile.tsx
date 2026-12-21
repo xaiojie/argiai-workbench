@@ -4,6 +4,7 @@ import {
   Bookmark,
   Brain,
   Calendar,
+  Camera,
   CheckCircle2,
   CheckSquare,
   KeyRound,
@@ -12,20 +13,24 @@ import {
   MessageSquare,
   Moon,
   Pencil,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Sun,
   Trash2,
+  Upload,
   UserRound,
 } from "lucide-react";
 import type { Nav } from "./WayBits";
 import { useUiLang, useUiTheme } from "./i18n";
+import { PRESET_AVATARS, UserAvatar } from "./UserAvatar";
 import {
   changeBackendPassword,
   fetchUnifiedProfile,
   removeBackendEnrollment,
   toggleBackendBookmark,
   updateUnifiedProfile,
+  uploadBackendAvatar,
   workbenchUrl,
   type AuthState,
   type UnifiedProfileData,
@@ -83,7 +88,10 @@ export function WayProfile({
   const [roleTitle, setRoleTitle] = React.useState("");
   const [bio, setBio] = React.useState("");
   const [avatarColor, setAvatarColor] = React.useState("#7C3AED");
+  const [avatarUrl, setAvatarUrl] = React.useState("");
+  const [uploadingAvatar, setUploadingAvatar] = React.useState(false);
   const [savingProfile, setSavingProfile] = React.useState(false);
+  const avatarFileRef = React.useRef<HTMLInputElement | null>(null);
 
   // Change password form state
   const [oldPwd, setOldPwd] = React.useState("");
@@ -104,6 +112,7 @@ export function WayProfile({
       setRoleTitle(res.profile.role_title);
       setBio(res.profile.bio);
       setAvatarColor(res.profile.avatar_color || "#7C3AED");
+      setAvatarUrl(res.profile.avatar_url || "");
     } catch {
       // handled by auth state if 401
     } finally {
@@ -146,7 +155,42 @@ export function WayProfile({
 
   const profile = data?.profile;
   const stats = data?.stats;
-  const initial = (profile?.display_name || auth.displayName || auth.subject || "A").slice(0, 1).toUpperCase();
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setNotice("头像图片不能超过 2MB，请选择较小的图片");
+      return;
+    }
+    setUploadingAvatar(true);
+    setNotice("");
+    try {
+      const res = await uploadBackendAvatar(file);
+      setAvatarUrl(res.avatar_url);
+      await load();
+      onProfileUpdated();
+      setNotice("头像已上传，并同步至阿吉社区与智能工作台。");
+    } catch (err: any) {
+      setNotice(err?.message || "上传头像失败");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleSelectPresetAvatar = async (presetId: string) => {
+    setAvatarUrl(presetId);
+    setNotice("");
+    try {
+      await updateUnifiedProfile({ avatar_url: presetId });
+      await load();
+      onProfileUpdated();
+      setNotice(presetId ? "头像已更换并全站同步。" : "已恢复文字头像并全站同步。");
+    } catch (err: any) {
+      setNotice(err?.message || "更换头像失败");
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,6 +202,7 @@ export function WayProfile({
         role_title: roleTitle.trim(),
         bio: bio.trim(),
         avatar_color: avatarColor,
+        avatar_url: avatarUrl,
       });
       await load();
       onProfileUpdated();
@@ -213,12 +258,35 @@ export function WayProfile({
 
   return (
     <div className="way-wrap argi-prof-page">
+      <input
+        ref={avatarFileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        style={{ display: "none" }}
+        onChange={handleAvatarUpload}
+      />
       {/* 顶部真实用户档案卡 */}
       <section className="argi-prof-hero">
         <div className="argi-prof-id">
-          <div className="argi-prof-avatar" style={{ background: profile?.avatar_color || auth.avatarColor }}>
-            {initial}
-          </div>
+          <button
+            type="button"
+            className="argi-prof-avatar-btn"
+            onClick={() => avatarFileRef.current?.click()}
+            disabled={uploadingAvatar}
+            title="点击上传更换头像"
+          >
+            <UserAvatar
+              name={profile?.display_name || auth.displayName || auth.subject}
+              avatarUrl={avatarUrl || profile?.avatar_url || auth.avatarUrl}
+              avatarColor={avatarColor || profile?.avatar_color || auth.avatarColor}
+              size={64}
+              radius="18px"
+            />
+            <span className="argi-prof-avatar-mask">
+              <Camera size={14} />
+              <span>{uploadingAvatar ? "上传中" : "换头像"}</span>
+            </span>
+          </button>
           <div className="argi-prof-meta">
             <div className="argi-prof-name-row">
               <h1>{profile?.display_name || auth.displayName || auth.subject}</h1>
@@ -245,32 +313,44 @@ export function WayProfile({
         </div>
       </section>
 
-      {/* 4 项真实后端统计 KPI */}
+      {/* 4 项真实后端统计 KPI（本页自然切换 Tab，不再意外硬跳离社区） */}
       <section className="argi-prof-stats">
-        <a href={workbenchUrl()} className="argi-stat-card">
+        <button
+          type="button"
+          className={`argi-stat-card ${activeTab === "overview" ? "active" : ""}`}
+          onClick={() => onNavigate("/profile/overview")}
+        >
           <div className="argi-stat-ico purple"><MessageSquare size={16} /></div>
           <div>
             <b>{stats?.sessions ?? 0}</b>
             <span>工作台对话</span>
           </div>
-        </a>
-        <a href={workbenchUrl({ tab: "tasks" })} className="argi-stat-card">
+        </button>
+        <button
+          type="button"
+          className={`argi-stat-card ${activeTab === "overview" ? "active" : ""}`}
+          onClick={() => onNavigate("/profile/overview")}
+        >
           <div className="argi-stat-ico blue"><CheckSquare size={16} /></div>
           <div>
             <b>{stats?.tasks ?? 0}</b>
             <span>正式任务</span>
           </div>
-        </a>
-        <a href={workbenchUrl({ tab: "brain" })} className="argi-stat-card">
+        </button>
+        <button
+          type="button"
+          className={`argi-stat-card ${activeTab === "memories" ? "active" : ""}`}
+          onClick={() => onNavigate("/profile/growth")}
+        >
           <div className="argi-stat-ico emerald"><Brain size={16} /></div>
           <div>
             <b>{stats?.memories ?? 0}</b>
             <span>第二大脑记忆</span>
           </div>
-        </a>
+        </button>
         <button
           type="button"
-          className="argi-stat-card"
+          className={`argi-stat-card ${activeTab === "saved" ? "active" : ""}`}
           onClick={() => onNavigate("/profile/favorites")}
         >
           <div className="argi-stat-ico amber"><Bookmark size={16} /></div>
@@ -520,7 +600,54 @@ export function WayProfile({
               <textarea rows={2} value={bio} onChange={(e) => setBio(e.target.value)} maxLength={160} />
             </label>
             <div className="argi-field">
-              <span>头像主题色</span>
+              <span>自定义头像（上传图片或选择内置头像）</span>
+              <div className="argi-av-upload-row">
+                <UserAvatar
+                  name={displayName || auth.subject}
+                  avatarUrl={avatarUrl}
+                  avatarColor={avatarColor}
+                  size={52}
+                  radius="14px"
+                />
+                <div className="argi-av-upload-acts">
+                  <button
+                    type="button"
+                    className="argi-btn-secondary"
+                    disabled={uploadingAvatar}
+                    onClick={() => avatarFileRef.current?.click()}
+                  >
+                    <Upload size={13} />
+                    <span>{uploadingAvatar ? "上传中…" : "上传本地图片"}</span>
+                  </button>
+                  {avatarUrl ? (
+                    <button
+                      type="button"
+                      className="argi-btn-secondary"
+                      onClick={() => handleSelectPresetAvatar("")}
+                    >
+                      <RotateCcw size={13} />
+                      <span>恢复文字头像</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <div className="argi-av-presets">
+                {PRESET_AVATARS.map((pr) => (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    className={`argi-av-preset ${avatarUrl === pr.id ? "on" : ""}`}
+                    onClick={() => handleSelectPresetAvatar(pr.id)}
+                    title={pr.label}
+                  >
+                    <UserAvatar avatarUrl={pr.id} size={34} radius="10px" />
+                    <span>{pr.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="argi-field">
+              <span>文字头像主题色</span>
               <div className="argi-swatches">
                 {AVATAR_SWATCHES.map((c) => (
                   <button

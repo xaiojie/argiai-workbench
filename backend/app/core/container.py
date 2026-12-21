@@ -64,6 +64,8 @@ class Container:
             recovery_days=int(self.config.get("memory.revoke_recovery_days", 7) or 7),
         )
         hermes_data = self.config.path("hermes_data", "var/hermes")
+        self.avatars_dir = (hermes_data.parent / "avatars").resolve()
+        self.avatars_dir.mkdir(parents=True, exist_ok=True)
         self.hermes = HermesBridge(
             data_dir=hermes_data,
             endpoint=str(self.config.get("hermes.endpoint", "http://127.0.0.1:8642")),
@@ -191,6 +193,7 @@ class Container:
                 "role_title": user["role_title"] or str(role.get("name") or "ArgiAI 工作台成员"),
                 "bio": user["bio"],
                 "avatar_color": user["avatar_color"],
+                "avatar_url": user.get("avatar_url") or "",
                 "email": user.get("email") or "",
                 "status": user.get("status") or "active",
                 "last_login_at": user.get("last_login_at") or "",
@@ -208,6 +211,7 @@ class Container:
             "role_title": str(saved.get("role_title") or "ArgiAI 工作台成员"),
             "bio": str(saved.get("bio") or "正在使用 ArgiAI 智能工作台与阿吉社区"),
             "avatar_color": str(saved.get("avatar_color") or "#7C3AED"),
+            "avatar_url": str(saved.get("avatar_url") or ""),
             "email": "",
             "status": "active",
             "last_login_at": "",
