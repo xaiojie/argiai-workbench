@@ -71,6 +71,8 @@ class Container:
             endpoint=str(self.config.get("hermes.endpoint", "http://127.0.0.1:8642")),
             bearer=str(self.config.get("hermes.bearer", "")),
             container=str(self.config.get("hermes.container", "argiai-hermes")),
+            proxy_url=self.hermes_proxy_url(),
+            proxy_key=self.hermes_proxy_key(),
         )
         self.skills = SkillAdapter(
             workspace=self.files.root,
@@ -85,6 +87,13 @@ class Container:
         )
         self.runs = RunManager(self)
         self._ensure_default_provider_seeded()
+
+    # ---------------- 内网无 Key 代理配置 ----------------
+    def hermes_proxy_url(self) -> str:
+        return (os.environ.get("HERMES_LLM_PROXY_URL") or "").strip().rstrip("/")
+
+    def hermes_proxy_key(self) -> str:
+        return (os.environ.get("HERMES_LLM_PROXY_KEY") or "").strip()
 
     # ---------------- 安全策略热加载 ----------------
     def _build_policy(self) -> ThinPolicy:
@@ -543,27 +552,43 @@ class Container:
             max_steps=int(self.config.get("executor.max_steps", 10) or 10),
         )
 
-    def make_runner(self, name: str | None = None, *, tenant_id: str | None = None, model_key: str = ""):
-        cfg = self.model_config(tenant_id=tenant_id)
-        # 若该租户启用了独立模型通道/API Key，自动走租户隔离直连代理，避免密钥与计费串入共享 Hermes 容器
+    def make_runner(
+        self,
+        name: str | None = None,
+        *,
+        tenant_id: str | None = None,
+        model_key: str = "",
+        subject_is_admin: bool = True,
+    ):
+        tid = (tenant_id or DEFAULT_TENANT_ID).strip() or DEFAULT_TENANT_ID
+        cfg = self.model_config(tenant_id=tid)
+        # 1) 独立租户 Key 覆写 -> 租户隔离直连代理，避免密钥与计费串入共享 Hermes 容器
         if cfg.get("scope") == "tenant":
-            return self.make_direct_runner(tenant_id=tenant_id)
+            return self.make_direct_runner(tenant_id=tid)
+
+        # 2) 多租户与 C 端普通成员隔离：
+        #    非默认租户、关闭了 shell_exec 开关、或非管理员 C 端普通成员（开启 ARGI_NON_ADMIN_SANDBOX 时），
+        #    自动路由至无 Shell、严格锁死在本租户目录 /workspace/tenants/{tid} 的隔离执行器（完整保留用户点击审批门）
+        sandbox_non_admin = (os.environ.get("ARGI_NON_ADMIN_SANDBOX") or "on").strip().lower() not in ("0", "off", "false", "no")
+        shell_allowed = self.is_feature_enabled(tid, "shell_exec")
+        force_sandbox = (tid != DEFAULT_TENANT_ID) or (not shell_allowed) or (sandbox_non_admin and not subject_is_admin)
+
         chosen = (name or cfg["default_runner"]).strip().lower()
         if model_key:
-            resolved = self.resolve_model_selection(model_key, tenant_id=tenant_id)
-            if chosen == "direct" or not resolved.get("use_hermes"):
+            resolved = self.resolve_model_selection(model_key, tenant_id=tid)
+            if force_sandbox or chosen == "direct" or not resolved.get("use_hermes"):
                 return self.make_direct_runner(
-                    tenant_id=tenant_id,
+                    tenant_id=tid,
                     model_override={
                         "base_url": resolved["base_url"],
                         "api_key": resolved["api_key"],
                         "model": resolved["model"],
                     },
                 )
-            return self.make_hermes_runner(tenant_id=tenant_id)
-        if chosen == "direct":
-            return self.make_direct_runner(tenant_id=tenant_id)
-        return self.make_hermes_runner(tenant_id=tenant_id)
+            return self.make_hermes_runner(tenant_id=tid)
+        if force_sandbox or chosen == "direct":
+            return self.make_direct_runner(tenant_id=tid)
+        return self.make_hermes_runner(tenant_id=tid)
 
     def max_parallel(self, tenant_id: str | None = None) -> int:
         saved_sys = self.store.get_settings("system")

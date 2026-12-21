@@ -63,6 +63,9 @@ def decide_approval(
     existing = ctn.store.get_confirmation(approval_id, tenant_id=tid)
     if not existing:
         raise err("APPROVAL_NOT_FOUND")
+    # 严格校验点击审批操作归属：非管理员仅可审批自己发起的操作，防止普通成员越权代点他人审批单
+    if not principal.can_access_admin() and existing.get("subject") != principal.username:
+        raise err("AUTH_FORBIDDEN", "仅审批发起人本人或管理员可点击处理该高危审批单")
     if existing["status"] != "PENDING":
         raise err("APPROVAL_ALREADY_DECIDED")
 
@@ -93,7 +96,13 @@ def decide_approval(
         target_type="approval",
         target_id=approval_id,
         summary=f"{'批准' if decision == 'approve' else '拒绝'}高危审批单：{existing.get('title') or approval_id}",
-        detail={"note": body.note.strip(), "tool_name": existing.get("tool_name"), "hermes_forwarded": hermes_forwarded},
+        detail={
+            "note": body.note.strip(),
+            "tool_name": existing.get("tool_name"),
+            "approval_subject": existing.get("subject"),
+            "user_clicked": True,
+            "hermes_forwarded": hermes_forwarded,
+        },
         tenant_id=existing.get("tenant_id") or principal.tenant_id,
         ip=get_client_ip(request),
     )

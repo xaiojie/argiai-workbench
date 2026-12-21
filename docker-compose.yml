@@ -18,9 +18,9 @@ services:
       HERMES_WRITE_SAFE_ROOT: /workspace:/opt/data
       API_SERVER_KEY: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
       API_SERVER_PORT: "8642"
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      # 安全隔离：Hermes 容器不持有真实上游 API Key，统一经后端内网无 Key 代理转发
+      HERMES_LLM_PROXY_URL: http://backend:4182/internal/llm/v1
+      HERMES_LLM_PROXY_KEY: ${HERMES_LLM_PROXY_KEY:-argiai-internal-llm-proxy-token-2026}
     volumes:
       - ./ops/hermes/init-config.sh:/init-config.sh:ro
       - ./var/hermes:/opt/data
@@ -34,16 +34,30 @@ services:
       hermes-init:
         condition: service_completed_successfully
     command: ["gateway", "run", "--no-supervise", "-v"]
+    cap_drop:
+      - ALL
+    cap_add:
+      # 仅保留 s6-overlay 初始化降权至 uid=10000 (hermes) 所需的 4 项最小能力，剥离 NET_RAW / SYS_ADMIN / SYS_PTRACE 等
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    cpus: 1.5
+    mem_limit: 768m
     environment:
       HERMES_HOME: /opt/data
       HERMES_WRITE_SAFE_ROOT: /workspace:/opt/data
       API_SERVER_KEY: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
       API_SERVER_PORT: "8642"
       API_SERVER_HOST: "0.0.0.0"
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      DEEPSEEK_BASE_URL: https://api.deepseek.com/v1
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      # 仅注入内网代理地址与短效代理令牌，绝不注入真实 DEEPSEEK_API_KEY / OPENAI_API_KEY
+      DEEPSEEK_API_KEY: ${HERMES_LLM_PROXY_KEY:-argiai-internal-llm-proxy-token-2026}
+      DEEPSEEK_BASE_URL: http://backend:4182/internal/llm/v1
+      OPENAI_API_KEY: ${HERMES_LLM_PROXY_KEY:-argiai-internal-llm-proxy-token-2026}
+      OPENAI_BASE_URL: http://backend:4182/internal/llm/v1
       TZ: Asia/Shanghai
     ports:
       - "127.0.0.1:${HERMES_PORT:-8642}:8642"
@@ -74,6 +88,9 @@ services:
       HERMES_URL: http://hermes:8642
       HERMES_BEARER: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
       HERMES_CONTAINER: ${HERMES_CONTAINER:-argiai-hermes}
+      HERMES_LLM_PROXY_URL: http://backend:4182/internal/llm/v1
+      HERMES_LLM_PROXY_KEY: ${HERMES_LLM_PROXY_KEY:-argiai-internal-llm-proxy-token-2026}
+      ARGI_NON_ADMIN_SANDBOX: ${ARGI_NON_ADMIN_SANDBOX:-on}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}

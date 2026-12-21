@@ -310,3 +310,96 @@ def test_model_providers_fetch_icons_and_workbench_selection(client, auth_header
     assert resolved["api_key"] == "sk-sf-test-12345678"
     assert resolved["use_hermes"] is False
 
+
+def test_security_hardening_keyless_proxy_approval_ownership_and_sandbox(client, auth_headers, monkeypatch, tmp_path):
+    """验证 A+B 安全加固：内网无 Key 代理、出口密钥脱敏、普通成员禁 auto 模式、审批点击归属校验与非管理员无 Shell 沙箱。"""
+    from app.adapters.hermes_bridge import HermesBridge
+    from app.core.redact import redact_secrets
+
+    # 1. Secret output redaction
+    leaked = "DEEPSEEK_API_KEY=sk-live1234567890abcdef123456 DB=mysql://argiai:SuperSecret99@db/argiai"
+    scrubbed = redact_secrets(leaked, ["sk-live1234567890abcdef123456"])
+    assert "sk-live1234567890abcdef123456" not in scrubbed
+    assert "SuperSecret99" not in scrubbed
+    assert "***REDACTED***" in scrubbed
+
+    # 2. Internal keyless proxy auth check
+    monkeypatch.setenv("HERMES_LLM_PROXY_KEY", "proxy-secret-token-xyz")
+    assert client.get("/internal/llm/v1/models").status_code == 401
+    assert client.get("/internal/llm/v1/models", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    ok_m = client.get("/internal/llm/v1/models", headers={"Authorization": "Bearer proxy-secret-token-xyz"})
+    assert ok_m.status_code == 200 and len(ok_m.json()["data"]) >= 1
+
+    # 3. HermesBridge never writes real upstream sk- key into .env when keyless proxy is enabled
+    hdir = tmp_path / "hermes_sec"
+    hdir.mkdir()
+    (hdir / "config.yaml").write_text("model:\n  provider: deepseek\n  default: deepseek-flash\n", encoding="utf-8")
+    br = HermesBridge(
+        data_dir=hdir,
+        endpoint="http://127.0.0.1:8642",
+        proxy_url="http://backend:4182/internal/llm/v1",
+        proxy_key="proxy-secret-token-xyz",
+    )
+    sync_r = br.sync_model_channel(
+        provider="deepseek",
+        base_url="https://api.deepseek.com/v1",
+        model="deepseek-flash",
+        api_key="sk-real-upstream-secret-key-999999",
+    )
+    assert sync_r["keyless_proxy"] is True
+    env_txt = (hdir / ".env").read_text(encoding="utf-8")
+    assert "sk-real-upstream-secret-key-999999" not in env_txt
+    assert "proxy-secret-token-xyz" in env_txt
+    assert "http://backend:4182/internal/llm/v1" in env_txt
+
+    # 4. Non-admin C-end member: cannot use 'auto' approval mode & cannot approve another user's pending confirmation
+    u_a = client.post(
+        "/api/admin/users",
+        headers=auth_headers,
+        json={"username": "c_user_a", "password": "Password123!", "role_id": "member", "tenant_id": "default"},
+    )
+    assert u_a.status_code == 200
+    tok_a = client.post("/api/auth/login", json={"account": "c_user_a", "password": "Password123!"}).json()["token"]
+    hdr_a = {"Authorization": f"Bearer {tok_a}"}
+
+    me_a = client.get("/api/auth/me", headers=hdr_a).json()
+    assert me_a["can_auto_approve"] is False
+
+    # Creating session with 'auto' as member forces downgrade to 'high_risk'
+    sa = client.post("/api/sessions", headers=hdr_a, json={"title": "C端测试", "approval_mode": "auto"})
+    assert sa.status_code == 200 and sa.json()["approval_mode"] == "high_risk"
+    # Explicitly patching to 'auto' as member returns 403
+    pa = client.patch(f"/api/sessions/{sa.json()['id']}", headers=hdr_a, json={"approval_mode": "auto"})
+    assert pa.status_code == 403
+
+    # Approval-click ownership enforcement
+    store = client.app.state.container.store
+    owner_conf = store.create_confirmation({
+        "tenant_id": "default",
+        "subject": "owner",
+        "action": "fs.delete",
+        "tool_name": "delete_file",
+        "title": "删除重要文件",
+    })
+    # c_user_a cannot approve owner's pending confirmation!
+    hijack = client.post(f"/api/approvals/{owner_conf['id']}/decide", headers=hdr_a, json={"decision": "approve"})
+    assert hijack.status_code == 403
+
+    # c_user_a CAN approve their OWN pending confirmation!
+    own_conf = store.create_confirmation({
+        "tenant_id": "default",
+        "subject": "c_user_a",
+        "action": "fs.delete",
+        "tool_name": "delete_file",
+        "title": "删除自己的草稿",
+    })
+    ok_self = client.post(f"/api/approvals/{own_conf['id']}/decide", headers=hdr_a, json={"decision": "approve"})
+    assert ok_self.status_code == 200 and ok_self.json()["approval"]["status"] == "APPROVED"
+
+    # 5. Sandbox routing: non-admin & non-default-tenant forced to shell-free DirectAgentRunner
+    ctn = client.app.state.container
+    assert ctn.make_runner("hermes", tenant_id="default", subject_is_admin=False).name == "direct"
+    assert ctn.make_runner("hermes", tenant_id="tenant_ext", subject_is_admin=True).name == "direct"
+    assert ctn.make_runner("hermes", tenant_id="default", subject_is_admin=True).name == "hermes"
+
+

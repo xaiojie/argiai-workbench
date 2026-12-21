@@ -155,6 +155,7 @@ def run_task(
             task_id=task_id,
             kind="task",
             runner=runner,
+            subject_is_admin=principal.can_auto_approve(),
             file_refs=payload.file_refs,
         )
     )

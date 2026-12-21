@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from app.core.pricing import normalize_usage
+from app.core.redact import collect_runtime_secrets, redact_secrets
 from app.core.runtime import RunContext, RunRequest
 from app.store.sqlite_store import utcnow
 
@@ -381,7 +382,8 @@ class DirectAgentRunner:
                     },
                 )
                 ok, val, err_text = self._execute_tool(tname, targs, ctx)
-                preview_raw = json.dumps(val, ensure_ascii=False) if ok else (err_text or "failed")
+                secrets = collect_runtime_secrets(self.store)
+                preview_raw = redact_secrets(json.dumps(val, ensure_ascii=False) if ok else (err_text or "failed"), secrets)
                 tool_log.append({"tool": tname, "phase": "completed", "ok": ok})
                 yield self.receipts.emit(
                     run_id=ctx.run_id,

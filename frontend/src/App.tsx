@@ -24,6 +24,7 @@ export const App: React.FC = () => {
   const [avatarColor, setAvatarColor] = useState('#7C3AED');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [roleTitle, setRoleTitle] = useState('ArgiAI 工作台成员');
+  const [canAutoApprove, setCanAutoApprove] = useState(false);
   const [features, setFeatures] = useState<Record<string, boolean>>({});
   const [permissions, setPermissions] = useState<string[]>([]);
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -67,6 +68,7 @@ export const App: React.FC = () => {
         setAvatarColor(me.avatar_color || '#7C3AED');
         setAvatarUrl(me.avatar_url || '');
         setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
+        setCanAutoApprove(Boolean(me.can_auto_approve));
         setFeatures(me.features || {});
         setPermissions(me.permissions || []);
       }
@@ -149,6 +151,7 @@ export const App: React.FC = () => {
           setAvatarColor(me.avatar_color || '#7C3AED');
           setAvatarUrl(me.avatar_url || '');
           setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
+          setCanAutoApprove(Boolean(me.can_auto_approve));
           setFeatures(me.features || {});
           setPermissions(me.permissions || []);
           await bootstrapAuthed(me.subject);
@@ -295,6 +298,7 @@ export const App: React.FC = () => {
               sessions={sessions}
               health={health}
               readOnly={readOnlyChat}
+              canAutoApprove={canAutoApprove}
               initialPrompt={initialAsk}
               onConsumeInitialPrompt={() => setInitialAsk('')}
               onSessionMutated={() => refreshSessions()}

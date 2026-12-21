@@ -16,6 +16,7 @@ from typing import Any, Iterator
 import httpx
 
 from app.core.pricing import normalize_usage
+from app.core.redact import collect_runtime_secrets, redact_secrets
 from app.core.runtime import RunContext, RunRequest
 from app.store.sqlite_store import utcnow
 
@@ -306,12 +307,14 @@ class HermesRunner:
         tool_log: list[dict[str, Any]] = []
         status = ""
         detail: dict[str, Any] = {}
+        runtime_secrets = collect_runtime_secrets(self.store)
+        _scrub = lambda s: redact_secrets(s, runtime_secrets)
 
         try:
             for ev in self._iter_sse(hermes_rid, ctx):
                 name = str(ev.get("event") or "")
                 if name in ("reasoning.delta", "thinking.delta"):
-                    rd = str(ev.get("delta") or ev.get("text") or "")
+                    rd = _scrub(str(ev.get("delta") or ev.get("text") or ""))
                     if rd:
                         reasoning_parts.append(rd)
                         yield self.receipts.emit(
@@ -322,7 +325,7 @@ class HermesRunner:
                             payload={"text": rd, "hermes_run_id": hermes_rid},
                         )
                 elif name == "message.delta":
-                    delta = str(ev.get("delta") or "")
+                    delta = _scrub(str(ev.get("delta") or ""))
                     if delta:
                         text_parts.append(delta)
                         yield self.receipts.emit(
@@ -345,7 +348,7 @@ class HermesRunner:
                             "phase": "started",
                             "ok": True,
                             "step": len(tool_log),
-                            "preview": str(ev.get("preview") or "")[:300],
+                            "preview": _scrub(str(ev.get("preview") or ""))[:300],
                             "hermes_run_id": hermes_rid,
                         },
                     )
@@ -363,7 +366,7 @@ class HermesRunner:
                             "phase": "completed",
                             "ok": ok,
                             "step": len(tool_log),
-                            "preview": str(ev.get("preview") or "")[:500],
+                            "preview": _scrub(str(ev.get("preview") or ""))[:500],
                             "hermes_run_id": hermes_rid,
                         },
                     )
@@ -499,8 +502,8 @@ class HermesRunner:
                 return
 
         ok = status in _TERMINAL_OK
-        text = "".join(text_parts).strip() or self._extract_text(detail.get("output"))
-        reasoning = "".join(reasoning_parts).strip()
+        text = _scrub("".join(text_parts).strip() or self._extract_text(detail.get("output")))
+        reasoning = _scrub("".join(reasoning_parts).strip())
         existing_run = self.store.get_run(ctx.run_id) or {}
         raw_model = str(detail.get("model") or "").strip()
         if not raw_model or raw_model == "hermes-agent":

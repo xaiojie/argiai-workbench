@@ -69,13 +69,16 @@ def create_session(
         raise err("QUOTA_EXCEEDED", f"当前租户会话数已达上限（{max_sessions}）")
     payload = body or CreateSessionBody()
     runner = payload.runner or ctn.default_runner()
+    req_amode = (payload.approval_mode or "high_risk").strip()
+    if req_amode == "auto" and not principal.can_auto_approve():
+        req_amode = "high_risk"
     session = ctn.store.create_session(
         title=payload.title,
         runner=runner,
         tenant_id=principal.tenant_id,
         owner_id=principal.username,
         model_key=(payload.model_key or "").strip(),
-        approval_mode=(payload.approval_mode or "high_risk").strip(),
+        approval_mode=req_amode,
     )
     return session
 
@@ -114,6 +117,8 @@ def update_session(
     if not ctn.store.get_session(session_id, tenant_id=principal.tenant_id):
         raise err("SESSION_NOT_FOUND")
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    if patch.get("approval_mode") == "auto" and not principal.can_auto_approve():
+        raise err("AUTH_FORBIDDEN", "仅平台或租户管理员可开启「自动放行」审批模式，普通成员需逐项确认高危操作")
     return ctn.store.update_session(session_id, patch)
 
 
@@ -181,6 +186,8 @@ def send_message(
     chosen_approval = (body.approval_mode or session.get("approval_mode") or "high_risk").strip()
     if chosen_approval not in ("high_risk", "always", "auto"):
         chosen_approval = "high_risk"
+    if chosen_approval == "auto" and not principal.can_auto_approve():
+        chosen_approval = "high_risk"
     sess_patch: dict[str, str] = {}
     if runner != session.get("runner"):
         sess_patch["runner"] = runner
@@ -205,6 +212,7 @@ def send_message(
             runner=runner,
             model_key=chosen_model_key,
             approval_mode=chosen_approval,
+            subject_is_admin=principal.can_auto_approve(),
             file_refs=body.file_refs,
             history=history,
             system=tenant_sys,
@@ -254,6 +262,7 @@ def promote_to_task(
                 task_id=task["id"],
                 kind="task",
                 runner=task["runner"],
+                subject_is_admin=principal.can_auto_approve(),
             )
         )
     return {"task": task, "run": run}

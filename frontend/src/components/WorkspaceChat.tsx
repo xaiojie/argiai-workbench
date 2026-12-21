@@ -46,6 +46,7 @@ interface WorkspaceChatProps {
   sessions: Session[];
   health: HealthSummary | null;
   readOnly?: boolean;
+  canAutoApprove?: boolean;
   initialPrompt?: string;
   onConsumeInitialPrompt?: () => void;
   onSessionMutated: () => void;
@@ -117,6 +118,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   sessions,
   health,
   readOnly = false,
+  canAutoApprove = false,
   initialPrompt,
   onConsumeInitialPrompt,
   onSessionMutated,
@@ -212,12 +214,15 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     return () => window.removeEventListener('mousedown', onOutside);
   }, [modelMenuOpen, approvalMenuOpen]);
 
-  const activeApprovalDef = useMemo(
-    () => APPROVAL_MODES.find((m) => m.id === approvalMode) || APPROVAL_MODES[0],
-    [approvalMode],
-  );
+  const activeApprovalDef = useMemo(() => {
+    const effMode = approvalMode === 'auto' && !canAutoApprove ? 'high_risk' : approvalMode;
+    return APPROVAL_MODES.find((m) => m.id === effMode) || APPROVAL_MODES[0];
+  }, [approvalMode, canAutoApprove]);
+
+  const effectiveApprovalMode: ApprovalMode = approvalMode === 'auto' && !canAutoApprove ? 'high_risk' : approvalMode;
 
   const handleSelectApprovalMode = async (mode: ApprovalMode) => {
+    if (mode === 'auto' && !canAutoApprove) return;
     setApprovalMode(mode);
     localStorage.setItem('argiai_approval_mode', mode);
     setApprovalMenuOpen(false);
@@ -493,7 +498,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         refsToSend,
         undefined,
         activeModel?.id || selectedModelKey || undefined,
-        approvalMode,
+        effectiveApprovalMode,
       );
       const initialLive: LiveState = {
         runId: started.run_id,
@@ -1337,9 +1342,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs border transition cursor-pointer disabled:opacity-50 shrink-0 ${activeApprovalDef.badgeClass}`}
                       title={`审批模式：${activeApprovalDef.label} — ${activeApprovalDef.desc}`}
                     >
-                      {approvalMode === 'always' ? (
+                      {effectiveApprovalMode === 'always' ? (
                         <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                      ) : approvalMode === 'auto' ? (
+                      ) : effectiveApprovalMode === 'auto' ? (
                         <Zap className="w-3.5 h-3.5 shrink-0" />
                       ) : (
                         <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -1353,8 +1358,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         <div className="px-2 py-1 text-[11px] font-semibold text-ink border-b border-line mb-1">
                           工具执行审批模式
                         </div>
-                        {APPROVAL_MODES.map((m) => {
-                          const selected = approvalMode === m.id;
+                        {APPROVAL_MODES.filter((m) => m.id !== 'auto' || canAutoApprove).map((m) => {
+                          const selected = effectiveApprovalMode === m.id;
                           return (
                             <button
                               key={m.id}

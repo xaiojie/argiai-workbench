@@ -24,13 +24,23 @@ from app.core.hermes_params import BY_HERMES, PARAMS, WRITABLE, coerce
 class HermesBridge:
     name = "hermes-bridge"
 
-    def __init__(self, data_dir: Path, endpoint: str, bearer: str = "", container: str = "argiai-hermes"):
+    def __init__(
+        self,
+        data_dir: Path,
+        endpoint: str,
+        bearer: str = "",
+        container: str = "argiai-hermes",
+        proxy_url: str = "",
+        proxy_key: str = "",
+    ):
         self.data_dir = Path(data_dir).resolve()
         self.endpoint = endpoint.rstrip("/")
         if not self.endpoint.endswith("/v1"):
             self.endpoint += "/v1"
         self.bearer = bearer
         self.container = container
+        self.proxy_url = (proxy_url or "").strip().rstrip("/")
+        self.proxy_key = (proxy_key or "").strip()
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.bearer}"} if self.bearer else {}
@@ -192,16 +202,19 @@ class HermesBridge:
         )
 
     def sync_model_channel(self, *, provider: str, base_url: str, model: str, api_key: str = "") -> dict[str, Any]:
-        """将模型中转站配置同步到 Hermes config.yaml（仅在 Hermes 已初始化时生效）。"""
+        """将模型中转站配置同步到 Hermes config.yaml（启用内网无 Key 代理时绝不向容器写入真实上游 API Key）。"""
         cfg_file = self.data_dir / "config.yaml"
         if not cfg_file.exists():
             return {"synced": False, "reason": "Hermes config.yaml 尚未初始化"}
         written: list[str] = []
         mapped_provider = provider if provider in ("deepseek", "openrouter", "anthropic", "openai") else "custom"
+        use_keyless_proxy = bool(self.proxy_url and self.proxy_key)
+        effective_base = self.proxy_url if use_keyless_proxy else base_url
+        effective_key = self.proxy_key if use_keyless_proxy else api_key
         for hk, val in (
             ("model.provider", mapped_provider),
             ("model.default", model),
-            ("model.base_url", base_url),
+            ("model.base_url", effective_base),
         ):
             if val:
                 try:
@@ -209,7 +222,7 @@ class HermesBridge:
                     written.append(hk)
                 except Exception:
                     pass
-        if api_key:
+        if effective_key:
             env_file = self.data_dir / ".env"
             lines = env_file.read_text(encoding="utf-8", errors="replace").splitlines() if env_file.exists() else []
             env_map: dict[str, str] = {}
@@ -217,18 +230,18 @@ class HermesBridge:
                 if "=" in ln and not ln.strip().startswith("#"):
                     k, _, v = ln.partition("=")
                     env_map[k.strip()] = v.strip()
-            env_map["OPENAI_API_KEY"] = api_key
-            env_map["OPENAI_BASE_URL"] = base_url
+            env_map["OPENAI_API_KEY"] = effective_key
+            env_map["OPENAI_BASE_URL"] = effective_base
             if mapped_provider == "deepseek":
-                env_map["DEEPSEEK_API_KEY"] = api_key
-                env_map["DEEPSEEK_BASE_URL"] = base_url
+                env_map["DEEPSEEK_API_KEY"] = effective_key
+                env_map["DEEPSEEK_BASE_URL"] = effective_base
             env_file.write_text("\n".join(f"{k}={v}" for k, v in env_map.items()) + "\n", encoding="utf-8")
             try:
                 os.chmod(env_file, 0o600)
             except OSError:
                 pass
-            written.append("env.api_key")
-        return {"synced": bool(written), "written": written}
+            written.append("env.proxy_token" if use_keyless_proxy else "env.api_key")
+        return {"synced": bool(written), "written": written, "keyless_proxy": use_keyless_proxy}
 
     def sync_mcp_servers(self, servers: list[dict[str, Any]]) -> dict[str, Any]:
         """将已启用的 MCP 服务同步写入 Hermes config.yaml 的 mcp_servers 节，确保 Hermes 对话可直接调用。"""

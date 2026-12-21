@@ -265,6 +265,10 @@ class Principal:
     def can_access_admin(self) -> bool:
         return self.has_perm("admin.access")
 
+    def can_auto_approve(self) -> bool:
+        """仅平台超级管理员、租户管理员或具备能力治理权限者可使用「自动放行」模式与 Hermes 宿主机终端。"""
+        return self.is_super_admin or self.role_id == "tenant_admin" or self.has_perm("capability.manage")
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "user_id": self.user_id,
@@ -278,4 +282,5 @@ class Principal:
             "permissions": sorted(self.permissions),
             "is_super_admin": self.is_super_admin,
             "can_access_admin": self.can_access_admin(),
+            "can_auto_approve": self.can_auto_approve(),
         }

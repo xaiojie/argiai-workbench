@@ -9,6 +9,7 @@ export interface AuthMe {
   permissions?: string[];
   is_super_admin?: boolean;
   can_access_admin?: boolean;
+  can_auto_approve?: boolean;
   display_name?: string;
   avatar_color?: string;
   avatar_url?: string;

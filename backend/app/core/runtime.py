@@ -28,6 +28,7 @@ class RunRequest:
     model_tier: str = "default"
     model_key: str = ""          # 可选："provider_id::model_id"
     approval_mode: str = "high_risk"  # high_risk | always | auto
+    subject_is_admin: bool = True
     file_refs: list[str] = field(default_factory=list)
     history: list[dict[str, str]] = field(default_factory=list)
     system: str = ""
@@ -212,7 +213,12 @@ class RunManager:
         self._ensure_pool()
         rid = f"R-{uuid.uuid4().hex[:10]}"
         runner_name = (req.runner or self.container.default_runner(req.tenant_id)).strip().lower()
-        runner_obj = self.container.make_runner(runner_name, tenant_id=req.tenant_id, model_key=req.model_key)
+        runner_obj = self.container.make_runner(
+            runner_name,
+            tenant_id=req.tenant_id,
+            model_key=req.model_key,
+            subject_is_admin=req.subject_is_admin,
+        )
         run = self.container.store.create_run(
             run_id=rid,
             tenant_id=req.tenant_id,
