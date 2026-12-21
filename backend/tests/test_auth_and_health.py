@@ -18,9 +18,12 @@ def test_login_me_and_logout_revokes_token(client: TestClient):
     bad = client.post("/api/auth/login", json={"account": "owner", "password": "wrong"})
     assert bad.status_code == 401
 
-    ok = client.post("/api/auth/login", json={"account": "owner", "password": "test-secret-pass"})
+    ok = client.post("/api/auth/login", json={"account": "owner", "password": "test-secret-pass", "remember": True})
     assert ok.status_code == 200
-    token = ok.json()["token"]
+    body = ok.json()
+    token = body["token"]
+    # Standard 3-segment HS256 JWT & 30-day TTL when remember=True
+    assert len(token.split(".")) == 3 and body["jwt"] is True and body["ttl_hours"] == 720
     headers = {"Authorization": f"Bearer {token}"}
 
     me = client.get("/api/auth/me", headers=headers)
@@ -31,9 +34,10 @@ def test_login_me_and_logout_revokes_token(client: TestClient):
     assert info.status_code == 200
     assert info.json()["governance"] == "thin-policy"
 
-    # Logout revokes token immediately
+    # Logout revokes token immediately AND persists jti in SQLite across memory clears
     out = client.post("/api/auth/logout", headers=headers)
     assert out.status_code == 200
+    client.app.state.container.auth._revoked.clear()
     assert client.get("/api/info", headers=headers).status_code == 401
 
 

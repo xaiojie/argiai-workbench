@@ -4873,6 +4873,39 @@ a.cir-ess-item:hover b { color: var(--w-purple); }
 .argi-input-wrap { position: relative; display: flex; align-items: center; }
 .argi-input-wrap svg { position: absolute; left: 12px; color: var(--w-txt-3); pointer-events: none; }
 .argi-input-wrap input { padding-left: 36px; }
+.argi-remember-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--w-txt-2, #4b5563);
+  cursor: pointer;
+  user-select: none;
+  margin-top: -2px;
+}
+.argi-remember-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.argi-remember-left input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--w-purple, #7c3aed);
+  cursor: pointer;
+}
+.argi-remember-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--w-bg-soft, #f4f4f5);
+  border: 1px solid var(--w-line, #e5e7eb);
+  color: var(--w-txt-3, #6b7280);
+  white-space: nowrap;
+}
 .argi-modal-err {
   font-size: 12.5px;
   color: #dc2626;

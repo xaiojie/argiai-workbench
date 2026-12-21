@@ -19,6 +19,8 @@ import type {
 } from '../types/api';
 
 const TOKEN_KEY = 'argiai_auth_token';
+const LEGACY_TOKEN_KEY = 'argiai_token';
+const LAST_ACCOUNT_KEY = 'argiai_last_account';
 let unauthorizedListener: (() => void) | null = null;
 
 export function setUnauthorizedHandler(fn: (() => void) | null): void {
@@ -26,14 +28,48 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
 }
 
 export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || '';
+  try {
+    return (
+      localStorage.getItem(TOKEN_KEY) ||
+      sessionStorage.getItem(TOKEN_KEY) ||
+      localStorage.getItem(LEGACY_TOKEN_KEY) ||
+      sessionStorage.getItem(LEGACY_TOKEN_KEY) ||
+      ''
+    );
+  } catch {
+    return '';
+  }
 }
 
-export function setToken(token: string): void {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
+export function setToken(token: string, remember = true): void {
+  try {
     localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
+    sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+    if (token) {
+      const store = remember ? localStorage : sessionStorage;
+      store.setItem(TOKEN_KEY, token);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getSavedAccount(): string {
+  try {
+    return localStorage.getItem(LAST_ACCOUNT_KEY) || 'owner';
+  } catch {
+    return 'owner';
+  }
+}
+
+export function setSavedAccount(account: string): void {
+  try {
+    if (account) localStorage.setItem(LAST_ACCOUNT_KEY, account);
+    else localStorage.removeItem(LAST_ACCOUNT_KEY);
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -150,10 +186,20 @@ export const api = {
   // Health & Auth
   health: () => request<HealthSummary>('/health'),
   me: () => request<AuthMe>('/api/auth/me'),
-  login: (account: string, password: string) =>
-    request<{ token: string; subject: string; ttl_hours: number }>('/api/auth/login', {
+  login: (account: string, password: string, remember = true) =>
+    request<{
+      token: string;
+      token_type?: string;
+      jwt?: boolean;
+      remember?: boolean;
+      subject: string;
+      display_name?: string;
+      avatar_color?: string;
+      expires_at?: number;
+      ttl_hours: number;
+    }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ account, password }),
+      body: JSON.stringify({ account, password, remember }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   changePassword: (old_password: string, new_password: string) =>

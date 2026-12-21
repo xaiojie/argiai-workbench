@@ -35,6 +35,7 @@ class Container:
             password=str(self.config.get("auth.password", "argiai-local")),
             ttl_hours=int(self.config.get("auth.token_ttl_hours", 24) or 24),
             password_hash=str(saved_auth.get("password_hash") or ""),
+            store=self.store,
         )
 
         self.policy = ThinPolicy(

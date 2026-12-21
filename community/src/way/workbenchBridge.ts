@@ -1,24 +1,38 @@
 /**
  * 阿吉社区 ↔ ArgiAI 智能工作台 同源全栈桥接模块
  *
- * 与工作台（/workbench/）共享同一源、同一 Token（`argiai_token`）与同一套后端用户档案/收藏/会话数据。
+ * 与工作台（/workbench/）共享同一源、同一标准 HS256 JWT（`argiai_auth_token`）与同一套后端用户档案/收藏/会话数据。
  */
 
-const TOKEN_KEY = "argiai_token";
+const TOKEN_KEY = "argiai_auth_token";
+const LEGACY_TOKEN_KEY = "argiai_token";
+const LAST_ACCOUNT_KEY = "argiai_last_account";
 const COMMUNITY_SESSION_KEY = "argiai_community_session_id";
 
 export function getAuthToken(): string {
   try {
-    return window.localStorage.getItem(TOKEN_KEY) || "";
+    return (
+      window.localStorage.getItem(TOKEN_KEY) ||
+      window.sessionStorage.getItem(TOKEN_KEY) ||
+      window.localStorage.getItem(LEGACY_TOKEN_KEY) ||
+      window.sessionStorage.getItem(LEGACY_TOKEN_KEY) ||
+      ""
+    );
   } catch {
     return "";
   }
 }
 
-export function setAuthToken(token: string): void {
+export function setAuthToken(token: string, remember = true): void {
   try {
-    if (token) window.localStorage.setItem(TOKEN_KEY, token);
-    else window.localStorage.removeItem(TOKEN_KEY);
+    window.localStorage.removeItem(TOKEN_KEY);
+    window.sessionStorage.removeItem(TOKEN_KEY);
+    window.localStorage.removeItem(LEGACY_TOKEN_KEY);
+    window.sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+    if (token) {
+      const store = remember ? window.localStorage : window.sessionStorage;
+      store.setItem(TOKEN_KEY, token);
+    }
   } catch {
     // ignore
   }
@@ -26,6 +40,23 @@ export function setAuthToken(token: string): void {
 
 export function clearAuthToken(): void {
   setAuthToken("");
+}
+
+export function getSavedAccount(): string {
+  try {
+    return window.localStorage.getItem(LAST_ACCOUNT_KEY) || "owner";
+  } catch {
+    return "owner";
+  }
+}
+
+export function setSavedAccount(account: string): void {
+  try {
+    if (account) window.localStorage.setItem(LAST_ACCOUNT_KEY, account);
+    else window.localStorage.removeItem(LAST_ACCOUNT_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export interface AuthState {
@@ -89,23 +120,25 @@ export async function checkBackendAuth(): Promise<AuthState> {
   }
 }
 
-export async function loginBackend(account: string, password: string): Promise<AuthState> {
+export async function loginBackend(account: string, password: string, remember = true): Promise<AuthState> {
+  const acc = account.trim() || "owner";
   const resp = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ account, password }),
+    body: JSON.stringify({ account: acc, password, remember }),
   });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error(data?.message || "账号或密码不正确");
   }
-  setAuthToken(String(data.token || ""));
+  setAuthToken(String(data.token || ""), remember);
+  setSavedAccount(remember ? acc : "");
   return {
     authenticated: true,
-    subject: String(data.subject || account),
-    displayName: String(data.display_name || data.subject || account),
+    subject: String(data.subject || acc),
+    displayName: String(data.display_name || data.subject || acc),
     avatarColor: String(data.avatar_color || "#7C3AED"),
-    roleTitle: "ArgiAI 工作台成员",
+    roleTitle: String(data.role_title || "ArgiAI 工作台成员"),
   };
 }
 

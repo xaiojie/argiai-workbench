@@ -142,6 +142,12 @@ CREATE TABLE IF NOT EXISTS schema_meta (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  jti TEXT PRIMARY KEY,
+  exp INTEGER NOT NULL,
+  revoked_at TEXT NOT NULL
+);
 """
 
 
@@ -634,6 +640,20 @@ class SqliteStore:
                 )
 
     # ---------------- Idempotency ----------------
+    def revoke_jti(self, jti: str, exp: int) -> None:
+        now_ts = int(datetime.now(UTC).timestamp())
+        with self._lock, self._conn() as conn:
+            conn.execute("DELETE FROM revoked_tokens WHERE exp < ?", (now_ts,))
+            conn.execute(
+                "INSERT OR REPLACE INTO revoked_tokens(jti, exp, revoked_at) VALUES(?,?,?)",
+                (jti, int(exp), utcnow()),
+            )
+
+    def is_jti_revoked(self, jti: str) -> bool:
+        with self._conn() as conn:
+            r = conn.execute("SELECT 1 FROM revoked_tokens WHERE jti=?", (jti,)).fetchone()
+        return r is not None
+
     def get_idem(self, key: str, scope: str) -> str | None:
         with self._conn() as conn:
             r = conn.execute("SELECT result FROM idem WHERE key=? AND scope=?", (key, scope)).fetchone()

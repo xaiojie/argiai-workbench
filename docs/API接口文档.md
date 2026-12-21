@@ -14,9 +14,9 @@
 | `GET` | `/healthz` | 否 | 轻量存活探针，返回 `{"ok": true}` |
 | `GET` | `/health` | 否 | 全量健康汇总（DB、文件沙箱、Hermes 网关延迟、默认模型、Skills/MCP 计数、运行统计） |
 | `GET` | `/api/info` | 是 | 运行环境摘要、默认引擎与治理模式（`thin-policy`） |
-| `POST` | `/api/auth/login` | 否 | 登录签发 HMAC-SHA256 Token；入参 `{"account"|"username", "password"}` |
+| `POST` | `/api/auth/login` | 否 | 登录签发标准 RFC 7519 HS256 JWT（3 段 `header.payload.signature`）；入参 `{"account"|"username", "password", "remember"?: true}`，`remember=true` 签发 30 天（720h）长期 JWT，`false` 签发 24h 会话 JWT |
 | `GET` | `/api/auth/me` | 是 | 查询当前登录态、账号、显示昵称、头像主题色与头衔（工作台与阿吉社区同源共享） |
-| `POST` | `/api/auth/logout` | 是 | 立即吊销当前 Token |
+| `POST` | `/api/auth/logout` | 是 | 立即吊销当前 JWT（`jti` 持久化写入 SQLite `revoked_tokens` 表，容器重启仍保持吊销） |
 | `POST` | `/api/auth/password` | 是 | 校验当前密码并修改登录密码（PBKDF2-SHA256 哈希持久化） |
 
 ---

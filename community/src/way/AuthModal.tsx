@@ -1,7 +1,7 @@
 import React from "react";
 import { ArrowRight, Lock, ShieldCheck, User, X } from "lucide-react";
 import { BrandMark } from "./BrandMark";
-import { loginBackend, type AuthState } from "./workbenchBridge";
+import { getSavedAccount, loginBackend, type AuthState } from "./workbenchBridge";
 
 export function AuthModal({
   open,
@@ -14,8 +14,9 @@ export function AuthModal({
   onClose: () => void;
   onSuccess: (auth: AuthState) => void;
 }) {
-  const [account, setAccount] = React.useState("owner");
+  const [account, setAccount] = React.useState(() => getSavedAccount());
   const [password, setPassword] = React.useState("");
+  const [remember, setRemember] = React.useState(true);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
   const pwdRef = React.useRef<HTMLInputElement | null>(null);
@@ -23,6 +24,7 @@ export function AuthModal({
   React.useEffect(() => {
     if (!open) return;
     setError("");
+    setAccount(getSavedAccount());
     const timer = window.setTimeout(() => pwdRef.current?.focus(), 60);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -41,7 +43,7 @@ export function AuthModal({
     setError("");
     setLoading(true);
     try {
-      const state = await loginBackend(account.trim() || "owner", password);
+      const state = await loginBackend(account.trim() || "owner", password, remember);
       setPassword("");
       onSuccess(state);
     } catch (err: any) {
@@ -64,12 +66,14 @@ export function AuthModal({
           <p>{hint || "登录后即可启用真实 Argi 助理、同步个人中心收藏与无缝使用 AI 工作台。"}</p>
         </div>
 
-        <form onSubmit={submit} className="argi-modal-form">
+        <form onSubmit={submit} className="argi-modal-form" autoComplete="on">
           <label className="argi-field">
             <span>账号</span>
             <div className="argi-input-wrap">
               <User size={15} />
               <input
+                id="argi-community-username"
+                name="username"
                 type="text"
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
@@ -86,6 +90,8 @@ export function AuthModal({
               <Lock size={15} />
               <input
                 ref={pwdRef}
+                id="argi-community-password"
+                name="password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -94,6 +100,18 @@ export function AuthModal({
                 required
               />
             </div>
+          </label>
+
+          <label className="argi-remember-row">
+            <span className="argi-remember-left">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+              />
+              <span>记住登录状态（30 天免重新登录）</span>
+            </span>
+            <span className="argi-remember-badge">{remember ? "30 天有效" : "本次有效"}</span>
           </label>
 
           {error ? <div className="argi-modal-err">{error}</div> : null}
@@ -106,7 +124,7 @@ export function AuthModal({
 
         <div className="argi-modal-foot">
           <ShieldCheck size={14} />
-          <span>阿吉社区与 ArgiAI 智能工作台共享同一安全登录态</span>
+          <span>标准 HS256 JWT 鉴权，阿吉社区与工作台同源共享登录态</span>
         </div>
       </div>
     </div>

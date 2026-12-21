@@ -16,6 +16,7 @@ class LoginBody(BaseModel):
     account: str | None = None
     username: str | None = None
     password: str
+    remember: bool = True
 
 
 class ChangePasswordBody(BaseModel):
@@ -26,18 +27,22 @@ class ChangePasswordBody(BaseModel):
 @router.post("/login")
 def login(body: LoginBody, ctn: Container = Depends(get_container)):
     acc = (body.account or body.username or "owner").strip()
-    res = ctn.auth.login(acc, body.password)
+    res = ctn.auth.login(acc, body.password, remember=bool(body.remember))
     if not res:
         raise err("AUTH_DENIED")
-    token, subject, exp = res
+    token, subject, exp, ttl_hours = res
     prof = ctn.user_profile(subject)
     return {
         "token": token,
+        "token_type": "Bearer",
+        "jwt": True,
+        "remember": bool(body.remember),
         "subject": subject,
         "display_name": prof["display_name"],
         "avatar_color": prof["avatar_color"],
+        "role_title": prof["role_title"],
         "expires_at": exp,
-        "ttl_hours": int(ctn.config.get("auth.token_ttl_hours", 24) or 24),
+        "ttl_hours": ttl_hours,
     }
 
 
