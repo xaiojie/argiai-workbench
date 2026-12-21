@@ -30,6 +30,10 @@ source .env
 set +a
 
 mkdir -p var/hermes/skills/argiai-custom workspace
+# Linux 宿主机挂载卷兼容：与 Hermes 容器统一采用 UID/GID 10000，保证严格权限下的共享卷读写
+if [ "$(uname -s)" = "Linux" ]; then
+  chown -R 10000:10000 var workspace 2>/dev/null || true
+fi
 
 echo "[INFO] 正在构建并启动 Hermes + Backend + Frontend 容器..."
 docker compose up -d --build

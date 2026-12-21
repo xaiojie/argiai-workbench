@@ -66,7 +66,7 @@ services:
       ARGI_AUTH_SECRET: ${ARGI_AUTH_SECRET:-change-me-to-a-strong-random-secret}
       ARGI_TOKEN_TTL_HOURS: ${ARGI_TOKEN_TTL_HOURS:-24}
       ARGI_DB: /app/var/argiai.db
-      ARGI_WORKSPACE: /app/workspace
+      ARGI_WORKSPACE: /workspace
       ARGI_HERMES_DATA: /app/var/hermes
       HERMES_URL: http://hermes:8642
       HERMES_BEARER: ${HERMES_BEARER:-argiai-hermes-2026-localkey}
@@ -83,7 +83,7 @@ services:
       - "127.0.0.1:${ARGI_PORT:-4182}:4182"
     volumes:
       - ./var:/app/var
-      - ./workspace:/app/workspace
+      - ./workspace:/workspace
 
   frontend:
     build:

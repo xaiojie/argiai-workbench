@@ -77,21 +77,32 @@ class SkillAdapter:
         return raw if isinstance(raw, dict) else {}
 
     def _fingerprint(self, root: Path | None) -> tuple:
-        if not root or not root.exists():
+        if not root:
             return ()
         try:
+            if not root.exists():
+                return ()
             return (int(root.stat().st_mtime_ns), tuple(sorted(p.name for p in root.iterdir())))
         except OSError:
             return ()
 
     def _scan(self, root: Path | None, source: str, *, exclude_dir: str = "") -> list[SkillRecord]:
-        if not root or not root.exists():
+        if not root:
+            return []
+        try:
+            if not root.exists():
+                return []
+        except OSError:
             return []
         out: list[SkillRecord] = []
-        for f in root.rglob("SKILL.md"):
-            if exclude_dir and exclude_dir in f.relative_to(root).parts:
-                continue
+        try:
+            candidates = list(root.rglob("SKILL.md"))
+        except OSError:
+            return out
+        for f in candidates:
             try:
+                if exclude_dir and exclude_dir in f.relative_to(root).parts:
+                    continue
                 text = f.read_text(encoding="utf-8", errors="replace")
             except Exception:
                 continue

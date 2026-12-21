@@ -23,6 +23,8 @@ PARAMS: list[dict[str, Any]] = [
     {"key": "nudge_interval", "hermes": "memory.nudge_interval", "group": "记忆与技能", "label": "记忆提醒间隔（轮）", "type": "number", "default": 10},
     {"key": "creation_nudge_interval", "hermes": "skills.creation_nudge_interval", "group": "记忆与技能", "label": "技能沉淀提醒（轮）", "type": "number", "default": 15},
     # ---------- 终端与脚本 ----------
+    {"key": "approvals_mode", "hermes": "approvals.mode", "group": "终端与沙箱", "label": "高危命令审批模式", "type": "select",
+     "default": "manual", "options": ["manual", "smart", "off"]},
     {"key": "terminal_backend", "hermes": "terminal.backend", "group": "终端与沙箱", "label": "终端后端", "type": "select",
      "default": "local", "options": ["local", "docker", "ssh"]},
     {"key": "terminal_timeout", "hermes": "terminal.timeout", "group": "终端与沙箱", "label": "终端命令超时（秒）", "type": "number", "default": 180},

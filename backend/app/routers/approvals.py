@@ -60,10 +60,17 @@ def decide_approval(
     hermes_forwarded = False
     if updated.get("hermes_run_id"):
         runner = ctn.make_hermes_runner()
+        args = updated.get("args") if isinstance(updated.get("args"), dict) else {}
+        exec_gen = args.get("execution_generation")
         hermes_forwarded = runner.submit_approval(
             updated["hermes_run_id"],
-            updated.get("hermes_approval_id") or approval_id,
+            updated.get("hermes_approval_id") or "",
             decision == "approve",
             body.note.strip(),
+            execution_generation=exec_gen if isinstance(exec_gen, int) else None,
         )
+        if hermes_forwarded and updated.get("run_id"):
+            ctn.store.update_run(updated["run_id"], {"status": "running"})
+            if updated.get("task_id"):
+                ctn.store.update_task(updated["task_id"], {"status": "running"})
     return {"approval": updated, "hermes_forwarded": hermes_forwarded}

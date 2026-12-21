@@ -121,18 +121,60 @@ class HermesRunner:
         except Exception:
             return False
 
-    def submit_approval(self, hermes_run_id: str, approval_id: str, approved: bool, note: str = "") -> bool:
-        """向 Hermes Gateway 回传人工审批决定。"""
-        payload = {
-            "approval_id": approval_id,
-            "approved": approved,
-            "decision": "approve" if approved else "reject",
-            "reason": note,
-        }
+    def submit_approval(
+        self,
+        hermes_run_id: str,
+        approval_id: str,
+        approved: bool,
+        note: str = "",
+        execution_generation: int | None = None,
+    ) -> bool:
+        """向 Hermes 1.0+ Gateway 回传人工审批决定（兼容 authority 与非 authority 两种协议）。"""
+        req_id = (approval_id or "").strip()
+        gen = execution_generation
+        # 若 SSE 事件未带 prompt_id / execution_generation，则实时查询 /v1/runs/{id} 的 pending_controls 补齐
+        if not req_id or gen is None:
+            try:
+                detail = self._status(hermes_run_id)
+                if gen is None and isinstance(detail.get("execution_generation"), int):
+                    gen = detail["execution_generation"]
+                for ctrl in detail.get("pending_controls") or []:
+                    if isinstance(ctrl, dict) and ctrl.get("kind") == "approval":
+                        if not req_id:
+                            req_id = str(ctrl.get("prompt_id") or ctrl.get("request_id") or "").strip()
+                        if gen is None and isinstance(ctrl.get("execution_generation"), int):
+                            gen = ctrl["execution_generation"]
+                        break
+            except Exception:
+                pass
+
+        choice = "once" if approved else "deny"
+        candidates: list[dict[str, Any]] = []
+        if req_id and isinstance(gen, int):
+            # Hermes 1.0.8+ session_authority 严格要求精确 3 个字段
+            candidates.append({
+                "request_id": req_id,
+                "execution_generation": gen,
+                "choice": choice,
+            })
+        fallback: dict[str, Any] = {"choice": choice}
+        if req_id:
+            fallback["request_id"] = req_id
+        candidates.append(fallback)
+
         try:
             with self._client() as client:
-                r = client.post(f"{self.endpoint}/runs/{hermes_run_id}/approval", json=payload, headers=self._headers())
-            return r.status_code < 400
+                for payload in candidates:
+                    r = client.post(
+                        f"{self.endpoint}/runs/{hermes_run_id}/approval",
+                        json=payload,
+                        headers=self._headers(),
+                    )
+                    if r.status_code < 400:
+                        return True
+                    if r.status_code != 400:
+                        return False
+            return False
         except Exception:
             return False
 
@@ -321,21 +363,51 @@ class HermesRunner:
                         },
                     )
                 elif name == "approval.request":
+                    req_id = str(ev.get("request_id") or ev.get("prompt_id") or ev.get("approval_id") or ev.get("id") or "")
+                    exec_gen = ev.get("execution_generation")
+                    if not req_id or not isinstance(exec_gen, int):
+                        try:
+                            cur = self._status(hermes_rid)
+                            if not isinstance(exec_gen, int) and isinstance(cur.get("execution_generation"), int):
+                                exec_gen = cur["execution_generation"]
+                            for ctrl in cur.get("pending_controls") or []:
+                                if isinstance(ctrl, dict) and ctrl.get("kind") == "approval":
+                                    if not req_id:
+                                        req_id = str(ctrl.get("prompt_id") or ctrl.get("request_id") or "")
+                                    if not isinstance(exec_gen, int) and isinstance(ctrl.get("execution_generation"), int):
+                                        exec_gen = ctrl["execution_generation"]
+                                    break
+                        except Exception:
+                            pass
+                    cmd = str(ev.get("command") or "")
+                    desc = str(ev.get("description") or ev.get("reason") or "由 Hermes 安全边界触发的人工审批")
+                    title = str(ev.get("title") or ev.get("summary") or (f"高危终端命令：{cmd[:80]}" if cmd else "Hermes 请求高危操作审批"))
+                    meta_args: dict[str, Any] = {
+                        k: v for k, v in ev.items() if k in ("description", "request_id", "prompt_id", "choices", "arguments")
+                    }
+                    if req_id:
+                        meta_args["request_id"] = req_id
+                    if isinstance(exec_gen, int):
+                        meta_args["execution_generation"] = exec_gen
+                    if cmd:
+                        meta_args["command"] = cmd
                     apr = self.store.create_confirmation({
                         "run_id": ctx.run_id,
                         "session_id": req.session_id,
                         "task_id": req.task_id,
                         "hermes_run_id": hermes_rid,
-                        "hermes_approval_id": str(ev.get("approval_id") or ev.get("id") or ""),
+                        "hermes_approval_id": req_id,
                         "subject": ctx.subject,
                         "action": str(ev.get("action") or "hermes.approval"),
-                        "tool_name": str(ev.get("tool") or ""),
+                        "tool_name": str(ev.get("tool") or ("terminal" if cmd else "hermes")),
                         "risk_level": "high",
-                        "title": str(ev.get("title") or ev.get("summary") or "Hermes 请求高危操作审批"),
-                        "reason": str(ev.get("reason") or "由 Hermes 安全边界触发的人工审批"),
-                        "args": ev.get("arguments") or ev,
+                        "title": title,
+                        "reason": desc,
+                        "args": meta_args if (cmd or meta_args) else (ev.get("arguments") or ev),
                     })
                     self.store.update_run(ctx.run_id, {"status": "waiting_approval"})
+                    if req.task_id:
+                        self.store.update_task(req.task_id, {"status": "waiting_approval"})
                     yield self.receipts.emit(
                         run_id=ctx.run_id,
                         session_id=req.session_id,

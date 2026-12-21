@@ -33,6 +33,8 @@ toolsets:
   - hermes-cli
 terminal:
   cwd: /workspace
+approvals:
+  mode: manual
 streaming:
   enabled: true
 platforms:
@@ -60,4 +62,6 @@ EOF
   echo "[hermes-init] generated $DATA_DIR/.env"
 fi
 
+chmod -R a+rwX "$DATA_DIR/skills" /workspace 2>/dev/null || true
+chmod a+rw "$DATA_DIR/config.yaml" 2>/dev/null || true
 echo "[hermes-init] done"

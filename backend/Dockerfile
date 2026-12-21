@@ -19,9 +19,11 @@ RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 COPY config /app/config
 COPY backend /app/backend
 
-RUN useradd -m -u 10001 argi \
- && mkdir -p /app/var /app/var/hermes /app/workspace \
- && chown -R argi:argi /app/var /app/workspace
+# 与官方 nousresearch/hermes-agent 容器统一采用 UID/GID 10000，保证共享挂载卷 var/hermes (0700/0600) 与 workspace 无缝读写
+RUN groupadd -g 10000 argi \
+ && useradd -m -u 10000 -g 10000 argi \
+ && mkdir -p /app/var /app/var/hermes /app/workspace /workspace \
+ && chown -R 10000:10000 /app/var /app/workspace /workspace
 
 USER argi
 

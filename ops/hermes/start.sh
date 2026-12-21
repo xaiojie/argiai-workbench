@@ -57,6 +57,8 @@ toolsets:
   - hermes-cli
 terminal:
   cwd: /workspace
+approvals:
+  mode: manual
 streaming:
   enabled: true
 platforms:
