@@ -417,9 +417,31 @@ export const adminApi = {
       body: JSON.stringify(body || {}),
     }),
 
-  // Community CMS Contents
-  listCmsContents: (params?: { module?: string; kind?: string; status?: string; q?: string }) =>
-    req<{ items: any[]; total: number }>(`/api/admin/community/contents${qs(params || {})}`),
+  // Community CMS Contents (All 5 Modules + Rich Text Media Upload)
+  listCmsContents: (params?: {
+    module?: string;
+    section_route?: string;
+    kind?: string;
+    status?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+    lite?: boolean;
+  }) =>
+    req<{
+      items: any[];
+      total: number;
+      counts_by_module: Record<string, number>;
+      counts_by_status: Record<string, number>;
+      modules_catalog: Array<{
+        id: string;
+        label: string;
+        route: string;
+        sections: Array<{ route: string; label: string; default_kind: string }>;
+      }>;
+    }>(`/api/admin/community/contents${qs(params || {})}`),
+  getCmsContent: (cid: string) =>
+    req<{ item: any }>(`/api/admin/community/contents/${encodeURIComponent(cid)}`),
   createCmsContent: (body: any) =>
     req<{ item: any }>('/api/admin/community/contents', { method: 'POST', body: JSON.stringify(body) }),
   updateCmsContent: (cid: string, body: any) =>
@@ -431,6 +453,19 @@ export const adminApi = {
     req<{ id: string; deleted: boolean }>(`/api/admin/community/contents/${encodeURIComponent(cid)}`, {
       method: 'DELETE',
     }),
+  syncCmsCatalog: (restore_deleted = false) =>
+    req<{ ok: boolean; total_seed: number; inserted: number; restored: number; skipped: number }>(
+      '/api/admin/community/sync-catalog',
+      { method: 'POST', body: JSON.stringify({ restore_deleted }) },
+    ),
+  uploadCmsMedia: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req<{ url: string; filename: string; size: number }>('/api/admin/community/media', {
+      method: 'POST',
+      body: fd,
+    });
+  },
 
   // Model Providers & Model Catalog (Schema v4)
   listModelProviders: () =>

@@ -379,7 +379,14 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
         if (
             not path.startswith("/api/")
             or path in WHITELIST
-            or (request.method == "GET" and (path.startswith("/api/community/contents") or path.startswith("/api/avatars/")))
+            or (
+                request.method == "GET"
+                and (
+                    path.startswith("/api/community/contents")
+                    or path.startswith("/api/avatars/")
+                    or path.startswith("/api/cms-media/")
+                )
+            )
         ):
             return await call_next(request)
         if is_auth_disabled(self.container.config.get("auth.enabled", True)):

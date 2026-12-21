@@ -32,9 +32,18 @@ import { installConsoleApi, trackPage } from "./wayAnalytics";
 import { recordVisit } from "../data/navTrail";
 import { AuthModal } from "./AuthModal";
 import { AssistantDrawer } from "./AssistantDrawer";
+import { WayCmsArticle } from "./WayCmsArticle";
+import {
+  buildCmsSnapshot,
+  EMPTY_CMS_SNAPSHOT,
+  mergeCatalogItems,
+  mergePageConfig,
+  type CmsSnapshot,
+} from "./cmsCatalog";
 import {
   checkBackendAuth,
   EMPTY_AUTH,
+  fetchCmsCatalogSnapshot,
   logoutBackend,
   type AuthState,
 } from "./workbenchBridge";
@@ -124,6 +133,27 @@ export default function WayApp() {
   const [authModalHint, setAuthModalHint] = React.useState<string | undefined>(undefined);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
   const [opsOpen, setOpsOpen] = React.useState(() => isOpsUnlocked());
+  const [cms, setCms] = React.useState<CmsSnapshot>(EMPTY_CMS_SNAPSHOT);
+
+  const refreshCms = React.useCallback(async () => {
+    const snap = await fetchCmsCatalogSnapshot();
+    setCms(buildCmsSnapshot(snap.items, snap.hidden_routes));
+  }, []);
+
+  React.useEffect(() => {
+    refreshCms();
+    const onFocus = () => {
+      if (document.visibilityState === "visible") {
+        refreshCms();
+      }
+    };
+    window.addEventListener("focus", refreshCms);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", refreshCms);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [refreshCms]);
 
   const refreshAuth = React.useCallback(async () => {
     const st = await checkBackendAuth();
@@ -200,7 +230,15 @@ export default function WayApp() {
   }, []);
 
   const module = moduleOf(path);
-  const config = resolveV2Page(path);
+  const rawConfig = resolveV2Page(path);
+  const config = React.useMemo(
+    () => (rawConfig ? mergePageConfig(rawConfig, cms) : undefined),
+    [rawConfig, cms],
+  );
+  const mergedCommunity = React.useMemo(
+    () => mergeCatalogItems(POOL.community, cms, { module: "community" }),
+    [cms],
+  );
 
   const shell = (children: React.ReactNode, m?: V2Module) => {
     const content = <div key={path} className="way-page-in">{children}</div>;
@@ -241,10 +279,16 @@ export default function WayApp() {
   };
 
   if (path === "/" || path === "") {
-    return shell(<WayHome onNavigate={navigate} community={POOL.community} />, "community");
+    return shell(<WayHome onNavigate={navigate} community={mergedCommunity} cms={cms} />, "community");
+  }
+  const cmsArticleMatch = path.match(/^\/article\/([^/]+)$/);
+  if (cmsArticleMatch) {
+    const aid = decodeURIComponent(cmsArticleMatch[1]);
+    const itemMod = (cms.byId.get(aid)?.module as V2Module | undefined) ?? "community";
+    return shell(<WayCmsArticle id={aid} onNavigate={navigate} cms={cms} />, itemMod);
   }
   if (path === "/search") {
-    return shell(<WaySearchPage onNavigate={navigate} />);
+    return shell(<WaySearchPage onNavigate={navigate} cms={cms} />);
   }
   if (path.startsWith("/profile")) {
     return shell(
@@ -264,7 +308,7 @@ export default function WayApp() {
   }
   const dailyEntry = path.match(/^\/community\/daily\/entry\/(.+)$/);
   if (dailyEntry) {
-    return shell(<DailyEntryPage id={decodeURIComponent(dailyEntry[1])} onNavigate={navigate} />, "community");
+    return shell(<DailyEntryPage id={decodeURIComponent(dailyEntry[1])} onNavigate={navigate} cms={cms} />, "community");
   }
   const dailyPast = path.match(/^\/community\/daily\/issue\/(\d+)$/);
   if (dailyPast) {
@@ -295,23 +339,25 @@ export default function WayApp() {
   }
 
   let body: React.ReactNode;
-  if (!config) {
+  if (!config || (config.kind === "detail" && !config.item)) {
     body = <NotFound onNavigate={navigate} />;
   } else if (config.kind === "landing") {
     body = <WayLanding config={config} onNavigate={navigate} />;
   } else if (config.kind === "detail" && /^\/community\/circles\/[^/]+$/.test(path)) {
-    body = <CircleDetail config={config} onNavigate={navigate} allItems={POOL.community} />;
+    body = <CircleDetail config={config} onNavigate={navigate} allItems={mergedCommunity} />;
   } else if (config.kind === "detail" && /^\/community\/co-creation\/.+/.test(path)) {
-    body = <CoCreationDetail config={config} onNavigate={navigate} allItems={POOL.community} />;
+    body = <CoCreationDetail config={config} onNavigate={navigate} allItems={mergedCommunity} />;
   } else if (config.kind === "detail" && /^\/learning\/competitions\/[^/]+$/.test(path)) {
     body = <ContestDetail config={config} onNavigate={navigate} allItems={POOL.learning} />;
   } else if (config.kind === "detail") {
+    const cmsRecord = cms.bySourceRoute.get(config.route);
     body = (
       <WayDetail
         config={config}
         onNavigate={navigate}
         isLoggedIn={auth.authenticated}
         onLogin={() => openLogin("登录后即可收藏内容、提交报名并同步至个人中心。")}
+        cmsEdited={Boolean(cmsRecord?.cms_edited)}
         allItems={
           config.module === "capabilities"
             ? CAPABILITY_CROSS_POOL

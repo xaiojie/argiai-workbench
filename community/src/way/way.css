@@ -5392,3 +5392,123 @@ a.cir-ess-item:hover b { color: var(--w-purple); }
 }
 .argi-av-preset:hover { border-color: var(--w-purple); }
 .argi-av-preset.on { border-color: var(--w-purple); background: var(--w-lav); color: var(--w-purple); font-weight: 700; }
+
+/* ==================== 富文本 CMS 文章阅读页与正文排版 ==================== */
+.argi-article-page {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 20px 0 64px;
+}
+.argi-article-card {
+  margin-top: 14px;
+  padding: 28px 34px 36px;
+  border-radius: 24px;
+  background: var(--w-surface, #ffffff);
+  border: 1px solid var(--w-line, #e5e7eb);
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.04);
+}
+@media (max-width: 680px) {
+  .argi-article-card { padding: 20px 18px 26px; border-radius: 18px; }
+}
+.argi-article-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.argi-article-title {
+  margin: 0 0 14px;
+  font-size: clamp(24px, 3.2vw, 34px);
+  font-weight: 900;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+  color: var(--w-txt, #111827);
+}
+.argi-article-meta {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 13px; color: var(--w-txt-2, #4b5563);
+  padding-bottom: 18px; margin-bottom: 20px;
+  border-bottom: 1px solid var(--w-line, #e5e7eb);
+}
+.argi-article-meta b { color: var(--w-txt, #111827); font-weight: 600; }
+.argi-article-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.argi-article-lead {
+  margin: 0 0 22px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--w-bg-soft, #f8fafc);
+  border-left: 3.5px solid var(--w-purple, #7c3aed);
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--w-txt-2, #374151);
+}
+.argi-article-cover {
+  margin: 0 0 24px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--w-line, #e5e7eb);
+}
+.argi-article-cover img { width: 100%; max-height: 440px; object-fit: cover; display: block; }
+.argi-article-tags {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin-top: 28px; padding-top: 20px;
+  border-top: 1px solid var(--w-line, #e5e7eb);
+}
+.argi-article-tags button {
+  padding: 4px 12px; border-radius: 999px;
+  background: var(--w-bg-soft, #f3f4f6); border: 1px solid var(--w-line, #e5e7eb);
+  color: var(--w-txt-2, #4b5563); font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.argi-article-tags button:hover { border-color: var(--w-purple, #7c3aed); color: var(--w-purple, #7c3aed); }
+.argi-article-cta { margin-top: 22px; display: flex; justify-content: flex-end; }
+
+/* 富文本正文通用排版（TipTap HTML 与后台预览一致） */
+.argi-richtext {
+  font-size: 15.5px;
+  line-height: 1.85;
+  color: var(--w-txt, #1f2937);
+  word-break: break-word;
+}
+.argi-richtext > * + * { margin-top: 0.9em; }
+.argi-richtext h1 { font-size: 1.65em; font-weight: 800; line-height: 1.3; margin-top: 1.5em; }
+.argi-richtext h2 {
+  font-size: 1.32em; font-weight: 800; line-height: 1.35;
+  margin-top: 1.5em; padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--w-line, #e5e7eb);
+}
+.argi-richtext h3 { font-size: 1.12em; font-weight: 700; line-height: 1.4; margin-top: 1.25em; }
+.argi-richtext ul { list-style: disc; padding-left: 1.5em; }
+.argi-richtext ol { list-style: decimal; padding-left: 1.5em; }
+.argi-richtext li { margin: 0.3em 0; }
+.argi-richtext li p { margin: 0; }
+.argi-richtext ul[data-type="taskList"] { list-style: none; padding-left: 0.25em; }
+.argi-richtext ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 8px; }
+.argi-richtext ul[data-type="taskList"] li[data-checked="true"] > div { text-decoration: line-through; opacity: 0.65; }
+.argi-richtext blockquote {
+  margin: 1.1em 0; padding: 12px 16px;
+  border-left: 3.5px solid var(--w-purple, #7c3aed);
+  background: var(--w-lav, #f5f1ff);
+  border-radius: 0 12px 12px 0;
+  color: var(--w-txt, #1f2937);
+}
+.argi-richtext code {
+  background: var(--w-bg-soft, #f3f4f6);
+  color: var(--w-purple, #7c3aed);
+  padding: 2px 6px; border-radius: 6px; font-size: 0.88em;
+}
+.argi-richtext pre {
+  background: #0f172a; color: #e2e8f0;
+  padding: 16px 18px; border-radius: 14px; overflow-x: auto;
+  font-size: 13.5px; line-height: 1.65;
+}
+.argi-richtext pre code { background: transparent; color: inherit; padding: 0; }
+.argi-richtext img {
+  max-width: 100%; height: auto; border-radius: 14px;
+  margin: 14px 0; display: block;
+  border: 1px solid var(--w-line, #e5e7eb);
+}
+.argi-richtext a { color: var(--w-purple, #7c3aed); text-decoration: underline; text-underline-offset: 3px; }
+.argi-richtext hr { border: none; border-top: 1px solid var(--w-line, #e5e7eb); margin: 24px 0; }
+.argi-richtext mark { border-radius: 4px; padding: 1px 4px; }
+.argi-richtext table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+.argi-richtext th, .argi-richtext td {
+  border: 1px solid var(--w-line, #e5e7eb);
+  padding: 9px 12px; text-align: left; vertical-align: top;
+}
+.argi-richtext th { background: var(--w-bg-soft, #f8fafc); font-weight: 700; }
+

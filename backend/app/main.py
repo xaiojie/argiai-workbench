@@ -72,6 +72,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         hermes.router,
         internal_llm.router,
         community.router,
+        community.media_router,
         admin.router,
     ):
         app.include_router(router)

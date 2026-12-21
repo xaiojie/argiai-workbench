@@ -33,7 +33,8 @@ import { EventDetail } from "./EventDetail";
 import { MODULE_LABEL, MODULE_MENU, normalize, statusOf } from "./wayLang";
 import { bodyImage, heroImage, TINT_BY_TMPL } from "./wayImages";
 import { TypeIcon } from "./TypeIcon";
-import { getAuthToken, toggleBackendBookmark } from "./workbenchBridge";
+import { toRenderableHtml } from "./cmsCatalog";
+import { fetchCmsContentByRoute, getAuthToken, toggleBackendBookmark, type PublicCmsItem } from "./workbenchBridge";
 
 /* ---------- 事实拆分：目录 facts + 补充层（PRD 契约新增字段）合并 ---------- */
 function parseFacts(item: V2CatalogItem) {
@@ -1632,12 +1633,14 @@ export function WayDetail({
   isLoggedIn,
   onLogin,
   allItems,
+  cmsEdited = false,
 }: {
   config: V2PageConfig;
   onNavigate: Nav;
   isLoggedIn: boolean;
   onLogin: () => void;
   allItems: V2CatalogItem[];
+  cmsEdited?: boolean;
 }) {
   const item = config.item;
   const [contactOpen, setContactOpen] = React.useState(false);
@@ -1645,6 +1648,20 @@ export function WayDetail({
   const [fav, setFav] = React.useState(() => readFav().includes(config.route));
   /* v8.39：点赞与收藏分开——点赞只记本机状态，不显示计数 */
   const [liked, setLiked] = React.useState(() => hasLiked(config.route));
+  const [cmsOverride, setCmsOverride] = React.useState<PublicCmsItem | null>(null);
+
+  React.useEffect(() => {
+    let alive = true;
+    setCmsOverride(null);
+    if (!cmsEdited || !config.route) return;
+    fetchCmsContentByRoute(config.route).then((res) => {
+      if (alive && res) setCmsOverride(res);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [cmsEdited, config.route]);
+
   if (!item) return null;
 
   const tmpl = templateOf(item, config.route);
@@ -1981,7 +1998,16 @@ export function WayDetail({
         ) : null}
 
         {tmpl !== "work" && !isKnowledge ? (
-          <HeroMedia img={heroImage(tmpl)} kind={normalize(item.type)} tint={TINT_BY_TMPL[tmpl]} />
+          <HeroMedia
+            img={
+              cmsOverride?.cover_url ||
+              (item.cover && (item.cover.startsWith("/api/cms-media/") || item.cover.startsWith("/img/"))
+                ? item.cover
+                : heroImage(tmpl))
+            }
+            kind={normalize(item.type)}
+            tint={TINT_BY_TMPL[tmpl]}
+          />
         ) : null}
         {!isKnowledge && !config.route.startsWith("/hardware/") &&
           /* v8.37（2026-11-15 用户复核）：课程/训练营撤合成指标行（在学/人学过/评分），
@@ -2053,6 +2079,14 @@ export function WayDetail({
         ) : null}
 
         {isKnowledge ? kbToc : outline}
+        {cmsOverride && cmsOverride.body ? (
+          <div className="way-article">
+            <div
+              className="argi-richtext"
+              dangerouslySetInnerHTML={{ __html: toRenderableHtml(cmsOverride.body, cmsOverride.body_format) }}
+            />
+          </div>
+        ) : (
         <ArticleBody
           body={body}
           onNavigate={onNavigate}
@@ -2086,6 +2120,7 @@ export function WayDetail({
             isHwReview
           }
         />
+        )}
 
         {/* 模板原生区块：文章之后、行动卡之前。
             v8.37（2026-11-15 用户复核）：课程/训练营详情撤「学过的人怎么说」（合成学员引言与

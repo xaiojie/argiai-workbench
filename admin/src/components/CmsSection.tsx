@@ -1,9 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  DownloadCloud,
   Eye,
   EyeOff,
+  GraduationCap,
+  HardDrive,
+  Layers,
+  Loader2,
   Newspaper,
+  Palette,
   Pencil,
   Pin,
   Plus,
@@ -12,127 +21,127 @@ import {
   Trash2,
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
-import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader } from './UiKit';
+import {
+  CmsEditorView,
+  FALLBACK_MODULES_CATALOG,
+  type CmsModuleCatalogItem,
+} from './CmsEditorView';
+import { Badge, Card, EmptyState, formatTime, SectionHeader } from './UiKit';
 
-const MODULE_OPTIONS = [
-  { id: 'community', label: '阿吉社区（首页动态）' },
-  { id: 'learning', label: 'AI 学习（课程/共学）' },
-  { id: 'capabilities', label: 'AI 能力（工具/模型）' },
-  { id: 'hardware', label: 'AI 硬件（产品/评测）' },
-  { id: 'creation', label: '阿吉创作（作品/专栏）' },
-];
+const PAGE_SIZE = 20;
 
-const KIND_OPTIONS = ['公告', '资讯', '课程', '工具', '活动', '圈子', '硬件', '案例'];
+const MODULE_META: Record<
+  string,
+  { label: string; route: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  community: { label: '阿吉社区', route: '/', icon: Newspaper },
+  learning: { label: 'AI 学习', route: '/learning', icon: GraduationCap },
+  capabilities: { label: 'AI 能力', route: '/capabilities', icon: Cpu },
+  hardware: { label: 'AI 硬件', route: '/hardware', icon: HardDrive },
+  creation: { label: '阿吉创作', route: '/creation', icon: Palette },
+};
 
 export const CmsSection: React.FC<{
   me: AuthMe;
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({ me, onToast }) => {
   const [items, setItems] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [countsByModule, setCountsByModule] = useState<Record<string, number>>({});
+  const [countsByStatus, setCountsByStatus] = useState<Record<string, number>>({});
+  const [modulesCatalog, setModulesCatalog] = useState<CmsModuleCatalogItem[]>(FALLBACK_MODULES_CATALOG);
+
   const [moduleFilter, setModuleFilter] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
 
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState('');
-  const [title, setTitle] = useState('');
-  const [module, setModule] = useState('community');
-  const [kind, setKind] = useState('公告');
-  const [summary, setSummary] = useState('');
-  const [body, setBody] = useState('');
-  const [coverUrl, setCoverUrl] = useState('');
-  const [linkUrl, setLinkUrl] = useState('');
-  const [tagsText, setTagsText] = useState('');
-  const [status, setStatus] = useState<'published' | 'draft' | 'archived'>('published');
-  const [pinned, setPinned] = useState(false);
-  const [sortOrder, setSortOrder] = useState(0);
-  const [saving, setSaving] = useState(false);
+  // Full-page rich text editor state (replaces legacy modal)
+  const [mode, setMode] = useState<'list' | 'editor'>('list');
+  const [editingItem, setEditingItem] = useState<any | null>(null);
+  const [openingId, setOpeningId] = useState<string>('');
 
-  const canWrite = me.is_super_admin || me.permissions.includes('tenant.settings') || me.permissions.includes('capability.manage');
+  const canWrite =
+    me.is_super_admin ||
+    me.permissions.includes('tenant.settings') ||
+    me.permissions.includes('capability.manage') ||
+    me.permissions.includes('tenant.manage');
 
-  const load = async () => {
+  const sectionLabelMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const m of modulesCatalog) {
+      for (const s of m.sections) {
+        map[s.route] = s.label;
+      }
+    }
+    return map;
+  }, [modulesCatalog]);
+
+  const activeModuleSections = useMemo(() => {
+    if (!moduleFilter) return [];
+    return modulesCatalog.find((m) => m.id === moduleFilter)?.sections || [];
+  }, [modulesCatalog, moduleFilter]);
+
+  const load = async (opts?: { targetPage?: number; targetModule?: string; targetSection?: string; targetStatus?: string; targetQ?: string }) => {
     setLoading(true);
+    const p = opts?.targetPage ?? page;
+    const mod = opts?.targetModule !== undefined ? opts.targetModule : moduleFilter;
+    const sec = opts?.targetSection !== undefined ? opts.targetSection : sectionFilter;
+    const st = opts?.targetStatus !== undefined ? opts.targetStatus : statusFilter;
+    const kw = opts?.targetQ !== undefined ? opts.targetQ : q;
     try {
       const res = await adminApi.listCmsContents({
-        module: moduleFilter || undefined,
-        status: statusFilter || undefined,
-        q,
+        module: mod || undefined,
+        section_route: sec || undefined,
+        status: st || undefined,
+        q: kw,
+        limit: PAGE_SIZE,
+        offset: (p - 1) * PAGE_SIZE,
+        lite: true,
       });
-      setItems(res.items);
+      setItems(res.items || []);
+      setTotal(res.total ?? (res.items || []).length);
+      setCountsByModule(res.counts_by_module || {});
+      setCountsByStatus(res.counts_by_status || {});
+      if (Array.isArray(res.modules_catalog) && res.modules_catalog.length) {
+        setModulesCatalog(res.modules_catalog);
+      }
     } catch (err: any) {
-      onToast(err?.message || '加载社区 CMS 内容失败', false);
+      onToast(err?.message || '加载全站 CMS 内容失败', false);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
-  }, [moduleFilter, statusFilter]);
+    if (mode === 'list') {
+      load();
+    }
+  }, [moduleFilter, sectionFilter, statusFilter, page, mode]);
 
-  const openCreate = () => {
-    setEditingId('');
-    setTitle('');
-    setModule('community');
-    setKind('公告');
-    setSummary('');
-    setBody('');
-    setCoverUrl('');
-    setLinkUrl('');
-    setTagsText('');
-    setStatus('published');
-    setPinned(false);
-    setSortOrder(0);
-    setModalOpen(true);
+  const totalAllModules = useMemo(
+    () => Object.values(countsByModule).reduce((acc, n) => acc + Number(n || 0), 0),
+    [countsByModule],
+  );
+
+  const openCreateEditor = () => {
+    setEditingItem(null);
+    setMode('editor');
   };
 
-  const openEdit = (it: any) => {
-    setEditingId(it.id);
-    setTitle(it.title || '');
-    setModule(it.module || 'community');
-    setKind(it.kind || '资讯');
-    setSummary(it.summary || '');
-    setBody(it.body || '');
-    setCoverUrl(it.cover_url || '');
-    setLinkUrl(it.link_url || '');
-    setTagsText((it.tags || []).join(', '));
-    setStatus(it.status || 'published');
-    setPinned(Boolean(it.pinned));
-    setSortOrder(Number(it.sort_order || 0));
-    setModalOpen(true);
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
+  const openEditEditor = async (it: any) => {
+    setOpeningId(it.id);
     try {
-      const payload = {
-        title: title.trim(),
-        module,
-        kind,
-        summary: summary.trim(),
-        body,
-        cover_url: coverUrl.trim(),
-        link_url: linkUrl.trim(),
-        tags: tagsText.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
-        status,
-        pinned,
-        sort_order: Number(sortOrder) || 0,
-      };
-      if (editingId) {
-        await adminApi.updateCmsContent(editingId, payload);
-        onToast(`已更新社区内容「${title.trim()}」`);
-      } else {
-        await adminApi.createCmsContent(payload);
-        onToast(`已发布社区内容「${title.trim()}」（实时同步至阿吉社区首页）`);
-      }
-      setModalOpen(false);
-      await load();
+      const res = await adminApi.getCmsContent(it.id);
+      setEditingItem(res.item);
+      setMode('editor');
     } catch (err: any) {
-      onToast(err?.message || '保存失败', false);
+      onToast(err?.message || '读取文章全文失败', false);
     } finally {
-      setSaving(false);
+      setOpeningId('');
     }
   };
 
@@ -158,7 +167,10 @@ export const CmsSection: React.FC<{
   };
 
   const handleDelete = async (it: any) => {
-    if (!window.confirm(`确认删除社区内容「${it.title}」？`)) return;
+    const tip = it.source_route
+      ? `确认删除「${it.title}」？删除后该条目将立即从前台板块隐藏（可通过「同步存量」恢复）。`
+      : `确认永久删除文章「${it.title}」？`;
+    if (!window.confirm(tip)) return;
     try {
       await adminApi.deleteCmsContent(it.id);
       onToast(`已删除「${it.title}」`);
@@ -168,27 +180,149 @@ export const CmsSection: React.FC<{
     }
   };
 
+  const handleSyncCatalog = async () => {
+    setSyncing(true);
+    try {
+      const res = await adminApi.syncCmsCatalog(false);
+      onToast(`全站 5 大板块同步完成：新增 ${res.inserted} 篇，已存在跳过 ${res.skipped} 篇（总计存量 ${res.total_seed} 篇）`);
+      await load({ targetPage: 1 });
+      setPage(1);
+    } catch (err: any) {
+      onToast(err?.message || '同步存量文章失败', false);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // Full-Page Rich Text Article Studio Mode
+  if (mode === 'editor') {
+    return (
+      <CmsEditorView
+        me={me}
+        initialItem={editingItem}
+        defaultModule={moduleFilter || 'community'}
+        defaultSection={sectionFilter || ''}
+        modulesCatalog={modulesCatalog}
+        onBack={() => {
+          setMode('list');
+          setEditingItem(null);
+        }}
+        onSaved={(saved) => {
+          setEditingItem(saved);
+        }}
+        onToast={onToast}
+      />
+    );
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
   return (
     <div className="space-y-5">
       <SectionHeader
-        title="阿吉社区内容 CMS 发布台"
-        subtitle="基于 MySQL 动态管理社区公告、AI 资讯、课程、活动与工具卡片，发布后即时展示在阿吉社区门户首页（/）"
+        title="阿吉社区全板块内容 CMS 发布台"
+        subtitle="统一管理「阿吉社区 / AI 学习 / AI 能力 / AI 硬件 / 阿吉创作」5 大板块全部文章与栏目，内置专业富文本编辑器，修改或发布后实时同步前台"
         actions={
           <>
-            <button type="button" onClick={load} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer">
+            {canWrite && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={handleSyncCatalog}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer disabled:opacity-50"
+                title="补齐前台 5 大板块尚未入库的存量文章，不覆盖已编辑内容"
+              >
+                <DownloadCloud className={`w-3.5 h-3.5 ${syncing ? 'animate-bounce' : ''}`} />
+                {syncing ? '同步中...' : '同步全站存量'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => load()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer"
+            >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               刷新
             </button>
             {canWrite && (
-              <button type="button" onClick={openCreate} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer">
+              <button
+                type="button"
+                onClick={openCreateEditor}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer shadow-xs"
+              >
                 <Plus className="w-3.5 h-3.5" />
-                发布新内容
+                写新文章（富文本编辑器）
               </button>
             )}
           </>
         }
       />
 
+      {/* 5-Module Visual Quick Filter Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            setModuleFilter('');
+            setSectionFilter('');
+            setPage(1);
+          }}
+          className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+            moduleFilter === ''
+              ? 'bg-brand-soft border-brand/40 shadow-xs'
+              : 'bg-surface border-line hover:border-brand/30'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs text-muted mb-1">
+            <Layers className={`w-4 h-4 ${moduleFilter === '' ? 'text-brand' : 'text-muted'}`} />
+            <span className="text-[10px]">全站</span>
+          </div>
+          <div className="text-lg font-extrabold text-ink">{totalAllModules}</div>
+          <div className={`text-xs font-semibold ${moduleFilter === '' ? 'text-brand' : 'text-muted'}`}>全部板块</div>
+        </button>
+
+        {(['community', 'learning', 'capabilities', 'hardware', 'creation'] as const).map((mid) => {
+          const meta = MODULE_META[mid];
+          const Icon = meta.icon;
+          const active = moduleFilter === mid;
+          const cnt = countsByModule[mid] || 0;
+          return (
+            <button
+              key={mid}
+              type="button"
+              onClick={() => {
+                setModuleFilter(mid);
+                setSectionFilter('');
+                setPage(1);
+              }}
+              className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                active
+                  ? 'bg-brand-soft border-brand/40 shadow-xs'
+                  : 'bg-surface border-line hover:border-brand/30'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs text-muted mb-1">
+                <Icon className={`w-4 h-4 ${active ? 'text-brand' : 'text-muted'}`} />
+                <a
+                  href={meta.route}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title={`打开前台 ${meta.label}`}
+                  className="text-[10px] hover:text-brand inline-flex items-center gap-0.5"
+                >
+                  前台
+                  <ArrowUpRight className="w-3 h-3" />
+                </a>
+              </div>
+              <div className="text-lg font-extrabold text-ink">{cnt}</div>
+              <div className={`text-xs font-semibold ${active ? 'text-brand' : 'text-muted'}`}>{meta.label}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Article Filter & List Card */}
       <Card>
         <div className="flex flex-wrap items-center gap-2.5 mb-4">
           <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -196,156 +330,235 @@ export const CmsSection: React.FC<{
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && load()}
-              placeholder="按标题、摘要或作者搜索..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setPage(1);
+                  load({ targetPage: 1, targetQ: q });
+                }
+              }}
+              placeholder="按标题、摘要、作者或标签搜索..."
+              className="w-full pl-9 pr-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
             />
           </div>
-          <select value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)} className="px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink">
-            <option value="">全部板块</option>
-            {MODULE_OPTIONS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+
+          {activeModuleSections.length > 0 && (
+            <select
+              value={sectionFilter}
+              onChange={(e) => {
+                setSectionFilter(e.target.value);
+                setPage(1);
+              }}
+              className="px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink"
+            >
+              <option value="">全部子栏目</option>
+              {activeModuleSections.map((s) => (
+                <option key={s.route} value={s.route}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            className="px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink"
+          >
+            <option value="">全部状态（{totalAllModules}）</option>
+            <option value="published">已发布（{countsByStatus.published || 0}）</option>
+            <option value="draft">草稿（{countsByStatus.draft || 0}）</option>
+            <option value="archived">已归档（{countsByStatus.archived || 0}）</option>
           </select>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink">
-            <option value="">全部状态</option>
-            <option value="published">已发布 (published)</option>
-            <option value="draft">草稿 (draft)</option>
-            <option value="archived">已归档 (archived)</option>
-          </select>
-          <button type="button" onClick={load} className="px-3 py-1.5 rounded-xl text-xs bg-subtle text-ink cursor-pointer">查询</button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              load({ targetPage: 1 });
+            }}
+            className="px-3 py-1.5 rounded-xl text-xs bg-subtle text-ink hover:bg-brand-soft hover:text-brand cursor-pointer"
+          >
+            查询
+          </button>
+
+          <span className="ml-auto text-[11px] text-muted">
+            当前筛选共 <b className="text-ink">{total}</b> 篇
+          </span>
         </div>
 
-        {items.length === 0 ? (
-          <EmptyState text="尚未通过 CMS 发布动态内容，点击右上角「发布新内容」即可实时同步至阿吉社区首页" />
+        {loading && items.length === 0 ? (
+          <div className="py-12 flex items-center justify-center gap-2 text-xs text-muted">
+            <Loader2 className="w-4 h-4 animate-spin text-brand" />
+            正在加载文章列表...
+          </div>
+        ) : items.length === 0 ? (
+          <EmptyState text="当前筛选条件下暂无文章，可点击右上角「写新文章」或「同步全站存量」" />
         ) : (
-          <div className="space-y-3">
-            {items.map((it) => (
-              <div key={it.id} className="p-4 rounded-2xl bg-panel border border-line flex items-start justify-between gap-4">
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {it.pinned && <Badge tone="amber"><Pin className="w-3 h-3" />置顶</Badge>}
-                    <Badge tone={it.status === 'published' ? 'green' : it.status === 'draft' ? 'blue' : 'default'}>
-                      {it.status === 'published' ? '已发布' : it.status === 'draft' ? '草稿' : '已归档'}
-                    </Badge>
-                    <Badge tone="brand">{it.kind}</Badge>
-                    <span className="text-[11px] font-mono text-muted">{it.module}</span>
-                    <span className="text-sm font-bold text-ink">{it.title}</span>
+          <div className="space-y-2.5">
+            {items.map((it) => {
+              const modMeta = MODULE_META[it.module] || MODULE_META.community;
+              const secLabel = sectionLabelMap[it.section_route] || '';
+              const liveUrl = it.source_route || `/article/${it.id}`;
+              return (
+                <div
+                  key={it.id}
+                  className="p-3.5 rounded-2xl bg-panel border border-line hover:border-brand/35 transition flex items-start gap-3.5"
+                >
+                  {/* Cover Thumbnail */}
+                  {it.cover_url ? (
+                    <img
+                      src={it.cover_url}
+                      alt={it.title}
+                      className="hidden sm:block w-24 h-16 rounded-xl object-cover border border-line shrink-0 bg-surface"
+                    />
+                  ) : (
+                    <div className="hidden sm:flex w-24 h-16 rounded-xl border border-line bg-surface items-center justify-center text-[11px] text-muted shrink-0">
+                      {modMeta.label}
+                    </div>
+                  )}
+
+                  {/* Main Meta */}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {it.pinned && (
+                        <Badge tone="amber">
+                          <Pin className="w-3 h-3" />
+                          置顶
+                        </Badge>
+                      )}
+                      <Badge tone={it.status === 'published' ? 'green' : it.status === 'draft' ? 'blue' : 'default'}>
+                        {it.status === 'published' ? '已发布' : it.status === 'draft' ? '草稿' : '已归档'}
+                      </Badge>
+                      <Badge tone="brand">{modMeta.label}</Badge>
+                      {secLabel && (
+                        <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] font-medium text-ink">
+                          {secLabel}
+                        </span>
+                      )}
+                      <span className="px-1.5 py-0.5 rounded-md bg-subtle text-[10px] text-muted">{it.kind}</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => (canWrite ? openEditEditor(it) : undefined)}
+                      className="text-left text-sm font-bold text-ink hover:text-brand transition line-clamp-1 cursor-pointer"
+                    >
+                      {it.title}
+                    </button>
+
+                    {it.summary && <p className="text-xs text-muted line-clamp-1">{it.summary}</p>}
+
+                    <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted">
+                      <span>作者：{it.author}</span>
+                      <span>更新：{formatTime(it.updated_at)}</span>
+                      {it.tags?.length > 0 && (
+                        <span className="inline-flex items-center gap-1 flex-wrap">
+                          {it.tags.slice(0, 4).map((t: string) => (
+                            <span key={t} className="px-1.5 py-0.5 rounded bg-surface border border-line text-[10px]">
+                              #{t}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  {it.summary && <p className="text-xs text-muted line-clamp-2">{it.summary}</p>}
-                  <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted">
-                    <span>作者：{it.author}</span>
-                    <span>更新：{formatTime(it.updated_at)}</span>
-                    {it.tags?.length > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        {it.tags.map((t: string) => (
-                          <span key={t} className="px-1.5 py-0.5 rounded bg-surface border border-line text-[10px]">#{t}</span>
-                        ))}
-                      </span>
+
+                  {/* Quick Actions */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {it.status === 'published' && (
+                      <a
+                        href={liveUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="在新标签页查看前台文章"
+                        className="p-1.5 rounded-lg text-muted hover:text-brand hover:bg-brand-soft transition"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {canWrite && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => togglePin(it)}
+                          title={it.pinned ? '取消置顶' : '置顶'}
+                          className={`p-1.5 rounded-lg hover:bg-subtle cursor-pointer ${
+                            it.pinned ? 'text-amber-600' : 'text-muted'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => togglePublish(it)}
+                          title={it.status === 'published' ? '下线为草稿' : '立即发布'}
+                          className="p-1.5 rounded-lg text-muted hover:text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                        >
+                          {it.status === 'published' ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={openingId === it.id}
+                          onClick={() => openEditEditor(it)}
+                          title="进入富文本编辑器"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-surface border border-line text-ink hover:border-brand hover:text-brand cursor-pointer disabled:opacity-50"
+                        >
+                          {openingId === it.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Pencil className="w-3.5 h-3.5" />
+                          )}
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(it)}
+                          title="删除"
+                          className="p-1.5 rounded-lg text-muted hover:text-red-600 hover:bg-red-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        )}
 
-                {canWrite && (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button type="button" onClick={() => togglePin(it)} title={it.pinned ? '取消置顶' : '置顶'} className={`p-1.5 rounded-lg hover:bg-subtle cursor-pointer ${it.pinned ? 'text-amber-600' : 'text-muted'}`}>
-                      <Pin className="w-3.5 h-3.5" />
-                    </button>
-                    <button type="button" onClick={() => togglePublish(it)} title={it.status === 'published' ? '下线为草稿' : '立即发布'} className="p-1.5 rounded-lg text-muted hover:text-emerald-600 hover:bg-emerald-500/10 cursor-pointer">
-                      {it.status === 'published' ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                    <button type="button" onClick={() => openEdit(it)} title="编辑" className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle cursor-pointer">
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button type="button" onClick={() => handleDelete(it)} title="删除" className="p-1.5 rounded-lg text-muted hover:text-red-600 hover:bg-red-500/10 cursor-pointer">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div className="mt-4 pt-4 border-t border-line flex items-center justify-between text-xs text-muted">
+            <span>
+              第 <b className="text-ink">{page}</b> / {totalPages} 页 · 共 {total} 篇
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-panel border border-line text-ink hover:bg-subtle disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                上一页
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-panel border border-line text-ink hover:bg-subtle disabled:opacity-40 cursor-pointer"
+              >
+                下一页
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
       </Card>
-
-      <Modal
-        open={modalOpen}
-        title={editingId ? '编辑社区 CMS 内容' : '发布社区动态内容'}
-        subtitle="发布状态为 published 时，访客在阿吉社区首页无需登录即可实时浏览"
-        onClose={() => setModalOpen(false)}
-        wide
-      >
-        <form onSubmit={handleSave} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-medium text-muted mb-1">内容标题 *</label>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="例如：ArgiAI 行业工作流实战分享会开放报名" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">所属板块</label>
-              <select value={module} onChange={(e) => setModule(e.target.value)} className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink">
-                {MODULE_OPTIONS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">内容类型</label>
-              <select value={kind} onChange={(e) => setKind(e.target.value)} className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink">
-                {KIND_OPTIONS.map((k) => <option key={k} value={k}>{k}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">发布状态</label>
-              <select value={status} onChange={(e) => setStatus(e.target.value as any)} className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink">
-                <option value="published">立即发布 (published)</option>
-                <option value="draft">保存草稿 (draft)</option>
-                <option value="archived">归档隐藏 (archived)</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-muted mb-1">卡片摘要（建议 30–80 字）</label>
-            <input value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="展示在首页动态卡片上的简短导语" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-muted mb-1">详细正文（支持多段文本）</label>
-            <textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder="填写完整活动详情、课程大纲或公告正文，访客点击卡片即可在弹窗中阅读" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">封面图 URL（可选，支持 /img/daily.jpg）</label>
-              <input value={coverUrl} onChange={(e) => setCoverUrl(e.target.value)} placeholder="/img/daily.jpg 或 https://..." className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">跳转外链 / 站内路由（可选）</label>
-              <input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="例如 /workbench/ 或 https://..." className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-muted mb-1">标签（逗号分隔）</label>
-              <input value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="AI Agent, 活动, 企业实战" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
-            </div>
-            <div className="flex items-center justify-between gap-2 pb-1">
-              <label className="inline-flex items-center gap-1.5 text-xs text-ink cursor-pointer">
-                <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} className="accent-brand" />
-                <span>首页置顶</span>
-              </label>
-              <input type="number" value={sortOrder} onChange={(e) => setSortOrder(Number(e.target.value) || 0)} title="排序权重（越大越靠前）" className="w-16 px-2 py-1 text-xs font-mono bg-panel border border-line rounded-lg text-ink" />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl text-xs border border-line text-muted cursor-pointer">取消</button>
-            <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer disabled:opacity-50">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {saving ? '保存中...' : '保存发布'}
-            </button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 };

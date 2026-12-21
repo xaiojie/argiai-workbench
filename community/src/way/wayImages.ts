@@ -136,9 +136,18 @@ const ASSIGN = new Map<string, string>();
   }
 })();
 
-/** 按条目取预分配封面图；未知条目（如临时组合）按类型实时兜底 */
+/** 按条目取封面图：优先展示 CMS 上传/配置的自定义封面图，其次回退本地静态图池 */
 export function imageOf(item: V2CatalogItem, _siblingIndex = 0): string {
   void _siblingIndex;
+  const custom = (item.cover || "").trim();
+  if (
+    custom &&
+    (custom.startsWith("/api/cms-media/") ||
+      custom.startsWith("/img/") ||
+      (!custom.includes("images.unsplash.com") && /^https?:\/\//i.test(custom)))
+  ) {
+    return custom;
+  }
   return ASSIGN.get(item.id) ?? img(resolveKey(item));
 }
 

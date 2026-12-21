@@ -11,11 +11,18 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
+from app.core.cms_catalog import (
+    CMS_MODULES_CATALOG,
+    VALID_CMS_MODULES,
+    sanitize_rich_html,
+    sync_community_catalog,
+)
 from app.core.container import Container
 from app.core.errors import err
 from app.core.model_catalog import (
@@ -171,13 +178,17 @@ class TenantModelProbeBody(BaseModel):
 class CreateCmsContentBody(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     module: str = "community"
+    section_route: str = ""
+    source_route: str = ""
     kind: str = "资讯"
     summary: str = ""
     body: str = ""
+    body_format: str = "html"
     cover_url: str = ""
     link_url: str = ""
     tags: list[str] = Field(default_factory=list)
     status: str = "published"
+    status_label: str = ""
     pinned: bool = False
     sort_order: int = 0
     author: str = ""
@@ -186,16 +197,24 @@ class CreateCmsContentBody(BaseModel):
 class UpdateCmsContentBody(BaseModel):
     title: str | None = None
     module: str | None = None
+    section_route: str | None = None
+    source_route: str | None = None
     kind: str | None = None
     summary: str | None = None
     body: str | None = None
+    body_format: str | None = None
     cover_url: str | None = None
     link_url: str | None = None
     tags: list[str] | None = None
     status: str | None = None
+    status_label: str | None = None
     pinned: bool | None = None
     sort_order: int | None = None
     author: str | None = None
+
+
+class SyncCmsCatalogBody(BaseModel):
+    restore_deleted: bool = False
 
 
 # -------------------- Helpers --------------------
@@ -1634,19 +1653,74 @@ def admin_probe_tenant_model(
     return {**result, "base_url": client.base_url}
 
 
-# -------------------- 11. 阿吉社区 CMS 动态内容管理 --------------------
+# -------------------- 11. 阿吉社区 CMS 全板块内容管理与富文本媒体上传 --------------------
+_CMS_MEDIA_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _detect_cms_image_ext(raw: bytes) -> str | None:
+    if len(raw) < 12:
+        return None
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 @router.get("/community/contents")
 def admin_list_cms_contents(
     module: str | None = None,
+    section_route: str | None = None,
     kind: str | None = None,
     status: str | None = None,
     q: str = "",
-    limit: int = 100,
+    limit: int = 50,
+    offset: int = 0,
+    lite: bool = True,
     _: Principal = Depends(require_perm("admin.access")),
     ctn: Container = Depends(get_container),
 ):
-    items = ctn.store.list_community_contents(module=module, kind=kind, status=status, q=q, limit=limit)
-    return {"items": items, "total": len(items)}
+    items = ctn.store.list_community_contents(
+        module=module,
+        section_route=section_route,
+        kind=kind,
+        status=status,
+        q=q,
+        limit=max(1, min(500, limit)),
+        offset=max(0, offset),
+        include_body=not lite,
+    )
+    total = ctn.store.count_community_contents(
+        module=module,
+        section_route=section_route,
+        kind=kind,
+        status=status,
+        q=q,
+    )
+    counts = ctn.store.cms_summary_counts()
+    return {
+        "items": items,
+        "total": total,
+        "counts_by_module": counts["by_module"],
+        "counts_by_status": counts["by_status"],
+        "modules_catalog": CMS_MODULES_CATALOG,
+    }
+
+
+@router.get("/community/contents/{cid}")
+def admin_get_cms_content(
+    cid: str,
+    _: Principal = Depends(require_perm("admin.access")),
+    ctn: Container = Depends(get_container),
+):
+    item = ctn.store.get_community_content(cid)
+    if not item or item.get("status") == "deleted":
+        raise err("NOT_FOUND", "内容不存在")
+    return {"item": item}
 
 
 @router.post("/community/contents")
@@ -1656,20 +1730,25 @@ def admin_create_cms_content(
     principal: Principal = Depends(require_perm("tenant.settings", "capability.manage", "tenant.manage")),
     ctn: Container = Depends(get_container),
 ):
-    if body.module not in ("community", "learning", "capabilities", "hardware", "creation"):
+    if body.module not in VALID_CMS_MODULES:
         raise err("CONFIG_INVALID", "板块仅支持 community / learning / capabilities / hardware / creation")
     if body.status not in ("published", "draft", "archived"):
         raise err("CONFIG_INVALID", "状态仅支持 published / draft / archived")
+    clean_body = sanitize_rich_html(body.body) if (body.body_format or "html") == "html" else body.body
     item = ctn.store.create_community_content(
         title=body.title,
         module=body.module,
+        section_route=body.section_route,
+        source_route=body.source_route,
         kind=body.kind,
         summary=body.summary,
-        body=body.body,
+        body=clean_body,
+        body_format=body.body_format or "html",
         cover_url=body.cover_url,
         link_url=body.link_url,
         tags=body.tags,
         status=body.status,
+        status_label=body.status_label,
         pinned=body.pinned,
         sort_order=body.sort_order,
         author=body.author or principal.display_name or principal.username,
@@ -1680,8 +1759,8 @@ def admin_create_cms_content(
         action="cms.create",
         target_type="cms",
         target_id=item["id"],
-        summary=f"发布社区 CMS 内容：{item['title']}（{item['status']}）",
-        detail={"module": item["module"], "kind": item["kind"], "status": item["status"]},
+        summary=f"发布社区 CMS 内容：{item['title']}（{item['module']} / {item['status']}）",
+        detail={"module": item["module"], "section_route": item["section_route"], "kind": item["kind"], "status": item["status"]},
         ip=get_client_ip(request),
     )
     return {"item": item}
@@ -1698,9 +1777,15 @@ def admin_update_cms_content(
     existing = ctn.store.get_community_content(cid)
     if not existing:
         raise err("NOT_FOUND", "内容不存在")
+    if body.module is not None and body.module not in VALID_CMS_MODULES:
+        raise err("CONFIG_INVALID", "板块仅支持 community / learning / capabilities / hardware / creation")
     if body.status is not None and body.status not in ("published", "draft", "archived"):
         raise err("CONFIG_INVALID", "状态仅支持 published / draft / archived")
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "body" in patch:
+        fmt = patch.get("body_format") or existing.get("body_format") or "html"
+        if fmt == "html":
+            patch["body"] = sanitize_rich_html(str(patch["body"]))
     updated = ctn.store.update_community_content(cid, patch)
     ctn.record_audit(
         principal,
@@ -1734,6 +1819,51 @@ def admin_delete_cms_content(
         ip=get_client_ip(request),
     )
     return {"id": cid, "deleted": True}
+
+
+@router.post("/community/sync-catalog")
+def admin_sync_cms_catalog(
+    body: SyncCmsCatalogBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("tenant.settings", "capability.manage", "tenant.manage")),
+    ctn: Container = Depends(get_container),
+):
+    """手动将全站 5 大板块存量文章同步到 MySQL（可选恢复此前删除的存量条目）。"""
+    res = sync_community_catalog(ctn.store, restore_deleted=body.restore_deleted)
+    ctn.store.set_setting("cms", "catalog_seeded_v1", True)
+    ctn.record_audit(
+        principal,
+        action="cms.sync_catalog",
+        target_type="cms",
+        target_id="catalog",
+        summary=f"同步全站板块存量文章（新增 {res['inserted']}，恢复 {res['restored']}，跳过 {res['skipped']}）",
+        detail=res,
+        ip=get_client_ip(request),
+    )
+    return {"ok": True, **res}
+
+
+@router.post("/community/media")
+async def admin_upload_cms_media(
+    file: UploadFile = File(...),
+    principal: Principal = Depends(require_perm("tenant.settings", "capability.manage", "tenant.manage")),
+    ctn: Container = Depends(get_container),
+):
+    """富文本编辑器插图与封面图上传（PNG/JPG/WebP/GIF，最大 8MB，返回公开可访问 URL）。"""
+    raw = await file.read(_CMS_MEDIA_MAX_BYTES + 1)
+    if not raw:
+        raise err("CONFIG_INVALID", "上传的图片文件为空")
+    if len(raw) > _CMS_MEDIA_MAX_BYTES:
+        raise err("CONFIG_INVALID", "单张图片大小不能超过 8MB")
+    ext = _detect_cms_image_ext(raw)
+    if not ext:
+        raise err("CONFIG_INVALID", "仅支持 PNG、JPG、WebP、GIF 格式图片")
+    fname = f"cms_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}.{ext}"
+    ctn.cms_media_dir.mkdir(parents=True, exist_ok=True)
+    target = (ctn.cms_media_dir / fname).resolve()
+    target.write_bytes(raw)
+    url = f"/api/cms-media/{fname}"
+    return {"url": url, "filename": fname, "size": len(raw)}
 
 
 # ==============================================================================

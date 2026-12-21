@@ -11,6 +11,8 @@ import {
   type DailyArticle,
   type DailySection,
 } from "../data/dailyData";
+import { EMPTY_CMS_SNAPSHOT, toRenderableHtml, type CmsSnapshot } from "./cmsCatalog";
+import { fetchCmsContentByRoute, type PublicCmsItem } from "./workbenchBridge";
 
 /* ============================================================
    阿吉观察（v8.19）：单篇文章页 + 往期期次页
@@ -74,10 +76,33 @@ function ArticleRow({
 }
 
 /* ---------------- 单篇文章页 ---------------- */
-export function DailyEntryPage({ id, onNavigate }: { id: string; onNavigate: Nav }) {
+export function DailyEntryPage({
+  id,
+  onNavigate,
+  cms = EMPTY_CMS_SNAPSHOT,
+}: {
+  id: string;
+  onNavigate: Nav;
+  cms?: CmsSnapshot;
+}) {
   const [faved, setFaved] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
+  const [cmsOverride, setCmsOverride] = React.useState<PublicCmsItem | null>(null);
+  const route = entryRoute(id);
+  const cmsMeta = cms.bySourceRoute.get(route);
   const a = articleById(id);
+
+  React.useEffect(() => {
+    let alive = true;
+    setCmsOverride(null);
+    if (!cmsMeta?.cms_edited) return;
+    fetchCmsContentByRoute(route).then((res) => {
+      if (alive && res) setCmsOverride(res);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [route, cmsMeta?.cms_edited]);
 
   React.useEffect(() => {
     if (!copied) return;
@@ -85,7 +110,7 @@ export function DailyEntryPage({ id, onNavigate }: { id: string; onNavigate: Nav
     return () => window.clearTimeout(t);
   }, [copied]);
 
-  if (!a) return <DailyEntryNotFound onNavigate={onNavigate} />;
+  if (!a || cms.hiddenRoutes.has(route)) return <DailyEntryNotFound onNavigate={onNavigate} />;
 
   const related = articlesOfSection(a.section)
     .filter((x) => x.id !== a.id)
@@ -134,26 +159,43 @@ export function DailyEntryPage({ id, onNavigate }: { id: string; onNavigate: Nav
             <span className={`col-badge ${BADGE_CLS[a.section]}`}>{SECTION_LABEL[a.section]}</span>
             <span>第 {a.issueNo} 期 · {fmtDate(a.date)} 08:00 发布</span>
           </div>
-          <h1 className="entry-title">{a.title}</h1>
+          <h1 className="entry-title">{cmsOverride?.title || cmsMeta?.title || a.title}</h1>
           <div className="article-info">
-            <span>阿吉编辑部</span>
+            <span>{cmsOverride?.author || cmsMeta?.author || "阿吉编辑部"}</span>
             <span className="sep">·</span>
             <span>编辑 {a.editor}</span>
             <span className="sep">·</span>
             <span>{a.minutes} 分钟</span>
           </div>
 
-          {/* v8.40：文章页配图——全站内容页统一有图，栏目图与首页观察卡一致 */}
-          <img className="entry-cover" src={SECTION_IMG[a.section]} alt="" loading="eager" />
+          {/* v8.40：文章页配图——全站内容页统一有图，优先采用后台 CMS 封面 */}
+          <img
+            className="entry-cover"
+            src={
+              cmsOverride?.cover_url ||
+              (cmsMeta?.cover_url && !cmsMeta.cover_url.includes("images.unsplash.com")
+                ? cmsMeta.cover_url
+                : SECTION_IMG[a.section])
+            }
+            alt=""
+            loading="eager"
+          />
 
-          <p className="article-lede">{a.lead}</p>
+          <p className="article-lede">{cmsOverride?.summary || cmsMeta?.summary || a.lead}</p>
 
-          <div className="article-body">
-            {a.paras.map((p, i) => (
-              <p key={i}>{p}</p>
-            ))}
-            {a.closing ? <p>{a.closing}</p> : null}
-          </div>
+          {cmsOverride?.body ? (
+            <div
+              className="article-body argi-richtext"
+              dangerouslySetInnerHTML={{ __html: toRenderableHtml(cmsOverride.body, cmsOverride.body_format) }}
+            />
+          ) : (
+            <div className="article-body">
+              {a.paras.map((p, i) => (
+                <p key={i}>{p}</p>
+              ))}
+              {a.closing ? <p>{a.closing}</p> : null}
+            </div>
+          )}
 
           <div className="article-src">
             来源：{a.source} · 已保留署名

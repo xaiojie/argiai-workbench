@@ -8,6 +8,7 @@ import {
 import { ItemCard, type Nav } from "./WayBits";
 import { MODULE_LABEL, normalize } from "./wayLang";
 import { SECTION_LABEL, articlesOfSection } from "../data/dailyData";
+import { cmsItemToCatalogItem, EMPTY_CMS_SNAPSHOT, overlayStaticItem, type CmsSnapshot } from "./cmsCatalog";
 
 /**
  * 全站搜索结果页（v8.18，修复审计 G01）：
@@ -46,28 +47,42 @@ const matches = (it: V2CatalogItem, key: string) => {
   return hay.includes(key);
 };
 
-export function WaySearchPage({ onNavigate }: { onNavigate: Nav }) {
+export function WaySearchPage({
+  onNavigate,
+  cms = EMPTY_CMS_SNAPSHOT,
+}: {
+  onNavigate: Nav;
+  cms?: CmsSnapshot;
+}) {
   const rawQ = new URLSearchParams(window.location.search).get("q") ?? "";
   const [q, setQ] = React.useState(rawQ);
   const key = normalize(rawQ).toLowerCase();
 
   const results = React.useMemo<Bucket[]>(() => {
     if (!key) return [];
-    const pool = allItems().filter((it) => matches(it, key));
+    const mergedBase = allItems()
+      .map((it) => overlayStaticItem(it, cms))
+      .filter((x): x is V2CatalogItem => Boolean(x));
+    const customList = cms.customItems.map(cmsItemToCatalogItem);
+    const pool = [...customList, ...mergedBase].filter((it) => matches(it, key));
     const order: V2Module[] = ["community", "learning", "capabilities", "creation", "hardware"];
     return order
       .map((m) => ({ module: m, items: pool.filter((it) => moduleOfItem(it) === m) }))
       .filter((b) => b.items.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, cms]);
 
-  /* 条目 → 模块的可靠判定：用路由前缀，避免依赖 page.module 的重复登记 */
+  /* 条目 → 模块的可靠判定：优先数据归属，其次路由前缀 */
   function moduleOfItem(it: V2CatalogItem): V2Module {
     const r = it.route ?? "";
     if (r.startsWith("/learning")) return "learning";
     if (r.startsWith("/capabilities")) return "capabilities";
     if (r.startsWith("/creation")) return "creation";
     if (r.startsWith("/hardware")) return "hardware";
+    if (r.startsWith("/article/")) {
+      const m = cms.byId.get(it.id)?.module as V2Module | undefined;
+      if (m) return m;
+    }
     return "community";
   }
 

@@ -131,16 +131,24 @@ def test_multitenant_isolation_and_rbac_enforcement(client: TestClient, auth_hea
 
 
 def test_cms_tenant_model_override_and_token_analytics(client: TestClient, auth_headers: dict[str, str]):
-    # 1. Community CMS: publish + draft -> public unauthenticated endpoint returns ONLY published
+    # 1. Community CMS: 5-module catalog auto-seeded + rich text sanitize + media upload + publish/draft/delete hiding
+    admin_list = client.get("/api/admin/community/contents?limit=10", headers=auth_headers)
+    assert admin_list.status_code == 200, admin_list.text
+    counts_by_module = admin_list.json()["counts_by_module"]
+    for mod in ("community", "learning", "capabilities", "hardware", "creation"):
+        assert counts_by_module.get(mod, 0) > 0, f"missing seeded module: {mod}"
+
     pub = client.post(
         "/api/admin/community/contents",
         headers=auth_headers,
         json={
             "title": "ArgiAI 2.0 正式接入 MySQL 8.4 与多租户后台",
-            "module": "community",
-            "kind": "公告",
+            "module": "learning",
+            "section_route": "/learning/courses",
+            "kind": "课程",
             "summary": "全站现已支持多租户隔离与动态 CMS 发布",
-            "body": "正文内容测试",
+            "body": "<h2>富文本测试</h2><p>正文内容测试</p><script>alert(1)</script><img src=\"/api/cms-media/demo.png\" onerror=\"alert(2)\">",
+            "body_format": "html",
             "tags": ["发布", "架构"],
             "status": "published",
             "pinned": True,
@@ -148,21 +156,50 @@ def test_cms_tenant_model_override_and_token_analytics(client: TestClient, auth_
     )
     assert pub.status_code == 200, pub.text
     cid = pub.json()["item"]["id"]
+    assert "<script>" not in pub.json()["item"]["body"]
+    assert "onerror=" not in pub.json()["item"]["body"]
+    assert "<h2>富文本测试</h2>" in pub.json()["item"]["body"]
 
     draft = client.post(
         "/api/admin/community/contents",
         headers=auth_headers,
-        json={"title": "草稿测试文章", "status": "draft"},
+        json={"title": "草稿测试文章", "module": "hardware", "status": "draft"},
     )
     assert draft.status_code == 200
+    draft_id = draft.json()["item"]["id"]
 
-    # Public guest (no Authorization header) sees ONLY published CMS item
-    guest_list = client.get("/api/community/contents")
+    # Public guest (no Authorization header) sees published pinned item first, never sees draft
+    guest_list = client.get("/api/community/contents?limit=500&lite=1&include_hidden=1")
     assert guest_list.status_code == 200
-    assert guest_list.json()["total"] == 1
-    assert guest_list.json()["items"][0]["id"] == cid
+    guest_items = guest_list.json()["items"]
+    assert guest_items[0]["id"] == cid
+    assert all(it["id"] != draft_id for it in guest_items)
     assert client.get(f"/api/community/contents/{cid}").status_code == 200
-    assert client.get(f"/api/community/contents/{draft.json()['item']['id']}").status_code == 404
+    assert client.get(f"/api/community/contents/{draft_id}").status_code == 404
+
+    # Soft-deleting a seeded catalog item hides its source_route from public visitors
+    seeded_learning = client.get("/api/admin/community/contents?module=learning&limit=5", headers=auth_headers).json()["items"]
+    seeded_item = next(it for it in seeded_learning if it.get("source_route"))
+    del_res = client.delete(f"/api/admin/community/contents/{seeded_item['id']}", headers=auth_headers)
+    assert del_res.status_code == 200
+    hidden_after = client.get("/api/community/contents?limit=10&include_hidden=1").json()["hidden_routes"]
+    assert seeded_item["source_route"] in hidden_after
+
+    # Rich-text CMS media upload (valid 1x1 PNG) + public unauthenticated read
+    png_1x1 = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
+        b"\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    up = client.post(
+        "/api/admin/community/media",
+        headers=auth_headers,
+        files={"file": ("cover.png", png_1x1, "image/png")},
+    )
+    assert up.status_code == 200, up.text
+    media_url = up.json()["url"]
+    assert media_url.startswith("/api/cms-media/")
+    media_get = client.get(media_url)
+    assert media_get.status_code == 200 and media_get.headers["content-type"] == "image/png"
 
     # 2. Tenant-level independent model channel override
     t_res = client.post(

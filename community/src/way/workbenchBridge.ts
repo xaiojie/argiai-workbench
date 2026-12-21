@@ -88,17 +88,24 @@ export const EMPTY_AUTH: AuthState = {
 export interface PublicCmsItem {
   id: string;
   module: string;
+  section_route?: string;
+  source_route?: string;
   kind: string;
   title: string;
   summary: string;
-  body: string;
+  body?: string;
+  body_format?: string;
   cover_url: string;
   link_url: string;
   tags: string[];
+  status_label?: string;
   pinned: boolean;
+  sort_order?: number;
   author: string;
   created_at: string;
   updated_at: string;
+  cms_edited?: boolean;
+  has_body?: boolean;
 }
 
 export async function fetchPublicCmsContents(limit = 12): Promise<PublicCmsItem[]> {
@@ -109,6 +116,43 @@ export async function fetchPublicCmsContents(limit = 12): Promise<PublicCmsItem[
     return Array.isArray(data?.items) ? data.items : [];
   } catch {
     return [];
+  }
+}
+
+export async function fetchCmsCatalogSnapshot(): Promise<{
+  items: PublicCmsItem[];
+  hidden_routes: string[];
+}> {
+  try {
+    const resp = await fetch("/api/community/contents?limit=600&lite=1&include_hidden=1");
+    if (!resp.ok) return { items: [], hidden_routes: [] };
+    const data = await resp.json();
+    return {
+      items: Array.isArray(data?.items) ? data.items : [],
+      hidden_routes: Array.isArray(data?.hidden_routes) ? data.hidden_routes : [],
+    };
+  } catch {
+    return { items: [], hidden_routes: [] };
+  }
+}
+
+export async function fetchCmsContentById(id: string): Promise<PublicCmsItem | null> {
+  try {
+    const resp = await fetch(`/api/community/contents/${encodeURIComponent(id)}`);
+    if (!resp.ok) return null;
+    return (await resp.json()) as PublicCmsItem;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCmsContentByRoute(route: string): Promise<PublicCmsItem | null> {
+  try {
+    const resp = await fetch(`/api/community/contents/by-route?route=${encodeURIComponent(route)}`);
+    if (!resp.ok) return null;
+    return (await resp.json()) as PublicCmsItem;
+  } catch {
+    return null;
   }
 }
 

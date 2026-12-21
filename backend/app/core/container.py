@@ -13,6 +13,7 @@ from app.adapters.mcp_adapter import McpManager
 from app.adapters.openai_client import OpenAICompatClient, mask_key
 from app.adapters.skill_adapter import SkillAdapter
 from app.adapters.sqlite_memory import MemoryAdapter
+from app.core.cms_catalog import sync_community_catalog
 from app.core.config import Config
 from app.core.model_catalog import (
     PROVIDER_PRESETS,
@@ -66,6 +67,8 @@ class Container:
         hermes_data = self.config.path("hermes_data", "var/hermes")
         self.avatars_dir = (hermes_data.parent / "avatars").resolve()
         self.avatars_dir.mkdir(parents=True, exist_ok=True)
+        self.cms_media_dir = (hermes_data.parent / "cms_media").resolve()
+        self.cms_media_dir.mkdir(parents=True, exist_ok=True)
         self.hermes = HermesBridge(
             data_dir=hermes_data,
             endpoint=str(self.config.get("hermes.endpoint", "http://127.0.0.1:8642")),
@@ -87,6 +90,19 @@ class Container:
         )
         self.runs = RunManager(self)
         self._ensure_default_provider_seeded()
+        self._ensure_community_catalog_seeded()
+
+    def _ensure_community_catalog_seeded(self) -> None:
+        """首次启动自动将 5 大社区板块存量文章同步到 community_contents（幂等、不覆盖管理员编辑）。"""
+        try:
+            saved = self.store.get_settings("cms")
+            if saved.get("catalog_seeded_v1"):
+                return
+            res = sync_community_catalog(self.store, restore_deleted=False)
+            if res.get("total_seed", 0) > 0:
+                self.store.set_setting("cms", "catalog_seeded_v1", True)
+        except Exception:
+            pass
 
     # ---------------- 内网无 Key 代理配置 ----------------
     def hermes_proxy_url(self) -> str:

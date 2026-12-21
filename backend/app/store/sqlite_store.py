@@ -242,14 +242,18 @@ CREATE TABLE IF NOT EXISTS community_contents (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL DEFAULT '*',
   module TEXT NOT NULL DEFAULT 'community',
+  section_route TEXT NOT NULL DEFAULT '',
+  source_route TEXT NOT NULL DEFAULT '',
   kind TEXT NOT NULL DEFAULT '资讯',
   title TEXT NOT NULL,
   summary TEXT DEFAULT '',
   body TEXT DEFAULT '',
+  body_format TEXT NOT NULL DEFAULT 'html',
   cover_url TEXT DEFAULT '',
   link_url TEXT DEFAULT '',
   tags_json TEXT DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'published',
+  status_label TEXT NOT NULL DEFAULT '',
   pinned INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   author TEXT DEFAULT '阿吉社区',
@@ -577,20 +581,25 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       id VARCHAR(64) PRIMARY KEY,
       tenant_id VARCHAR(64) NOT NULL DEFAULT '*',
       module VARCHAR(32) NOT NULL DEFAULT 'community',
+      section_route VARCHAR(128) NOT NULL DEFAULT '',
+      source_route VARCHAR(255) NOT NULL DEFAULT '',
       kind VARCHAR(32) NOT NULL DEFAULT '资讯',
       title VARCHAR(255) NOT NULL,
       summary TEXT,
       body LONGTEXT,
+      body_format VARCHAR(16) NOT NULL DEFAULT 'html',
       cover_url VARCHAR(512) NOT NULL DEFAULT '',
       link_url VARCHAR(512) NOT NULL DEFAULT '',
       tags_json TEXT,
       status VARCHAR(24) NOT NULL DEFAULT 'published',
+      status_label VARCHAR(64) NOT NULL DEFAULT '',
       pinned TINYINT NOT NULL DEFAULT 0,
       sort_order INT NOT NULL DEFAULT 0,
       author VARCHAR(128) NOT NULL DEFAULT '阿吉社区',
       created_at VARCHAR(40) NOT NULL,
       updated_at VARCHAR(40) NOT NULL,
-      KEY idx_cms_status_mod (status, module, pinned, sort_order)
+      KEY idx_cms_status_mod (status, module, pinned, sort_order),
+      KEY idx_cms_source_route (source_route(191))
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
     """
@@ -703,6 +712,10 @@ _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("revoked_tokens", "username", "VARCHAR(128) NOT NULL DEFAULT ''"),
     ("revoked_tokens", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
     ("revoked_tokens", "reason", "VARCHAR(128) NOT NULL DEFAULT 'logout'"),
+    ("community_contents", "section_route", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("community_contents", "source_route", "VARCHAR(255) NOT NULL DEFAULT ''"),
+    ("community_contents", "body_format", "VARCHAR(16) NOT NULL DEFAULT 'html'"),
+    ("community_contents", "status_label", "VARCHAR(64) NOT NULL DEFAULT ''"),
 ]
 
 
@@ -2220,46 +2233,158 @@ class SqliteStore:
             tags = []
         d["tags"] = [str(t) for t in tags] if isinstance(tags, list) else []
         d["pinned"] = bool(d.get("pinned"))
+        d["section_route"] = d.get("section_route") or ""
+        d["source_route"] = d.get("source_route") or ""
+        d["body_format"] = d.get("body_format") or "html"
+        d["status_label"] = d.get("status_label") or ""
         d["summary"] = d.get("summary") or ""
         d["body"] = d.get("body") or ""
         d["cover_url"] = d.get("cover_url") or ""
         d["link_url"] = d.get("link_url") or ""
         d["author"] = d.get("author") or "阿吉社区"
+        d["cms_edited"] = (not d["source_route"]) or (str(d.get("updated_at") or "") != str(d.get("created_at") or ""))
         return d
 
     def list_community_contents(
         self,
         *,
         module: str | None = None,
+        section_route: str | None = None,
         kind: str | None = None,
         status: str | None = None,
         q: str = "",
         limit: int = 100,
+        offset: int = 0,
+        include_body: bool = True,
+        exclude_deleted: bool = True,
     ) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM community_contents WHERE 1=1"
+        cols = (
+            "*"
+            if include_body
+            else "id, tenant_id, module, section_route, source_route, kind, title, summary, "
+                 "body_format, cover_url, link_url, tags_json, status, status_label, pinned, "
+                 "sort_order, author, created_at, updated_at, (CASE WHEN LENGTH(COALESCE(body, '')) > 0 THEN 1 ELSE 0 END) AS has_body"
+        )
+        sql = f"SELECT {cols} FROM community_contents WHERE 1=1"
         args: list[Any] = []
         if module:
             sql += " AND module=?"
             args.append(module)
+        if section_route:
+            sql += " AND section_route=?"
+            args.append(section_route)
         if kind:
             sql += " AND kind=?"
             args.append(kind)
         if status:
             sql += " AND status=?"
             args.append(status)
+        elif exclude_deleted:
+            sql += " AND status!='deleted'"
         if q.strip():
-            sql += " AND (title LIKE ? OR summary LIKE ? OR author LIKE ?)"
+            sql += " AND (title LIKE ? OR summary LIKE ? OR author LIKE ? OR tags_json LIKE ?)"
             pat = f"%{q.strip()}%"
-            args.extend([pat, pat, pat])
-        sql += " ORDER BY pinned DESC, sort_order DESC, created_at DESC LIMIT ?"
-        args.append(max(1, min(300, limit)))
+            args.extend([pat, pat, pat, pat])
+        sql += " ORDER BY pinned DESC, sort_order DESC, created_at DESC LIMIT ? OFFSET ?"
+        args.extend([max(1, min(600, limit)), max(0, int(offset))])
         with self._conn() as conn:
             rows = self._fetchall(conn, sql, args)
-        return [c for c in (self._decode_cms(r) for r in rows) if c]
+        out = []
+        for r in rows:
+            item = self._decode_cms(r)
+            if item:
+                if not include_body:
+                    item["has_body"] = bool(r.get("has_body")) if isinstance(r, dict) else bool(r["has_body"])
+                out.append(item)
+        return out
+
+    def count_community_contents(
+        self,
+        *,
+        module: str | None = None,
+        section_route: str | None = None,
+        kind: str | None = None,
+        status: str | None = None,
+        q: str = "",
+        exclude_deleted: bool = True,
+    ) -> int:
+        sql = "SELECT COUNT(*) AS c FROM community_contents WHERE 1=1"
+        args: list[Any] = []
+        if module:
+            sql += " AND module=?"
+            args.append(module)
+        if section_route:
+            sql += " AND section_route=?"
+            args.append(section_route)
+        if kind:
+            sql += " AND kind=?"
+            args.append(kind)
+        if status:
+            sql += " AND status=?"
+            args.append(status)
+        elif exclude_deleted:
+            sql += " AND status!='deleted'"
+        if q.strip():
+            sql += " AND (title LIKE ? OR summary LIKE ? OR author LIKE ? OR tags_json LIKE ?)"
+            pat = f"%{q.strip()}%"
+            args.extend([pat, pat, pat, pat])
+        with self._conn() as conn:
+            r = self._fetchone(conn, sql, args)
+        return int((r or {}).get("c") or 0)
+
+    def cms_summary_counts(self) -> dict[str, dict[str, int]]:
+        by_module: dict[str, int] = {}
+        by_status: dict[str, int] = {}
+        with self._conn() as conn:
+            m_rows = self._fetchall(
+                conn,
+                "SELECT module, COUNT(*) AS c FROM community_contents WHERE status!='deleted' GROUP BY module",
+            )
+            s_rows = self._fetchall(
+                conn,
+                "SELECT status, COUNT(*) AS c FROM community_contents WHERE status!='deleted' GROUP BY status",
+            )
+        for r in m_rows:
+            d = _row(r) or {}
+            by_module[str(d.get("module") or "community")] = int(d.get("c") or 0)
+        for r in s_rows:
+            d = _row(r) or {}
+            by_status[str(d.get("status") or "published")] = int(d.get("c") or 0)
+        return {"by_module": by_module, "by_status": by_status}
+
+    def map_community_source_routes(self) -> dict[str, dict[str, str]]:
+        with self._conn() as conn:
+            rows = self._fetchall(
+                conn,
+                "SELECT id, source_route, status FROM community_contents WHERE source_route!=''",
+            )
+        out: dict[str, dict[str, str]] = {}
+        for r in rows:
+            d = _row(r) or {}
+            sr = str(d.get("source_route") or "").strip()
+            if sr:
+                out[sr] = {"id": str(d.get("id") or ""), "status": str(d.get("status") or "")}
+        return out
+
+    def list_hidden_community_source_routes(self) -> list[str]:
+        with self._conn() as conn:
+            rows = self._fetchall(
+                conn,
+                "SELECT source_route FROM community_contents WHERE source_route!='' AND status!='published'",
+            )
+        return [str((_row(r) or {}).get("source_route") or "") for r in rows if (_row(r) or {}).get("source_route")]
 
     def get_community_content(self, cid: str) -> dict[str, Any] | None:
         with self._conn() as conn:
             r = self._fetchone(conn, "SELECT * FROM community_contents WHERE id=?", (cid,))
+        return self._decode_cms(r)
+
+    def get_community_content_by_source_route(self, source_route: str) -> dict[str, Any] | None:
+        sr = (source_route or "").strip()
+        if not sr:
+            return None
+        with self._conn() as conn:
+            r = self._fetchone(conn, "SELECT * FROM community_contents WHERE source_route=? LIMIT 1", (sr,))
         return self._decode_cms(r)
 
     def create_community_content(
@@ -2267,13 +2392,17 @@ class SqliteStore:
         *,
         title: str,
         module: str = "community",
+        section_route: str = "",
+        source_route: str = "",
         kind: str = "资讯",
         summary: str = "",
         body: str = "",
+        body_format: str = "html",
         cover_url: str = "",
         link_url: str = "",
         tags: list[str] | None = None,
         status: str = "published",
+        status_label: str = "",
         pinned: bool = False,
         sort_order: int = 0,
         author: str = "阿吉社区",
@@ -2284,21 +2413,26 @@ class SqliteStore:
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO community_contents(id, tenant_id, module, kind, title, summary, body, cover_url, link_url, "
-                "tags_json, status, pinned, sort_order, author, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO community_contents(id, tenant_id, module, section_route, source_route, kind, title, summary, "
+                "body, body_format, cover_url, link_url, tags_json, status, status_label, pinned, sort_order, author, "
+                "created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     cid,
                     tenant_id or "*",
                     module.strip() or "community",
+                    section_route.strip(),
+                    source_route.strip(),
                     kind.strip() or "资讯",
                     title.strip(),
                     summary.strip(),
                     body,
+                    (body_format or "html").strip() or "html",
                     cover_url.strip(),
                     link_url.strip(),
                     json.dumps([str(t).strip() for t in (tags or []) if str(t).strip()], ensure_ascii=False),
                     status,
+                    status_label.strip(),
                     1 if pinned else 0,
                     int(sort_order),
                     author.strip() or "阿吉社区",
@@ -2312,7 +2446,21 @@ class SqliteStore:
 
     def update_community_content(self, cid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
         cols: dict[str, Any] = {}
-        for k in ("module", "kind", "title", "summary", "body", "cover_url", "link_url", "status", "author"):
+        for k in (
+            "module",
+            "section_route",
+            "source_route",
+            "kind",
+            "title",
+            "summary",
+            "body",
+            "body_format",
+            "cover_url",
+            "link_url",
+            "status",
+            "status_label",
+            "author",
+        ):
             if k in patch and patch[k] is not None:
                 cols[k] = str(patch[k]).strip() if k != "body" else str(patch[k])
         if "pinned" in patch and patch["pinned"] is not None:
@@ -2330,7 +2478,14 @@ class SqliteStore:
                 cur.close()
         return self.get_community_content(cid)
 
-    def delete_community_content(self, cid: str) -> bool:
+    def delete_community_content(self, cid: str, *, hard: bool = False) -> bool:
+        existing = self.get_community_content(cid)
+        if not existing:
+            return False
+        # 存量同步条目默认软删除（status='deleted'），确保前台立即隐藏且重启不会自动复活
+        if existing.get("source_route") and not hard:
+            self.update_community_content(cid, {"status": "deleted"})
+            return True
         with self._lock, self._conn() as conn:
             cur = self._exec(conn, "DELETE FROM community_contents WHERE id=?", (cid,))
             affected = cur.rowcount
