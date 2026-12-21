@@ -1,7 +1,19 @@
 export interface AuthMe {
   authenticated: boolean;
   subject: string;
+  display_name?: string;
+  avatar_color?: string;
+  role_title?: string;
   auth_enabled: boolean;
+}
+
+export interface UserProfile {
+  account: string;
+  display_name: string;
+  role_title: string;
+  bio: string;
+  avatar_color: string;
+  preferences?: Record<string, any>;
 }
 
 export interface HealthSummary {

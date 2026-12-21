@@ -28,11 +28,13 @@ class Container:
         self.store = SqliteStore(self.config.path("db", "var/argiai.db"))
         self.receipts = Receipts(self.store)
 
+        saved_auth = self.store.get_settings("auth")
         self.auth = AuthService(
             secret=str(self.config.get("auth.secret", "change-me")),
             username=str(self.config.get("auth.username", "owner")),
             password=str(self.config.get("auth.password", "argiai-local")),
             ttl_hours=int(self.config.get("auth.token_ttl_hours", 24) or 24),
+            password_hash=str(saved_auth.get("password_hash") or ""),
         )
 
         self.policy = ThinPolicy(
@@ -71,6 +73,19 @@ class Container:
             default_timeout_s=int(self.config.get("executor.approval_timeout_s", 300) or 300),
         )
         self.runs = RunManager(self)
+
+    # ---------------- 统一用户档案 ----------------
+    def user_profile(self, subject: str | None = None) -> dict[str, Any]:
+        sub = (subject or self.auth.username or "owner").strip()
+        saved = self.store.get_settings("user_profile")
+        return {
+            "account": sub,
+            "display_name": str(saved.get("display_name") or ("阿吉管理员" if sub == "owner" else sub)),
+            "role_title": str(saved.get("role_title") or "ArgiAI 工作台成员"),
+            "bio": str(saved.get("bio") or "正在使用 ArgiAI 智能工作台与阿吉社区"),
+            "avatar_color": str(saved.get("avatar_color") or "#7C3AED"),
+            "preferences": saved.get("preferences") if isinstance(saved.get("preferences"), dict) else {},
+        }
 
     # ---------------- 模型与中转站配置 ----------------
     def provider_presets(self) -> list[dict[str, Any]]:

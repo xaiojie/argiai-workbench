@@ -15,8 +15,21 @@
 | `GET` | `/health` | 否 | 全量健康汇总（DB、文件沙箱、Hermes 网关延迟、默认模型、Skills/MCP 计数、运行统计） |
 | `GET` | `/api/info` | 是 | 运行环境摘要、默认引擎与治理模式（`thin-policy`） |
 | `POST` | `/api/auth/login` | 否 | 登录签发 HMAC-SHA256 Token；入参 `{"account"|"username", "password"}` |
-| `GET` | `/api/auth/me` | 是 | 查询当前登录态与用户名（工作台与阿吉社区同源共享） |
+| `GET` | `/api/auth/me` | 是 | 查询当前登录态、账号、显示昵称、头像主题色与头衔（工作台与阿吉社区同源共享） |
 | `POST` | `/api/auth/logout` | 是 | 立即吊销当前 Token |
+| `POST` | `/api/auth/password` | 是 | 校验当前密码并修改登录密码（PBKDF2-SHA256 哈希持久化） |
+
+---
+
+## 一之二、统一个人中心与全栈联动（`profile`）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/profile` | 获取当前用户真实档案（昵称/头衔/简介/头像色）+ 工作台实时统计（对话/任务/记忆/文件/待审批）+ 最近会话/任务/记忆 + 社区真实收藏与报名 |
+| `PATCH` | `/api/profile` | 修改用户昵称、头衔、简介、头像配色与偏好（实时同步至阿吉社区与工作台） |
+| `POST` | `/api/profile/bookmarks/toggle` | 收藏/取消收藏社区内容并持久化至 SQLite |
+| `POST` | `/api/profile/enrollments` | 记录社区活动/课程报名至 SQLite |
+| `DELETE` | `/api/profile/enrollments?route=` | 移除对应报名记录 |
 
 ---
 

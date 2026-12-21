@@ -10,11 +10,20 @@ import { BrainView } from './components/BrainView';
 import { SettingsView } from './components/SettingsView';
 import { BrandMark } from './components/BrandMark';
 
+function readInitialTab(): NavTab {
+  const t = new URLSearchParams(window.location.search).get('tab');
+  if (t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat') return t;
+  return 'chat';
+}
+
 export const App: React.FC = () => {
   const [authChecked, setAuthChecked] = useState(false);
   const [subject, setSubject] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [avatarColor, setAvatarColor] = useState('#7C3AED');
+  const [roleTitle, setRoleTitle] = useState('ArgiAI 工作台成员');
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [activeTab, setActiveTab] = useState<NavTab>('chat');
+  const [activeTab, setActiveTab] = useState<NavTab>(readInitialTab);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(
     () => (localStorage.getItem('argiai_theme') || localStorage.getItem('way-theme')) === 'dark',
@@ -37,7 +46,6 @@ export const App: React.FC = () => {
     localStorage.setItem('way-theme', val);
   }, [dark]);
 
-  // 全局 401 监听：token 过期或被吊销时平滑回到登录页
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setSubject('');
@@ -45,6 +53,19 @@ export const App: React.FC = () => {
     });
     return () => setUnauthorizedHandler(null);
   }, []);
+
+  const refreshProfileIdentity = async () => {
+    try {
+      const me = await api.me();
+      if (me.authenticated) {
+        setDisplayName(me.display_name || me.subject);
+        setAvatarColor(me.avatar_color || '#7C3AED');
+        setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   const refreshHealth = async () => {
     try {
@@ -96,8 +117,13 @@ export const App: React.FC = () => {
     setSessionExpired(false);
     setSubject(sub);
     setAuthChecked(true);
-    await Promise.all([refreshHealth(), refreshSessions(true, requestedSession), refreshApprovalsCount()]);
-    if (requestedSession || params.has('ask') || params.has('next')) {
+    await Promise.all([
+      refreshProfileIdentity(),
+      refreshHealth(),
+      refreshSessions(true, requestedSession),
+      refreshApprovalsCount(),
+    ]);
+    if (requestedSession || params.has('ask') || params.has('next') || params.has('tab')) {
       try {
         window.history.replaceState({}, '', window.location.pathname);
       } catch {
@@ -111,6 +137,9 @@ export const App: React.FC = () => {
       try {
         const me = await api.me();
         if (me.authenticated) {
+          setDisplayName(me.display_name || me.subject);
+          setAvatarColor(me.avatar_color || '#7C3AED');
+          setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
           await bootstrapAuthed(me.subject);
           return;
         }
@@ -134,6 +163,13 @@ export const App: React.FC = () => {
     await refreshSessions();
     setActiveSessionId(created.id);
     setActiveTab('chat');
+  };
+
+  const handleRenameSession = async (id: string, title: string) => {
+    const clean = title.trim();
+    if (!clean) return;
+    await api.updateSession(id, { title: clean });
+    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title: clean } : s)));
   };
 
   const handleDeleteSession = async (id: string) => {
@@ -183,10 +219,15 @@ export const App: React.FC = () => {
         activeSessionId={activeSessionId}
         onSelectSession={setActiveSessionId}
         onCreateSession={handleCreateSession}
+        onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         health={health}
         pendingApprovals={pendingApprovals}
         subject={subject}
+        displayName={displayName || subject}
+        avatarColor={avatarColor}
+        roleTitle={roleTitle}
+        onProfileUpdated={refreshProfileIdentity}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
         onLogout={handleLogout}
@@ -204,7 +245,9 @@ export const App: React.FC = () => {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <BrandMark height={18} />
+          <a href="/" title="返回阿吉社区首页">
+            <BrandMark height={18} />
+          </a>
           <div className="w-8" />
         </div>
 

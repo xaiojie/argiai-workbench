@@ -23,14 +23,50 @@ WHITELIST = frozenset({
 })
 
 
+def hash_password(password: str, salt: bytes | None = None) -> str:
+    s = salt or os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), s, 120_000)
+    return f"pbkdf2_sha256${base64.b64encode(s).decode('ascii')}${base64.b64encode(dk).decode('ascii')}"
+
+
+def verify_password_hash(password: str, encoded: str) -> bool:
+    try:
+        scheme, salt_b64, dk_b64 = encoded.split("$", 2)
+        if scheme != "pbkdf2_sha256":
+            return False
+        s = base64.b64decode(salt_b64)
+        expected = base64.b64decode(dk_b64)
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), s, 120_000)
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
 class AuthService:
-    def __init__(self, secret: str, username: str, password: str, ttl_hours: int = 24):
+    def __init__(
+        self,
+        secret: str,
+        username: str,
+        password: str,
+        ttl_hours: int = 24,
+        password_hash: str = "",
+    ):
         self._secret = secret.encode("utf-8")
         self.username = username
         self.password = password
+        self._password_hash = password_hash
         self.ttl_s = max(1, int(ttl_hours)) * 3600
         self._revoked: set[str] = set()
         self._lock = threading.Lock()
+
+    def check_password(self, raw_password: str) -> bool:
+        if self._password_hash:
+            return verify_password_hash(raw_password, self._password_hash)
+        return hmac.compare_digest(raw_password, self.password)
+
+    def set_password_hash(self, encoded: str) -> None:
+        with self._lock:
+            self._password_hash = encoded
 
     def _sign(self, payload_b64: str) -> str:
         digest = hmac.new(self._secret, payload_b64.encode("utf-8"), hashlib.sha256).digest()
@@ -45,7 +81,7 @@ class AuthService:
     def login(self, account: str, password: str) -> tuple[str, str, int] | None:
         acc = account.strip()
         allowed_accounts = {self.username, "owner", "admin"}
-        if acc in allowed_accounts and hmac.compare_digest(password, self.password):
+        if acc in allowed_accounts and self.check_password(password):
             token, exp = self.issue(self.username)
             return token, self.username, exp
         return None

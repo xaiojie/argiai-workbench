@@ -1,623 +1,598 @@
 import React from "react";
 import {
-  ArrowRight,
-  Award,
-  BookOpen,
+  ArrowUpRight,
+  Bookmark,
+  Brain,
   Calendar,
-  Check,
-  ChevronRight,
-  Flame,
-  Heart,
-  ShieldCheck,
-  Target,
+  CheckCircle2,
+  CheckSquare,
+  KeyRound,
+  Lock,
+  LogOut,
+  MessageSquare,
+  Moon,
+  Pencil,
+  ShieldAlert,
+  Sparkles,
+  Sun,
   Trash2,
-  TrendingUp,
+  UserRound,
 } from "lucide-react";
-import type { V2CatalogItem } from "../data/v2PageCatalog";
-import { ItemCard, type Nav } from "./WayBits";
-import { normalize } from "./wayLang";
+import type { Nav } from "./WayBits";
+import { useUiLang, useUiTheme } from "./i18n";
 import {
-  LEDGER,
-  ME,
-  POINT_RULES,
-  RANKS,
-  TODAY_TASKS,
-  nextRankOf,
-  rankProgress,
-} from "./growth";
+  changeBackendPassword,
+  fetchUnifiedProfile,
+  removeBackendEnrollment,
+  toggleBackendBookmark,
+  updateUnifiedProfile,
+  workbenchUrl,
+  type AuthState,
+  type UnifiedProfileData,
+} from "./workbenchBridge";
 
-const LEARNING = [
-  {
-    title: "动手学深度学习",
-    progress: 62,
-    next: "第 5 章 · 卷积神经网络",
-    route: "/learning/courses/d2l",
-  },
-  {
-    title: "ChatGPT 提示工程短课",
-    progress: 28,
-    next: "第 3 节 · 迭代式提示",
-    route: "/learning/courses/prompt-engineering",
-  },
-];
+type TabId = "overview" | "saved" | "memories" | "settings";
 
-const REGISTRATIONS = [
-  {
-    title: "AI 产品夜 · 第 12 期",
-    when: "11 月 14 日 19:30",
-    state: "已确认",
-    route: "/community/events/product-night",
-  },
-  {
-    title: "Agent 工作流拆解夜",
-    when: "11 月 18 日 20:00",
-    state: "待确认",
-    route: "/community/events/agent-night",
-  },
-];
+const AVATAR_SWATCHES = ["#7C3AED", "#2563EB", "#059669", "#D97706", "#DC2626", "#0F172A"];
 
-const GRANTS = [
-  { name: "学习记录 · 用于推荐课程", scope: "站内", on: true },
-  { name: "作品署名与公开展示", scope: "公开", on: true },
-  { name: "报名信息 · 提供主办方", scope: "单次", on: true },
-  { name: "把学习数据用于产品改进", scope: "内部", on: false },
-];
-
-type TabId = "overview" | "learning" | "saved" | "creation" | "growth" | "settings";
-
-const TABS: { id: TabId; label: string; root: string; paths: string[] }[] = [
-  {
-    id: "overview",
-    label: "总览",
-    root: "/profile/overview",
-    paths: ["/profile", "/profile/overview", "/profile/notifications"],
-  },
-  {
-    id: "learning",
-    label: "我的学习",
-    root: "/profile/learning",
-    paths: ["/profile/learning", "/profile/learning-records"],
-  },
-  {
-    id: "saved",
-    label: "收藏",
-    root: "/profile/favorites",
-    paths: ["/profile/favorites", "/profile/tools", "/profile/hardware"],
-  },
-  {
-    id: "creation",
-    label: "我的创作",
-    root: "/profile/creations",
-    paths: ["/profile/creations", "/profile/opportunities", "/profile/resumes"],
-  },
-  { id: "growth", label: "成长", root: "/profile/growth", paths: ["/profile/growth"] },
-  {
-    id: "settings",
-    label: "设置与授权",
-    root: "/profile/settings",
-    paths: ["/profile/settings", "/profile/argi-settings", "/profile/authorizations"],
-  },
+const TABS: { id: TabId; label: string; route: string; paths: string[] }[] = [
+  { id: "overview", label: "总览与工作台", route: "/profile/overview", paths: ["/profile", "/profile/overview", "/profile/notifications"] },
+  { id: "saved", label: "收藏与报名", route: "/profile/favorites", paths: ["/profile/favorites", "/profile/learning", "/profile/creations", "/profile/tools", "/profile/hardware"] },
+  { id: "memories", label: "第二大脑记忆", route: "/profile/growth", paths: ["/profile/growth", "/profile/learning-records", "/profile/opportunities", "/profile/resumes"] },
+  { id: "settings", label: "账号与安全", route: "/profile/settings", paths: ["/profile/settings", "/profile/argi-settings", "/profile/authorizations"] },
 ];
 
 const tabOf = (path: string): TabId =>
   TABS.find((t) => t.paths.includes(path))?.id ?? "overview";
 
-/* ---------------- 成长卡（总览顶部） ---------------- */
-function GrowthCard({ onNavigate }: { onNavigate: Nav }) {
-  const { pct, cur, next, need } = rankProgress(ME.points);
-  return (
-    <section className="growth-card">
-      <div className="gc-left">
-        <span className="gc-rank" style={{ background: cur.color }}>
-          {cur.name}
-        </span>
-        <div className="gc-nums">
-          <b>{ME.points}</b>
-          <span>吉值</span>
-        </div>
-      </div>
-      <div className="gc-mid">
-        <div className="gc-bar">
-          <i style={{ width: `${pct}%`, background: cur.color }} />
-        </div>
-        <div className="gc-hint">
-          {next ? (
-            <>
-              再 <b>{need}</b> 吉值升到 <b>{next.name}</b> · 本周已得 {ME.thisWeek}
-            </>
-          ) : (
-            <>已经到最高一阶 · 保持输出就能守住位置</>
-          )}
-        </div>
-      </div>
-      <button className="way-btn way-btn-ghost" onClick={() => onNavigate("/profile/growth")}>
-        看成长
-        <ChevronRight size={14} />
-      </button>
-    </section>
-  );
-}
-
-/* ---------------- 成长页 ---------------- */
-function GrowthPage({ onNavigate }: { onNavigate: Nav }) {
-  const { pct, cur, next, need } = rankProgress(ME.points);
-  const curIdx = RANKS.findIndex((r) => r.key === cur.key);
-  const doneCount = TODAY_TASKS.filter((t) => t.done).length;
-
-  return (
-    <>
-      {/* 当前段位 */}
-      <section className="growth-hero">
-        <div className="gh-rank">
-          <span className="gh-badge" style={{ background: cur.color }}>
-            {cur.name}
-          </span>
-          <div>
-            <h2>
-              {ME.points} <small>吉值</small>
-            </h2>
-            <p>
-              {next ? (
-                <>
-                  距 <b>{next.name}</b> 还差 <b>{need}</b> 吉值，条件：{next.extra}
-                </>
-              ) : (
-                "已在最高一阶"
-              )}
-            </p>
-          </div>
-        </div>
-        <div className="gh-bar">
-          <i style={{ width: `${pct}%`, background: cur.color }} />
-        </div>
-        <div className="gh-stats">
-          <div>
-            <b>{ME.thisWeek}</b>
-            <span>本周获得</span>
-          </div>
-          <div>
-            <b>{ME.days}</b>
-            <span>加入天数</span>
-          </div>
-          <div>
-            <b>{doneCount}/3</b>
-            <span>今日三件事</span>
-          </div>
-          <div>
-            <b>{cur.name}</b>
-            <span>当前阶</span>
-          </div>
-        </div>
-      </section>
-
-      {/* 今日三件事 */}
-      <section className="way-zone">
-        <div className="way-zone-head">
-          <h2>
-            <i className="dot" />
-            今日三件事
-          </h2>
-          <span className="sum">做完这三件，今天就不用再刷了</span>
-        </div>
-        <div className="task-list">
-          {TODAY_TASKS.map((t) => (
-            <a
-              key={t.title}
-              className={`task-item${t.done ? " done" : ""}`}
-              href={t.route}
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate(t.route);
-              }}
-            >
-              <span className="tick">{t.done ? <Check size={13} /> : null}</span>
-              <div className="ti-main">
-                <b>{t.title}</b>
-                <span>{t.hint}</span>
-              </div>
-              <span className="ti-val">+{t.value}</span>
-            </a>
-          ))}
-        </div>
-      </section>
-
-      {/* 六阶 */}
-      <section className="way-zone">
-        <div className="way-zone-head">
-          <h2>
-            <i className="dot" />
-            吉序六阶
-          </h2>
-          <span className="sum">吉值够 + 条件成立才晋升；除违规外只涨不跌</span>
-        </div>
-        <div className="rank-track">
-          {RANKS.map((rk, i) => {
-            const passed = i < curIdx;
-            const active = i === curIdx;
-            return (
-              <div
-                key={rk.key}
-                className={`rank-node${passed ? " passed" : ""}${active ? " active" : ""}`}
-              >
-                <span className="rn-dot" style={{ background: passed || active ? rk.color : "#e2e8f0" }}>
-                  {passed ? <Check size={12} /> : i + 1}
-                </span>
-                <b>{rk.name}</b>
-                <span className="rn-min">{rk.min === 0 ? "起点" : rk.min}</span>
-                <span className="rn-extra">{rk.extra}</span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 权益表 */}
-      <section className="way-zone">
-        <div className="way-zone-head">
-          <h2>
-            <i className="dot" />
-            每一阶能做什么
-          </h2>
-          <span className="sum">当前阶高亮，往下看能得到什么</span>
-        </div>
-        <div className="grant-table">
-          {RANKS.map((rk, i) => (
-            <div key={rk.key} className={`grant-row${i === curIdx ? " on" : ""}`}>
-              <span className="gr-name" style={{ color: rk.color }}>
-                {rk.name}
-              </span>
-              <span className="gr-min">{rk.min === 0 ? "—" : `${rk.min} 吉值`}</span>
-              <span className="gr-grant">{rk.grant}</span>
-              {i === curIdx ? <span className="gr-now">当前</span> : <span />}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 吉值怎么来 */}
-      <section className="way-zone">
-        <div className="way-zone-head">
-          <h2>
-            <i className="dot" />
-            吉值怎么来
-          </h2>
-          <span className="sum">每项都有日上限或周上限，防止刷分</span>
-        </div>
-        <div className="rule-table">
-          {POINT_RULES.slice(0, 10).map((p) => (
-            <div key={p.action} className="rule-row">
-              <span className="rr-act">{p.action}</span>
-              <span className="rr-where">{p.where}</span>
-              <span className="rr-cap">{p.cap}</span>
-              <span className="rr-val">+{p.value}</span>
-            </div>
-          ))}
-        </div>
-        <p className="rule-note">
-          完整 16 项规则将在正式版的帮助中心提供可直达入口；违规扣分单独处理，不与正常获取混在一起。
-        </p>
-      </section>
-
-      {/* 记录 */}
-      <section className="way-zone">
-        <div className="way-zone-head">
-          <h2>
-            <i className="dot" />
-            最近获取
-          </h2>
-          <span className="sum">每一笔都能对上来源</span>
-        </div>
-        <div className="ledger">
-          {LEDGER.map((l) => (
-            <div key={l.when + l.what} className="ledger-row">
-              <span className="lg-when">{l.when}</span>
-              <span className="lg-what">{l.what}</span>
-              <span className="lg-from">{l.from}</span>
-              <span className="lg-val">+{l.value}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-    </>
-  );
+function formatShortTime(iso: string): string {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  } catch {
+    return iso.slice(0, 10);
+  }
 }
 
 export function WayProfile({
   onNavigate,
-  favorites,
   currentPath,
-  isLoggedIn,
+  auth,
+  onOpenLogin,
+  onLogout,
+  onProfileUpdated,
 }: {
   onNavigate: Nav;
-  favorites: V2CatalogItem[];
-  currentPath?: string;
-  isLoggedIn?: boolean;
+  currentPath: string;
+  auth: AuthState;
+  onOpenLogin: (hint?: string) => void;
+  onLogout: () => void;
+  onProfileUpdated: () => void;
 }) {
-  const tab = tabOf(currentPath ?? "/profile/overview");
-  const onRecords = currentPath === "/profile/learning-records";
-  const [grants, setGrants] = React.useState(GRANTS);
+  const activeTab = tabOf(currentPath);
+  const { theme, toggle: toggleTheme } = useUiTheme();
+  const { lang, setLang } = useUiLang();
 
-  const goTab = (t: (typeof TABS)[number]) => onNavigate(t.root);
+  const [data, setData] = React.useState<UnifiedProfileData | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [notice, setNotice] = React.useState("");
+
+  // Edit profile form state
+  const [displayName, setDisplayName] = React.useState("");
+  const [roleTitle, setRoleTitle] = React.useState("");
+  const [bio, setBio] = React.useState("");
+  const [avatarColor, setAvatarColor] = React.useState("#7C3AED");
+  const [savingProfile, setSavingProfile] = React.useState(false);
+
+  // Change password form state
+  const [oldPwd, setOldPwd] = React.useState("");
+  const [newPwd, setNewPwd] = React.useState("");
+  const [confirmPwd, setConfirmPwd] = React.useState("");
+  const [pwdMsg, setPwdMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = React.useCallback(async () => {
+    if (!auth.authenticated) {
+      setData(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetchUnifiedProfile();
+      setData(res);
+      setDisplayName(res.profile.display_name);
+      setRoleTitle(res.profile.role_title);
+      setBio(res.profile.bio);
+      setAvatarColor(res.profile.avatar_color || "#7C3AED");
+    } catch {
+      // handled by auth state if 401
+    } finally {
+      setLoading(false);
+    }
+  }, [auth.authenticated]);
+
+  React.useEffect(() => {
+    load();
+  }, [load]);
+
+  if (!auth.authenticated) {
+    return (
+      <div className="way-wrap">
+        <div className="argi-prof-gate">
+          <div className="argi-prof-gate-ico">
+            <UserRound size={28} />
+          </div>
+          <h1>登录查看你的个人中心</h1>
+          <p>
+            登录后将自动打通你的 <b>ArgiAI 智能工作台</b>（对话记录、正式任务、第二大脑记忆与安全审批）以及你在 <b>阿吉社区</b> 的收藏与报名档案。
+          </p>
+          <div className="argi-prof-gate-actions">
+            <button
+              type="button"
+              className="argi-btn-primary"
+              onClick={() => onOpenLogin("登录后即可查看与编辑你的统一账号档案、工作台会话与社区收藏。")}
+            >
+              <Sparkles size={15} />
+              <span>立即登录</span>
+            </button>
+            <button type="button" className="argi-btn-secondary" onClick={() => onNavigate("/")}>
+              返回社区首页
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const profile = data?.profile;
+  const stats = data?.stats;
+  const initial = (profile?.display_name || auth.displayName || auth.subject || "A").slice(0, 1).toUpperCase();
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    setNotice("");
+    try {
+      await updateUnifiedProfile({
+        display_name: displayName.trim(),
+        role_title: roleTitle.trim(),
+        bio: bio.trim(),
+        avatar_color: avatarColor,
+      });
+      await load();
+      onProfileUpdated();
+      setNotice("个人资料已保存，并实时同步至阿吉社区与 AI 工作台。");
+    } catch (err: any) {
+      setNotice(err?.message || "保存失败");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMsg(null);
+    if (newPwd.length < 6) {
+      setPwdMsg({ ok: false, text: "新密码至少需要 6 位字符" });
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdMsg({ ok: false, text: "两次输入的新密码不一致" });
+      return;
+    }
+    try {
+      await changeBackendPassword(oldPwd, newPwd);
+      setOldPwd("");
+      setNewPwd("");
+      setConfirmPwd("");
+      setPwdMsg({ ok: true, text: "密码已修改，下次登录请使用新密码。" });
+    } catch (err: any) {
+      setPwdMsg({ ok: false, text: err?.message || "修改密码失败" });
+    }
+  };
+
+  const handleRemoveBookmark = async (route: string, title: string) => {
+    try {
+      await toggleBackendBookmark({ route, title });
+      await load();
+      setNotice(`已取消收藏「${title}」`);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCancelEnrollment = async (route: string, title: string) => {
+    try {
+      await removeBackendEnrollment(route);
+      await load();
+      setNotice(`已移除记录「${title}」`);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
-    <div className="way-wrap">
-      {/* 访客视角：先给登录入口，不展示别人的记录 */}
-      {!isLoggedIn ? (
-        <div className="way-info-box" style={{ marginTop: 26, display: "flex", gap: 10, alignItems: "flex-start" }}>
-          <ShieldCheck size={16} style={{ flex: "none", marginTop: 2, color: "var(--w-txt-3)" }} />
-          <span style={{ fontSize: 13.5, color: "var(--w-txt-2)" }}>
-            <b>登录后这里是你自己的记录：</b>学习进度、报名、作品与授权设置都只对本人可见。
-          </span>
-        </div>
-      ) : null}
-      <section style={{ padding: "38px 0 0" }}>
-        <div className="pf-head">
-          <div className="pf-avatar">林</div>
-          <div style={{ flex: 1, minWidth: 220 }}>
-            <h1>林夏</h1>
-            <p>{ME.title} · 加入 {ME.days} 天</p>
+    <div className="way-wrap argi-prof-page">
+      {/* 顶部真实用户档案卡 */}
+      <section className="argi-prof-hero">
+        <div className="argi-prof-id">
+          <div className="argi-prof-avatar" style={{ background: profile?.avatar_color || auth.avatarColor }}>
+            {initial}
           </div>
-          <div className="pf-stats">
-            {[
-              { k: "学完课程", v: "7" },
-              { k: "发布作品", v: "3" },
-              { k: "参与活动", v: "12" },
-              { k: "吉值", v: String(ME.points) },
-            ].map((s) => (
-              <div key={s.k}>
-                <b>{s.v}</b>
-                <span>{s.k}</span>
-              </div>
-            ))}
+          <div className="argi-prof-meta">
+            <div className="argi-prof-name-row">
+              <h1>{profile?.display_name || auth.displayName || auth.subject}</h1>
+              <span className="argi-prof-handle">@{profile?.account || auth.subject}</span>
+            </div>
+            <p className="argi-prof-role">{profile?.role_title || "ArgiAI 工作台成员"}</p>
+            <p className="argi-prof-bio">{profile?.bio || "全栈打通阿吉社区与 ArgiAI 智能工作台"}</p>
           </div>
         </div>
 
-        <div className="way-chips-row" style={{ margin: "18px 0 22px" }}>
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={`way-chip${tab === t.id ? " on" : ""}`}
-              onClick={() => goTab(t)}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="argi-prof-cta">
+          <a href="/workbench/" className="argi-btn-primary">
+            <Sparkles size={14} />
+            <span>进入 AI 工作台</span>
+          </a>
+          <button
+            type="button"
+            className="argi-btn-secondary"
+            onClick={() => onNavigate("/profile/settings")}
+          >
+            <Pencil size={13} />
+            <span>编辑资料</span>
+          </button>
         </div>
       </section>
 
-      {tab === "overview" && (
-        <>
-          <GrowthCard onNavigate={onNavigate} />
-
-          <section className="way-zone">
-            <div className="way-zone-head">
-              <h2>
-                <i className="dot" />
-                继续学习
-              </h2>
-              <span className="sum">接着上次的进度往下走</span>
-            </div>
-            <div className="way-grid way-grid-2">
-              {LEARNING.map((c) => (
-                <a
-                  key={c.title}
-                  className="way-card"
-                  href={c.route}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate(c.route);
-                  }}
-                >
-                  <div className="way-card-top">
-                    <h3>{c.title}</h3>
-                    <span className="way-avatar" style={{ background: "linear-gradient(135deg,#7c3aed,#a855f7)" }}>
-                      <BookOpen size={15} />
-                    </span>
-                  </div>
-                  <div className="pf-bar">
-                    <i style={{ width: `${c.progress}%` }} />
-                  </div>
-                  <p style={{ fontSize: 12.5, color: "var(--w-txt-3)" }}>
-                    已完成 {c.progress}% · 下一步：{c.next}
-                  </p>
-                  <div className="way-card-foot">
-                    <span className="way-tag">继续</span>
-                    <span className="way-arrow">
-                      <ArrowRight size={15} />
-                    </span>
-                  </div>
-                </a>
-              ))}
-            </div>
-          </section>
-
-          <section className="way-zone">
-            <div className="way-zone-head">
-              <h2>
-                <i className="dot" />
-                我的报名
-              </h2>
-              <span className="sum">共 2 条，全部列出</span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {REGISTRATIONS.map((r) => (
-                <a
-                  key={r.title}
-                  className="way-card"
-                  href={r.route}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate(r.route);
-                  }}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 14 }}
-                >
-                  <Calendar size={16} color="var(--w-purple)" />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <h3 style={{ fontSize: 14.5, fontWeight: 800, margin: 0 }}>{r.title}</h3>
-                    <p style={{ fontSize: 12.5, color: "var(--w-txt-3)", margin: "2px 0 0" }}>{r.when}</p>
-                  </div>
-                  <span className={`way-tag${r.state === "已确认" ? " way-tag-green" : " way-tag-amber"}`}>
-                    {r.state}
-                  </span>
-                </a>
-              ))}
-            </div>
-          </section>
-
-          <section className="way-zone">
-            <div className="way-zone-head">
-              <h2>
-                <i className="dot" />
-                最近收藏
-              </h2>
-              <a
-                className="more"
-                href="/profile/favorites"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate("/profile/favorites");
-                }}
-              >
-                全部收藏
-                <ArrowRight size={13} />
-              </a>
-            </div>
-            <div className="way-grid">
-              {favorites.slice(0, 4).map((it, i) => (
-                <ItemCard key={it.id} item={it} onNavigate={onNavigate} siblingIndex={i} />
-              ))}
-            </div>
-          </section>
-        </>
-      )}
-
-      {tab === "learning" && (
-        <>
-          {/* v8.18（P02）：学习记录页不再重复学习卡片，明确空态 */}
-          {onRecords ? (
-            <div className="way-info-box" style={{ marginTop: 8 }}>
-              <b>暂无章节级学习记录</b>
-              <div style={{ marginTop: 6 }}>开始上课后，这里会显示每节课的时间、章节、完成状态和续学位置。</div>
-            </div>
-          ) : null}
-          <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {LEARNING.map((c) => (
-              <div key={c.title} className="way-card">
-                <div className="way-card-top">
-                  <h3>{c.title}</h3>
-                  <span className="way-tag">{c.progress}%</span>
-                </div>
-                <p>下一步：{c.next}</p>
-                <div className="way-card-foot">
-                  <button className="way-btn way-btn-purple" onClick={() => onNavigate(c.route)}>
-                    继续学习
-                  </button>
-                  {!onRecords ? (
-                    <button
-                      className="way-btn way-btn-ghost"
-                      onClick={() => onNavigate("/profile/learning-records")}
-                    >
-                      学习记录
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </section>
-          <div className="pf-note">
-            <ShieldCheck size={15} />
-            学习记录默认只有你自己能看。要提供给讲师或招聘方，需要在页面里单独选择用途并确认。
+      {/* 4 项真实后端统计 KPI */}
+      <section className="argi-prof-stats">
+        <a href={workbenchUrl()} className="argi-stat-card">
+          <div className="argi-stat-ico purple"><MessageSquare size={16} /></div>
+          <div>
+            <b>{stats?.sessions ?? 0}</b>
+            <span>工作台对话</span>
           </div>
-        </>
-      )}
+        </a>
+        <a href={workbenchUrl({ tab: "tasks" })} className="argi-stat-card">
+          <div className="argi-stat-ico blue"><CheckSquare size={16} /></div>
+          <div>
+            <b>{stats?.tasks ?? 0}</b>
+            <span>正式任务</span>
+          </div>
+        </a>
+        <a href={workbenchUrl({ tab: "brain" })} className="argi-stat-card">
+          <div className="argi-stat-ico emerald"><Brain size={16} /></div>
+          <div>
+            <b>{stats?.memories ?? 0}</b>
+            <span>第二大脑记忆</span>
+          </div>
+        </a>
+        <button
+          type="button"
+          className="argi-stat-card"
+          onClick={() => onNavigate("/profile/favorites")}
+        >
+          <div className="argi-stat-ico amber"><Bookmark size={16} /></div>
+          <div>
+            <b>{(stats?.bookmarks ?? 0) + (stats?.enrollments ?? 0)}</b>
+            <span>社区收藏与报名</span>
+          </div>
+        </button>
+      </section>
 
-      {tab === "saved" && (
-        <div className="way-grid">
-          {favorites.slice(0, 8).map((it, i) => (
-            <ItemCard key={it.id} item={it} onNavigate={onNavigate} siblingIndex={i} />
-          ))}
+      {stats && stats.pending_approvals > 0 ? (
+        <div className="argi-prof-alert">
+          <ShieldAlert size={16} />
+          <span>你的 AI 工作台有 <b>{stats.pending_approvals}</b> 项高危操作正在等待人工安全审批</span>
+          <a href="/workbench/" className="joyce-wb-link">立即前往处理 →</a>
         </div>
-      )}
+      ) : null}
 
-      {tab === "creation" && (
-        <>
-          <section className="way-zone" style={{ marginTop: 0 }}>
-            <div className="way-zone-head">
-              <h2>
-                <i className="dot" />
-                我发布的
-              </h2>
-              <a
-                className="more"
-                href="/creation/works/submit"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate("/creation/works/submit");
-                }}
-              >
-                发布新作品
-                <ArrowRight size={13} />
-              </a>
+      {notice ? (
+        <div className="argi-prof-notice">
+          <CheckCircle2 size={15} />
+          <span>{notice}</span>
+        </div>
+      ) : null}
+
+      {/* 导航 Tabs */}
+      <div className="argi-prof-tabs">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={activeTab === t.id ? "on" : ""}
+            onClick={() => onNavigate(t.route)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {loading && !data ? (
+        <div className="argi-prof-empty">正在加载你的真实工作台与社区数据…</div>
+      ) : null}
+
+      {/* Tab 1: 总览与工作台联动 */}
+      {activeTab === "overview" && data ? (
+        <div className="argi-prof-grid">
+          <section className="argi-prof-card">
+            <div className="argi-prof-card-head">
+              <h2><MessageSquare size={16} /> 最近 AI 对话</h2>
+              <a href="/workbench/" className="joyce-wb-link">打开全部 <ArrowUpRight size={13} /></a>
             </div>
-            <div className="way-grid">
-              {favorites.slice(0, 3).map((it, i) => (
-                <ItemCard key={it.id} item={it} onNavigate={onNavigate} siblingIndex={i} />
+            {data.recent_sessions.length === 0 ? (
+              <div className="argi-prof-empty">
+                还没有对话记录，<a href="/workbench/" className="joyce-wb-link">立即发起第一轮 AI 对话 →</a>
+              </div>
+            ) : (
+              <div className="argi-prof-list">
+                {data.recent_sessions.map((s) => (
+                  <a key={s.id} href={workbenchUrl({ sessionId: s.id })} className="argi-prof-row">
+                    <span className="title">{s.title}</span>
+                    <span className="meta">{formatShortTime(s.updated_at)} · 继续 →</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="argi-prof-card">
+            <div className="argi-prof-card-head">
+              <h2><CheckSquare size={16} /> 最近正式任务</h2>
+              <a href={workbenchUrl({ tab: "tasks" })} className="joyce-wb-link">任务中心 <ArrowUpRight size={13} /></a>
+            </div>
+            {data.recent_tasks.length === 0 ? (
+              <div className="argi-prof-empty">
+                暂无异步任务，可在工作台将任意复杂对话一键转为正式任务。
+              </div>
+            ) : (
+              <div className="argi-prof-list">
+                {data.recent_tasks.map((t) => (
+                  <a key={t.id} href={workbenchUrl({ tab: "tasks" })} className="argi-prof-row">
+                    <span className="title">{t.title}</span>
+                    <span className="meta">{t.status} · {formatShortTime(t.updated_at)}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="argi-prof-card full">
+            <div className="argi-prof-card-head">
+              <h2><Bookmark size={16} /> 我的社区收藏</h2>
+              <button type="button" className="joyce-wb-link btn" onClick={() => onNavigate("/profile/favorites")}>
+                管理全部 →
+              </button>
+            </div>
+            {data.bookmarks.length === 0 ? (
+              <div className="argi-prof-empty">
+                还没有收藏内容，浏览课程、AI 工具、作品或圈子时点「收藏」，会实时同步到这里。
+              </div>
+            ) : (
+              <div className="argi-prof-list">
+                {data.bookmarks.slice(0, 6).map((b) => (
+                  <div key={b.route} className="argi-prof-row">
+                    <a
+                      href={b.route}
+                      className="title"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigate(b.route);
+                      }}
+                    >
+                      <span className="tag">{b.kind}</span>
+                      {b.title}
+                    </a>
+                    <span className="meta">{formatShortTime(b.saved_at)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : null}
+
+      {/* Tab 2: 收藏与报名 */}
+      {activeTab === "saved" && data ? (
+        <div className="argi-prof-grid">
+          <section className="argi-prof-card">
+            <div className="argi-prof-card-head">
+              <h2><Bookmark size={16} /> 已收藏内容（{data.bookmarks.length}）</h2>
+            </div>
+            {data.bookmarks.length === 0 ? (
+              <div className="argi-prof-empty">
+                暂无收藏，去 <a href="/capabilities" onClick={(e) => { e.preventDefault(); onNavigate("/capabilities"); }} className="joyce-wb-link">AI 能力</a> 或 <a href="/learning" onClick={(e) => { e.preventDefault(); onNavigate("/learning"); }} className="joyce-wb-link">AI 学习</a> 逛逛吧。
+              </div>
+            ) : (
+              <div className="argi-prof-list">
+                {data.bookmarks.map((b) => (
+                  <div key={b.route} className="argi-prof-row">
+                    <a
+                      href={b.route}
+                      className="title"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigate(b.route);
+                      }}
+                    >
+                      <span className="tag">{b.kind}</span>
+                      {b.title}
+                    </a>
+                    <button
+                      type="button"
+                      className="argi-row-del"
+                      title="取消收藏"
+                      onClick={() => handleRemoveBookmark(b.route, b.title)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="argi-prof-card">
+            <div className="argi-prof-card-head">
+              <h2><Calendar size={16} /> 活动报名与参与记录（{data.enrollments.length}）</h2>
+            </div>
+            {data.enrollments.length === 0 ? (
+              <div className="argi-prof-empty">
+                暂无报名记录，去 <a href="/community/events" onClick={(e) => { e.preventDefault(); onNavigate("/community/events"); }} className="joyce-wb-link">社区活动</a> 查看近期活动。
+              </div>
+            ) : (
+              <div className="argi-prof-list">
+                {data.enrollments.map((en) => (
+                  <div key={en.route} className="argi-prof-row">
+                    <a
+                      href={en.route}
+                      className="title"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigate(en.route);
+                      }}
+                    >
+                      <span className="tag">{en.state}</span>
+                      {en.title}
+                    </a>
+                    <button
+                      type="button"
+                      className="argi-row-del"
+                      title="移除记录"
+                      onClick={() => handleCancelEnrollment(en.route, en.title)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : null}
+
+      {/* Tab 3: 第二大脑长期记忆 */}
+      {activeTab === "memories" && data ? (
+        <section className="argi-prof-card">
+          <div className="argi-prof-card-head">
+            <h2><Brain size={16} /> 已生效的长期记忆与偏好（{data.recent_memories.length}）</h2>
+            <a href={workbenchUrl({ tab: "brain" })} className="joyce-wb-link">前往第二大脑管理 <ArrowUpRight size={13} /></a>
+          </div>
+          {data.recent_memories.length === 0 ? (
+            <div className="argi-prof-empty">
+              暂无长期记忆，可在工作台「第二大脑」中沉淀个人偏好与常用背景知识，所有对话自动召回。
+            </div>
+          ) : (
+            <div className="argi-prof-list">
+              {data.recent_memories.map((m) => (
+                <div key={m.id} className="argi-prof-row">
+                  <span className="title">
+                    <span className="tag">{m.scope}</span>
+                    {m.content}
+                  </span>
+                  <span className="meta">{formatShortTime(m.updated_at)}</span>
+                </div>
               ))}
             </div>
-          </section>
-          <div className="pf-note">
-            <Award size={15} />
-            作品通过审核后计入吉值，也会出现在「内容创作」的作品列表里。
-          </div>
-        </>
-      )}
-
-      {tab === "growth" && <GrowthPage onNavigate={onNavigate} />}
-
-      {tab === "settings" && (
-        <section>
-          <div className="pf-note" style={{ marginTop: 0 }}>
-            <ShieldCheck size={15} />
-            每一项授权都写明用途和范围，关掉后立即停止使用；清理按这里写明的时限执行。
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
-            {grants.map((g, i) => (
-              <div
-                key={g.name}
-                className="way-card"
-                style={{ flexDirection: "row", alignItems: "center", gap: 14 }}
-              >
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <h3 style={{ fontSize: 14.5, fontWeight: 800, margin: 0 }}>{g.name}</h3>
-                  <p style={{ fontSize: 12.5, color: "var(--w-txt-3)", margin: "2px 0 0" }}>
-                    范围：{g.scope}
-                  </p>
-                </div>
-                <button
-                  className={`way-btn ${g.on ? "way-btn-ghost" : "way-btn-purple"}`}
-                  onClick={() =>
-                    setGrants((prev) => prev.map((x, j) => (j === i ? { ...x, on: !x.on } : x)))
-                  }
-                  style={{ display: "inline-flex", gap: 6 }}
-                >
-                  {g.on ? (
-                    <>
-                      <Trash2 size={13} />
-                      撤回
-                    </>
-                  ) : (
-                    "开启"
-                  )}
-                </button>
-                <span className={`way-tag${g.on ? " way-tag-green" : " way-tag-gray"}`}>
-                  {g.on ? "已开启" : "已关闭"}
-                </span>
-              </div>
-            ))}
-          </div>
+          )}
         </section>
-      )}
+      ) : null}
+
+      {/* Tab 4: 账号与安全（真实修改资料 + 修改密码 + 偏好） */}
+      {activeTab === "settings" ? (
+        <div className="argi-prof-grid">
+          <form onSubmit={handleSaveProfile} className="argi-prof-card argi-form-stack">
+            <div className="argi-prof-card-head">
+              <h2><UserRound size={16} /> 个人资料（社区与工作台同步）</h2>
+            </div>
+            <label className="argi-field">
+              <span>显示昵称</span>
+              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required maxLength={32} />
+            </label>
+            <label className="argi-field">
+              <span>角色 / 头衔</span>
+              <input value={roleTitle} onChange={(e) => setRoleTitle(e.target.value)} maxLength={48} placeholder="例如：产品负责人 / AI 开发者" />
+            </label>
+            <label className="argi-field">
+              <span>个人简介</span>
+              <textarea rows={2} value={bio} onChange={(e) => setBio(e.target.value)} maxLength={160} />
+            </label>
+            <div className="argi-field">
+              <span>头像主题色</span>
+              <div className="argi-swatches">
+                {AVATAR_SWATCHES.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`argi-swatch ${avatarColor === c ? "on" : ""}`}
+                    style={{ background: c }}
+                    onClick={() => setAvatarColor(c)}
+                    aria-label={c}
+                  />
+                ))}
+              </div>
+            </div>
+            <button type="submit" className="argi-btn-primary" disabled={savingProfile}>
+              {savingProfile ? "正在保存…" : "保存个人资料"}
+            </button>
+          </form>
+
+          <div className="argi-form-col">
+            <form onSubmit={handleChangePassword} className="argi-prof-card argi-form-stack">
+              <div className="argi-prof-card-head">
+                <h2><KeyRound size={16} /> 修改登录密码</h2>
+              </div>
+              <label className="argi-field">
+                <span>当前密码</span>
+                <input type="password" value={oldPwd} onChange={(e) => setOldPwd(e.target.value)} required />
+              </label>
+              <label className="argi-field">
+                <span>新密码（至少 6 位）</span>
+                <input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} required minLength={6} />
+              </label>
+              <label className="argi-field">
+                <span>确认新密码</span>
+                <input type="password" value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} required minLength={6} />
+              </label>
+              {pwdMsg ? (
+                <div className={pwdMsg.ok ? "argi-prof-notice" : "argi-modal-err"}>{pwdMsg.text}</div>
+              ) : null}
+              <button type="submit" className="argi-btn-secondary">
+                <Lock size={13} />
+                <span>更新密码</span>
+              </button>
+            </form>
+
+            <section className="argi-prof-card argi-form-stack">
+              <div className="argi-prof-card-head">
+                <h2>外观与账号</h2>
+              </div>
+              <div className="argi-pref-row">
+                <span>主题外观</span>
+                <button type="button" className="argi-btn-secondary" onClick={toggleTheme}>
+                  {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+                  <span>{theme === "dark" ? "切换浅色" : "切换深色"}</span>
+                </button>
+              </div>
+              <div className="argi-pref-row">
+                <span>界面语言</span>
+                <button type="button" className="argi-btn-secondary" onClick={() => setLang(lang === "zh" ? "en" : "zh")}>
+                  {lang === "zh" ? "切换 English" : "切换简体中文"}
+                </button>
+              </div>
+              <div className="argi-pref-row">
+                <span>当前账号（@{auth.subject}）</span>
+                <button type="button" className="argi-btn-danger" onClick={onLogout}>
+                  <LogOut size={14} />
+                  <span>退出登录</span>
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

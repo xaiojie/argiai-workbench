@@ -156,6 +156,18 @@ export const api = {
       body: JSON.stringify({ account, password }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (old_password: string, new_password: string) =>
+    request<{ ok: boolean }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ old_password, new_password }),
+    }),
+  getProfile: () =>
+    request<{ profile: import('../types/api').UserProfile; stats: Record<string, number> }>('/api/profile'),
+  updateProfile: (patch: Partial<import('../types/api').UserProfile>) =>
+    request<{ profile: import('../types/api').UserProfile }>('/api/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
 
   // Sessions & Chat
   listSessions: (q = '') =>

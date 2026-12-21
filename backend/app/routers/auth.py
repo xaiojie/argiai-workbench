@@ -1,31 +1,41 @@
-"""登录、登出与当前会话认证查询。"""
+"""登录、登出、密码修改与当前会话认证查询。"""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.container import Container
 from app.core.errors import err
-from app.core.security import extract_token, is_auth_disabled
-from app.routers.deps import get_container
+from app.core.security import extract_token, hash_password, is_auth_disabled
+from app.routers.deps import get_container, get_subject
 
 router = APIRouter(prefix="/api/auth", tags=["账户认证"])
 
 
 class LoginBody(BaseModel):
-    account: str = "owner"
+    account: str | None = None
+    username: str | None = None
     password: str
+
+
+class ChangePasswordBody(BaseModel):
+    old_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6)
 
 
 @router.post("/login")
 def login(body: LoginBody, ctn: Container = Depends(get_container)):
-    res = ctn.auth.login(body.account, body.password)
+    acc = (body.account or body.username or "owner").strip()
+    res = ctn.auth.login(acc, body.password)
     if not res:
         raise err("AUTH_DENIED")
     token, subject, exp = res
+    prof = ctn.user_profile(subject)
     return {
         "token": token,
         "subject": subject,
+        "display_name": prof["display_name"],
+        "avatar_color": prof["avatar_color"],
         "expires_at": exp,
         "ttl_hours": int(ctn.config.get("auth.token_ttl_hours", 24) or 24),
     }
@@ -42,9 +52,43 @@ def logout(request: Request, ctn: Container = Depends(get_container)):
 @router.get("/me")
 def me(request: Request, ctn: Container = Depends(get_container)):
     if is_auth_disabled(ctn.config.get("auth.enabled", True)):
-        return {"authenticated": True, "subject": ctn.auth.username, "auth_enabled": False}
+        prof = ctn.user_profile(ctn.auth.username)
+        return {
+            "authenticated": True,
+            "subject": ctn.auth.username,
+            "display_name": prof["display_name"],
+            "avatar_color": prof["avatar_color"],
+            "role_title": prof["role_title"],
+            "auth_enabled": False,
+        }
     token = extract_token(request)
     claims = ctn.auth.verify(token)
     if not claims:
         raise err("AUTH_REQUIRED")
-    return {"authenticated": True, "subject": claims.get("sub", ctn.auth.username), "auth_enabled": True}
+    sub = str(claims.get("sub", ctn.auth.username))
+    prof = ctn.user_profile(sub)
+    return {
+        "authenticated": True,
+        "subject": sub,
+        "display_name": prof["display_name"],
+        "avatar_color": prof["avatar_color"],
+        "role_title": prof["role_title"],
+        "auth_enabled": True,
+    }
+
+
+@router.post("/password")
+def change_password(
+    body: ChangePasswordBody,
+    subject: str = Depends(get_subject),
+    ctn: Container = Depends(get_container),
+):
+    if not ctn.auth.check_password(body.old_password):
+        raise err("AUTH_DENIED", "当前密码不正确")
+    new_pwd = body.new_password.strip()
+    if len(new_pwd) < 6:
+        raise err("CONFIG_INVALID", "新密码长度不能少于 6 位")
+    encoded = hash_password(new_pwd)
+    ctn.store.set_setting("auth", "password_hash", encoded)
+    ctn.auth.set_password_hash(encoded)
+    return {"ok": True, "subject": subject}

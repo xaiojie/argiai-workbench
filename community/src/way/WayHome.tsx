@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowRight, Bot, Search, Users } from "lucide-react";
+import { ArrowRight, Bot, Search, Sparkles, Users } from "lucide-react";
 import type { V2CatalogItem } from "../data/v2PageCatalog";
 import { CoverCard, ItemCard, type Nav } from "./WayBits";
 import { normalize, statusOf } from "./wayLang";
@@ -353,15 +353,13 @@ export function WayHome({
 
   return (
     <div className="way-wrap">
-      {/* 问候区：轻、直接，左侧文字 + 右侧社区实拍图 */}
-      <section className="way-home-hero-compact">
+      {/* 问候区：高质感门户 Hero，唯一搜索框 + 快捷热词 + 工作台直达 */}
+      <section className="way-home-hero-compact argi-hero-panel">
         <div className="way-hero-grid">
           <div className="way-hero-txt">
-            {/* v8.23：主标题用社区名，口号下沉为副标题 */}
-            {/* v8.26：补品牌标，与各板块页头一致 */}
-            <p className="way-brandmark">Argi · 阿吉社区</p>
+            <p className="way-brandmark">ARGI · 开源 AI 社区与智能工作台</p>
             <h1>阿吉社区</h1>
-            <p className="lead">让热爱找到方向</p>
+            <p className="lead">让热爱找到方向 — 发现前沿课程、AI 工具、开源硬件，并一键唤起你的专属智能工作台。</p>
             <form className="way-search" onSubmit={submit}>
               <span className="ico">
                 <Search size={17} />
@@ -370,13 +368,32 @@ export function WayHome({
                 id="way-global-search"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                placeholder="搜课程、工具、活动或圈子"
+                placeholder="搜课程、工具、活动、硬件或圈子"
                 aria-label="搜索"
               />
               <button className="go" type="submit">
                 搜索
               </button>
             </form>
+            <div className="argi-hero-foot">
+              <div className="argi-hot-tags">
+                <span>热门：</span>
+                {["DeepSeek", "Agent", "MCP", "AI 硬件", "共学"].map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => onNavigate(`/search?q=${encodeURIComponent(kw)}`)}
+                  >
+                    {kw}
+                  </button>
+                ))}
+              </div>
+              <a href="/workbench/" className="argi-hero-wb-link">
+                <Sparkles size={14} />
+                <span>进入 AI 工作台</span>
+                <ArrowRight size={13} />
+              </a>
+            </div>
           </div>
           <div className="way-hero-pic">
             <img src={imgByKey("colearn")} alt="社区成员在一起学习" />

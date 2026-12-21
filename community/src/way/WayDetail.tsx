@@ -33,6 +33,7 @@ import { EventDetail } from "./EventDetail";
 import { MODULE_LABEL, MODULE_MENU, normalize, statusOf } from "./wayLang";
 import { bodyImage, heroImage, TINT_BY_TMPL } from "./wayImages";
 import { TypeIcon } from "./TypeIcon";
+import { getAuthToken, toggleBackendBookmark } from "./workbenchBridge";
 
 /* ---------- 事实拆分：目录 facts + 补充层（PRD 契约新增字段）合并 ---------- */
 function parseFacts(item: V2CatalogItem) {
@@ -98,7 +99,17 @@ export function toggleFav(key: string): boolean {
   try {
     window.localStorage.setItem(FAV_KEY, JSON.stringify([...cur]));
   } catch {
-    /* 隐私模式下写不进去就算了，不阻断浏览 */
+    /* ignore */
+  }
+  // 若已登录，实时同步收藏状态到后端 SQLite，全站与个人中心互通
+  if (getAuthToken()) {
+    const resolved = resolveV2Page(key);
+    toggleBackendBookmark({
+      route: key,
+      title: resolved?.title || key,
+      kind: resolved?.item?.type || "社区内容",
+      module: resolved?.module || "community",
+    }).catch(() => {});
   }
   return next;
 }

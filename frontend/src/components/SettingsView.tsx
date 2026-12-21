@@ -8,6 +8,8 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
+  Shield,
   Sliders,
   Terminal,
   Trash2,
@@ -21,10 +23,14 @@ interface SettingsViewProps {
   onConfigChanged: () => void;
 }
 
-type SettingsTab = 'models' | 'skills' | 'mcp' | 'hermes';
+type SettingsTab = 'skills' | 'mcp' | 'models' | 'hermes';
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) => {
-  const [tab, setTab] = useState<SettingsTab>('models');
+  // 默认面向普通用户仅展示「技能库」与「工具连接」；「模型通道」与「底层运行参数」收起在高级配置中
+  const [tab, setTab] = useState<SettingsTab>('skills');
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [skillQuery, setSkillQuery] = useState('');
+  const [showImportSkill, setShowImportSkill] = useState(false);
   const [notice, setNotice] = useState('');
 
   // Models state
@@ -200,20 +206,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
   };
 
   const paramGroups = Array.from(new Set(hermesParams.map((p) => p.group)));
+  const filteredSkills = skills.filter((s) => {
+    const q = skillQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.display_name.toLowerCase().includes(q) ||
+      s.name.toLowerCase().includes(q) ||
+      (s.description || '').toLowerCase().includes(q)
+    );
+  });
+
+  const visibleTabs = [
+    { id: 'skills', label: '技能库', icon: BookOpen },
+    { id: 'mcp', label: '工具连接', icon: Plug },
+    ...(showAdmin
+      ? [
+          { id: 'models', label: '模型通道', icon: Cpu },
+          { id: 'hermes', label: '运行参数', icon: Sliders },
+        ]
+      : []),
+  ];
+
+  const toggleAdmin = () => {
+    const next = !showAdmin;
+    setShowAdmin(next);
+    if (!next && (tab === 'models' || tab === 'hermes')) {
+      setTab('skills');
+    }
+  };
 
   return (
     <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
       <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between gap-3 shrink-0 overflow-x-auto">
         <div className="flex items-center gap-3 shrink-0">
           <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
-          <h2 className="text-sm font-semibold text-ink">能力与配置中心</h2>
+          <h2 className="text-sm font-semibold text-ink">能力与扩展</h2>
           <div className="flex items-center bg-panel border border-line rounded-full p-0.5 text-xs">
-            {[
-              { id: 'models', label: '模型与中转站', icon: Cpu },
-              { id: 'skills', label: 'Skill 能力', icon: BookOpen },
-              { id: 'mcp', label: 'MCP 服务', icon: Plug },
-              { id: 'hermes', label: 'Hermes 参数', icon: Sliders },
-            ].map((item) => {
+            {visibleTabs.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -230,6 +259,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
             })}
           </div>
         </div>
+        <button
+          type="button"
+          onClick={toggleAdmin}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs transition shrink-0 cursor-pointer ${
+            showAdmin
+              ? 'border-brand/30 bg-brand-soft text-brand font-medium'
+              : 'border-line text-muted hover:text-ink hover:border-brand/30'
+          }`}
+          title="展开或收起底层模型通道与引擎参数（管理员使用）"
+        >
+          <Shield className="w-3.5 h-3.5" />
+          <span>{showAdmin ? '收起高级配置' : '高级配置'}</span>
+        </button>
       </header>
 
       {notice && (
@@ -358,57 +400,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
 
           {/* 2. Skills */}
           {tab === 'skills' && (
-            <div className="space-y-6">
-              <form onSubmit={handleImportSkill} className="bg-panel border border-line rounded-2xl p-5 space-y-3">
-                <div className="text-xs font-semibold text-ink">导入标准 SKILL.md 能力（支持 URL / GitHub owner/repo 或直接粘贴正文）</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="relative flex-1 min-w-[220px] max-w-md">
+                  <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    value={skillUrl}
-                    onChange={(e) => setSkillUrl(e.target.value)}
-                    placeholder="https://.../SKILL.md 或 owner/repo（选填）"
-                    className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
-                  />
-                  <input
-                    value={skillName}
-                    onChange={(e) => setSkillName(e.target.value)}
-                    placeholder="自定义技能名称（如 weekly-report，选填）"
-                    className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
+                    value={skillQuery}
+                    onChange={(e) => setSkillQuery(e.target.value)}
+                    placeholder={`搜索全部 ${skills.length} 项已安装技能...`}
+                    className="w-full pl-8 pr-3 py-2 text-xs bg-panel border border-line rounded-full text-ink focus:outline-none focus:border-brand"
                   />
                 </div>
-                <textarea
-                  rows={4}
-                  value={skillContent}
-                  onChange={(e) => setSkillContent(e.target.value)}
-                  placeholder="或者直接粘贴 SKILL.md 内容（离线导入）..."
-                  className="w-full px-3 py-2 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-accent text-surface text-xs font-medium cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    导入并全局启用
-                  </button>
-                </div>
-              </form>
+                <button
+                  type="button"
+                  onClick={() => setShowImportSkill((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{showImportSkill ? '收起导入面板' : '导入新技能'}</span>
+                </button>
+              </div>
 
-              <div className="space-y-2.5">
-                {skills.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-muted border border-dashed border-line rounded-2xl">
-                    尚未检测到 Skill 文档，可在上方导入标准 SKILL.md
+              {showImportSkill && (
+                <form onSubmit={handleImportSkill} className="bg-panel border border-line rounded-2xl p-5 space-y-3">
+                  <div className="text-xs font-semibold text-ink">导入标准技能文档（支持链接、GitHub 仓库或直接粘贴内容）</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      value={skillUrl}
+                      onChange={(e) => setSkillUrl(e.target.value)}
+                      placeholder="https://.../SKILL.md 或 owner/repo（选填）"
+                      className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
+                    />
+                    <input
+                      value={skillName}
+                      onChange={(e) => setSkillName(e.target.value)}
+                      placeholder="自定义技能名称（如 weekly-report，选填）"
+                      className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
+                    />
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={skillContent}
+                    onChange={(e) => setSkillContent(e.target.value)}
+                    placeholder="或者直接粘贴 SKILL.md 文档内容..."
+                    className="w-full px-3 py-2 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-brand text-white text-xs font-medium cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      导入并立即启用
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {filteredSkills.length === 0 ? (
+                  <div className="md:col-span-2 py-10 text-center text-xs text-muted border border-dashed border-line rounded-2xl">
+                    未找到匹配的技能，可点击右上角「导入新技能」添加。
                   </div>
                 ) : (
-                  skills.map((s) => (
-                    <div key={s.id} className="p-4 rounded-2xl bg-panel/60 border border-line flex items-start justify-between gap-4">
+                  filteredSkills.map((s) => (
+                    <div key={s.id} className="p-4 rounded-2xl bg-panel/60 border border-line flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-ink">{s.display_name}</span>
-                          <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] text-muted">{s.source}</span>
+                          <span className="text-sm font-medium text-ink truncate">{s.display_name}</span>
+                          <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] text-muted shrink-0">{s.source}</span>
                         </div>
-                        <p className="text-xs text-muted mt-1">{s.description || '标准 Skill 工作流'}</p>
+                        <p className="text-xs text-muted mt-1 line-clamp-2">{s.description || '已启用的智能技能'}</p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           onClick={async () => {
                             const d = await api.getSkillDetail(s.name);
@@ -416,7 +480,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
                           }}
                           className="px-2.5 py-1 rounded-lg border border-line text-xs text-ink hover:bg-surface cursor-pointer"
                         >
-                          查看
+                          详情
                         </button>
                         <button
                           onClick={async () => {
@@ -599,7 +663,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
                     </span>
                     {hermesStatus?.version && (
                       <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-surface border border-line text-muted">
-                        v{hermesStatus.version}
+                        {/^\d/.test(hermesStatus.version) ? `v${hermesStatus.version}` : '运行中'}
                       </span>
                     )}
                   </div>

@@ -34,8 +34,9 @@ import { normalize } from "./wayLang";
    - 不加「常见问题」「回放与试看」这类与本圈无关的模块。
    ============================================================ */
 
-const FAV_KEY = "way-fav";
+import { getAuthToken, toggleBackendBookmark } from "./workbenchBridge";
 
+const FAV_KEY = "way-fav";
 function readFav(): string[] {
   try {
     const raw = JSON.parse(window.localStorage.getItem(FAV_KEY) || "[]") as unknown;
@@ -54,6 +55,9 @@ function toggleFav(key: string): boolean {
     window.localStorage.setItem(FAV_KEY, JSON.stringify([...cur]));
   } catch {
     /* ignore */
+  }
+  if (getAuthToken()) {
+    toggleBackendBookmark({ route: key, title: document.querySelector("h1")?.textContent?.trim() || key, kind: "圈子", module: "community" }).catch(() => {});
   }
   return next;
 }

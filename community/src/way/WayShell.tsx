@@ -1,18 +1,13 @@
 import React from "react";
 import {
-  Bell,
-  Cpu,
-  GraduationCap,
+  ChevronDown,
   Languages,
-  LayoutGrid,
+  LogOut,
   Moon,
-  PenTool,
   Search,
   Sparkles,
   Sun,
   UserRound,
-  Users,
-  Wrench,
 } from "lucide-react";
 import type { V2Module } from "../data/v2PageCatalog";
 import { MODULE_LABEL } from "./wayLang";
@@ -20,9 +15,7 @@ import type { Nav } from "./WayBits";
 import { BrandMark } from "./BrandMark";
 import { NAV_ITEMS } from "./wayNav";
 import { useUiLang, useUiTheme } from "./i18n";
-
-/* v8.18：一级导航改用共享源 wayNav.tsx——与三栏工作区（JoyceShell）同一份，
-   两个浏览模式互不依赖；本文件只保留浏览模式特有的顶栏/移动端 tab/FAB。 */
+import type { AuthState } from "./workbenchBridge";
 
 const MTAB: { label: string; route: string; module?: V2Module; icon: React.ReactNode }[] =
   NAV_ITEMS.map((n) => ({
@@ -34,48 +27,62 @@ const MTAB: { label: string; route: string; module?: V2Module; icon: React.React
 
 export function WayShell({
   children,
+  overlays,
   currentPath,
   module,
   onNavigate,
-  isLoggedIn,
-  authSubject,
-  onLogin,
+  auth,
+  onOpenLogin,
+  onLogout,
   onOpenAssistant,
-  onSwitchLayout,
 }: {
   children: React.ReactNode;
+  overlays?: React.ReactNode;
   currentPath: string;
   module?: V2Module;
   onNavigate: Nav;
-  isLoggedIn: boolean;
-  authSubject?: string;
-  onLogin: () => void;
-  onOpenAssistant?: () => void;
-  onSwitchLayout?: () => void;
+  auth: AuthState;
+  onOpenLogin: (hint?: string) => void;
+  onLogout: () => void;
+  onOpenAssistant: () => void;
 }) {
-  const [q, setQ] = React.useState("");
-  /* v8.38：主题与语言（吸收原 UI 能力） */
   const { lang, setLang, t } = useUiLang();
   const { theme, toggle: toggleTheme } = useUiTheme();
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
 
-  const submitSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const key = q.trim();
-    if (!key) return;
-    /* v8.18：全站搜索（G01）——不再把所有查询都送进课程列表 */
-    onNavigate(`/search?q=${encodeURIComponent(key)}`);
-  };
+  React.useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  const initial = (auth.displayName || auth.subject || "A").slice(0, 1).toUpperCase();
 
   return (
     <div className="way-root" data-theme={theme}>
       <a className="way-skip" href="#main">
         {t("跳到主要内容")}
       </a>
+
       <header className="way-nav">
         <div className="way-nav-in">
           <a
             className="way-logo"
             href="/"
+            title="返回阿吉社区首页"
             onClick={(e) => {
               e.preventDefault();
               onNavigate("/");
@@ -101,58 +108,15 @@ export function WayShell({
             ))}
           </nav>
 
+          {/* 精简为 4 项清晰层级：搜索 / 浅深色 / AI 工作台主 CTA / 登录或用户头像菜单 */}
           <div className="way-nav-act">
-            <a
-              href="/workbench/"
-              className="way-btn way-btn-purple way-wb-cta"
-              title="进入 ArgiAI 智能工作台"
-            >
-              <Sparkles size={14} />
-              <span>{t("AI 工作台")}</span>
-            </a>
-            {onSwitchLayout ? (
-              <button
-                type="button"
-                className="way-icon-btn"
-                aria-label={t("切换三栏工作区")}
-                title={t("切换为三栏工作区（左导航 · 中内容 · 右助理）")}
-                onClick={onSwitchLayout}
-              >
-                <LayoutGrid size={16} />
-              </button>
-            ) : null}
-            {/* v8.38：深浅色主题切换 */}
-            <button
-              type="button"
-              className="way-icon-btn way-hide-sm"
-              aria-label={t("切换深浅色主题")}
-              title={t("切换深浅色主题")}
-              onClick={toggleTheme}
-            >
-              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-            {/* v8.38：语言切换（先做英语） */}
-            <button
-              type="button"
-              className="way-icon-btn way-hide-sm"
-              aria-label={t("切换语言")}
-              title={t("切换语言")}
-              onClick={() => setLang(lang === "zh" ? "en" : "zh")}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 12, fontWeight: 700 }}>
-                <Languages size={16} />
-                {lang === "zh" ? "EN" : "中"}
-              </span>
-            </button>
             <button
               type="button"
               className="way-icon-btn way-hide-sm"
               aria-label={t("搜索")}
+              title={t("搜索")}
               onClick={() => {
-                /* 先找当前页的搜索框；没有就带到有搜索框的列表页，不再空点 */
-                const el = document.querySelector<HTMLInputElement>(
-                  "#way-global-search, .way-search input",
-                );
+                const el = document.querySelector<HTMLInputElement>("#way-global-search, .way-search input");
                 if (el) {
                   el.focus();
                   el.select();
@@ -163,31 +127,103 @@ export function WayShell({
             >
               <Search size={16} />
             </button>
+
             <button
               type="button"
               className="way-icon-btn way-hide-sm"
-              aria-label={t("通知")}
-              onClick={() => onNavigate("/profile/notifications")}
+              aria-label={t("切换深浅色主题")}
+              title={t("切换深浅色主题")}
+              onClick={toggleTheme}
             >
-              <Bell size={16} />
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             </button>
-            {isLoggedIn ? (
+
+            <a
+              href="/workbench/"
+              className="argi-wb-cta"
+              title="进入 ArgiAI 智能工作台"
+            >
+              <Sparkles size={14} />
+              <span>{t("AI 工作台")}</span>
+            </a>
+
+            {auth.authenticated ? (
+              <div className="argi-user-menu" ref={menuRef}>
+                <button
+                  type="button"
+                  className="argi-avatar-btn"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                >
+                  <span className="argi-avatar-dot" style={{ background: auth.avatarColor || "#7C3AED" }}>
+                    {initial}
+                  </span>
+                  <span className="argi-avatar-name way-hide-sm">{auth.displayName || auth.subject}</span>
+                  <ChevronDown size={13} className="way-hide-sm" />
+                </button>
+
+                {menuOpen ? (
+                  <div className="argi-user-dropdown" role="menu">
+                    <div className="argi-ud-head">
+                      <span className="argi-avatar-dot lg" style={{ background: auth.avatarColor || "#7C3AED" }}>
+                        {initial}
+                      </span>
+                      <div className="argi-ud-meta">
+                        <b>{auth.displayName || auth.subject}</b>
+                        <span>@{auth.subject} · {auth.roleTitle || "成员"}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="argi-ud-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onNavigate("/profile/overview");
+                      }}
+                    >
+                      <UserRound size={14} />
+                      <span>{t("个人中心")}</span>
+                    </button>
+                    <a href="/workbench/" className="argi-ud-item">
+                      <Sparkles size={14} />
+                      <span>{t("AI 工作台")}</span>
+                    </a>
+                    <button
+                      type="button"
+                      className="argi-ud-item"
+                      onClick={() => {
+                        setLang(lang === "zh" ? "en" : "zh");
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <Languages size={14} />
+                      <span>语言切换：{lang === "zh" ? "English" : "简体中文"}</span>
+                    </button>
+                    <div className="argi-ud-sep" />
+                    <button
+                      type="button"
+                      className="argi-ud-item danger"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onLogout();
+                      }}
+                    >
+                      <LogOut size={14} />
+                      <span>退出登录</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
               <button
                 type="button"
-                className="way-icon-btn"
-                aria-label={t("个人中心")}
-                title={authSubject ? `${authSubject} · 个人中心` : t("个人中心")}
-                onClick={() => onNavigate("/profile/overview")}
+                className="argi-login-btn"
+                onClick={() => onOpenLogin()}
               >
-                <UserRound size={16} />
-              </button>
-            ) : (
-              <button type="button" className="way-btn way-btn-ghost" onClick={onLogin}>
                 {t("登录")}
               </button>
             )}
-            {/* v8.17：撤掉全局「发布内容」——发布入口跟随板块与权限（活动申请、圈子创建、圈内发帖各归各处） */}
-
           </div>
         </div>
       </header>
@@ -208,77 +244,37 @@ export function WayShell({
               <BrandMark />
             </a>
             <p className="about">
-              {t("阿吉社区：课程、工具、作品与活动集中在这里，报名、投稿与共创都可以在站内完成。")}
+              {t("阿吉社区：课程、工具、作品与活动集中在这里，并与 ArgiAI 智能工作台全栈打通。")}
             </p>
           </div>
           <div>
             <h4>{t("学习与能力")}</h4>
             <ul>
-              <li>
-                <a href="/learning/courses" onClick={(e) => { e.preventDefault(); onNavigate("/learning/courses"); }}>
-                  {t("课程")}
-                </a>
-              </li>
-              <li>
-                <a href="/capabilities/tools" onClick={(e) => { e.preventDefault(); onNavigate("/capabilities/tools"); }}>
-                  {t("AI 工具")}
-                </a>
-              </li>
-              <li>
-                <a href="/community/circles" onClick={(e) => { e.preventDefault(); onNavigate("/community/circles"); }}>
-                  {t("圈子（含工具岛）")}
-                </a>
-              </li>
-              <li>
-                <a href="/capabilities/workflows" onClick={(e) => { e.preventDefault(); onNavigate("/capabilities/workflows"); }}>
-                  {t("Agent 与工作流")}
-                </a>
-              </li>
+              <li><a href="/learning/courses" onClick={(e) => { e.preventDefault(); onNavigate("/learning/courses"); }}>{t("课程")}</a></li>
+              <li><a href="/capabilities/tools" onClick={(e) => { e.preventDefault(); onNavigate("/capabilities/tools"); }}>{t("AI 工具")}</a></li>
+              <li><a href="/community/circles" onClick={(e) => { e.preventDefault(); onNavigate("/community/circles"); }}>{t("圈子（含工具岛）")}</a></li>
+              <li><a href="/capabilities/workflows" onClick={(e) => { e.preventDefault(); onNavigate("/capabilities/workflows"); }}>{t("Agent 与工作流")}</a></li>
             </ul>
           </div>
           <div>
             <h4>{t("创作与硬件")}</h4>
             <ul>
-              <li>
-                <a href="/creation/works" onClick={(e) => { e.preventDefault(); onNavigate("/creation/works"); }}>
-                  {t("作品广场")}
-                </a>
-              </li>
-              <li>
-                <a href="/hardware/products" onClick={(e) => { e.preventDefault(); onNavigate("/hardware/products"); }}>
-                  {t("产品与方案")}
-                </a>
-              </li>
-              <li>
-                <a href="/hardware/reviews" onClick={(e) => { e.preventDefault(); onNavigate("/hardware/reviews"); }}>
-                  {t("真实测评")}
-                </a>
-              </li>
+              <li><a href="/creation/works" onClick={(e) => { e.preventDefault(); onNavigate("/creation/works"); }}>{t("作品广场")}</a></li>
+              <li><a href="/hardware/products" onClick={(e) => { e.preventDefault(); onNavigate("/hardware/products"); }}>{t("产品与方案")}</a></li>
+              <li><a href="/hardware/reviews" onClick={(e) => { e.preventDefault(); onNavigate("/hardware/reviews"); }}>{t("真实测评")}</a></li>
             </ul>
           </div>
           <div>
-            <h4>{t("社区")}</h4>
+            <h4>{t("社区与工作台")}</h4>
             <ul>
-              <li>
-                <a href="/community/daily" onClick={(e) => { e.preventDefault(); onNavigate("/community/daily"); }}>
-                  {t("阿吉观察")}
-                </a>
-              </li>
-              <li>
-                <a href="/community/events" onClick={(e) => { e.preventDefault(); onNavigate("/community/events"); }}>
-                  {t("线下活动")}
-                </a>
-              </li>
-              <li>
-                <a href="/community/opportunities" onClick={(e) => { e.preventDefault(); onNavigate("/community/opportunities"); }}>
-                  {t("点将台")}
-                </a>
-              </li>
+              <li><a href="/community/daily" onClick={(e) => { e.preventDefault(); onNavigate("/community/daily"); }}>{t("阿吉观察")}</a></li>
+              <li><a href="/community/events" onClick={(e) => { e.preventDefault(); onNavigate("/community/events"); }}>{t("线下活动")}</a></li>
+              <li><a href="/workbench/">{t("AI 工作台")}</a></li>
             </ul>
           </div>
         </div>
         <div className="way-footer-bottom">
-          <span>© 2026 Argi 社区</span>
+          <span>© 2026 ArgiAI · 阿吉社区</span>
           <span>{t("内容规范 · 隐私与授权 · 联系我们")}</span>
         </div>
       </footer>
@@ -317,11 +313,12 @@ export function WayShell({
         type="button"
         className="way-fab"
         title="展开 Argi 智能助理，实时解答当前页面内容"
-        onClick={onOpenAssistant ?? onSwitchLayout}
+        onClick={onOpenAssistant}
       >
         <Sparkles size={17} />
         <span>{t("问 Argi 助理")}</span>
       </button>
+      {overlays}
     </div>
   );
 }

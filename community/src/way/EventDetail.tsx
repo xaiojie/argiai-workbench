@@ -27,8 +27,9 @@ import { MODULE_MENU, normalize, statusOf } from "./wayLang";
    标题旁与参与方式下方两个「我要报名」进入同一个报名流程。
    ============================================================= */
 
-const FAV_KEY = "way-fav";
+import { getAuthToken, toggleBackendBookmark } from "./workbenchBridge";
 
+const FAV_KEY = "way-fav";
 function readFav(): string[] {
   try {
     const raw = JSON.parse(window.localStorage.getItem(FAV_KEY) || "[]");
@@ -46,7 +47,10 @@ function toggleFav(route: string): boolean {
   try {
     window.localStorage.setItem(FAV_KEY, JSON.stringify([...cur]));
   } catch {
-    /* 隐私模式下写不进去就不写，不阻断浏览 */
+    /* ignore */
+  }
+  if (getAuthToken()) {
+    toggleBackendBookmark({ route, title: document.querySelector("h1")?.textContent?.trim() || route, kind: "活动", module: "community" }).catch(() => {});
   }
   return next;
 }

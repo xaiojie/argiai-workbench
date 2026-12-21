@@ -1,0 +1,356 @@
+import React from "react";
+import {
+  ArrowUpRight,
+  Bot,
+  Loader2,
+  Lock,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  X,
+} from "lucide-react";
+import type { V2Module } from "../data/v2PageCatalog";
+import { MODULE_LABEL } from "./wayLang";
+import type { Nav } from "./WayBits";
+import { startCommunityChat, workbenchUrl, type AuthState } from "./workbenchBridge";
+
+const SUGGESTIONS: Record<string, { label: string; prompt: string }[]> = {
+  home: [
+    { label: "推荐本周值得看的内容", prompt: "请帮我总结阿吉社区首页今天最值得关注的动态和活动方向。" },
+    { label: "怎么开始用 AI 工作台", prompt: "介绍一下怎么用 ArgiAI 智能工作台高效处理日常文件和任务。" },
+    { label: "帮我规划 AI 学习路径", prompt: "我刚接触 AI，帮我结合社区里的课程和工具规划一条两周入门路线。" },
+  ],
+  learning: [
+    { label: "帮我选一门入门课", prompt: "请对比一下阿吉社区里的 AI 入门课程，给新手推荐最适合先学的一门。" },
+    { label: "制定 7 天共学计划", prompt: "帮我制定一份 7 天 AI 提示词与 Agent 实战共学计划。" },
+  ],
+  capabilities: [
+    { label: "主流模型怎么选", prompt: "DeepSeek、Claude、GPT 和 Kimi 分别最适合什么场景？简洁对比一下。" },
+    { label: "MCP 和 Skill 的区别", prompt: "用通俗易懂的语言解释一下 AI 工具里 MCP 和 Skill 分别解决什么问题。" },
+  ],
+  creation: [
+    { label: "帮我构思漫剧分镜", prompt: "帮我构思一个 60 秒科幻职场轻喜剧 AI 短片的 4 幕分镜大纲。" },
+    { label: "优化我的作品简介", prompt: "写一段吸引人的 AI 创作作品简介模板，适合发布到阿吉社区作品广场。" },
+  ],
+  hardware: [
+    { label: "新手硬件怎么选", prompt: "预算 500 元以内想做 AI 语音/视觉小硬件，树莓派、Jetson 和 ESP32 怎么选？" },
+    { label: "具身智能入门建议", prompt: "想了解具身智能与开源机器人二次开发，应该从哪些方向起步？" },
+  ],
+  community: [
+    { label: "推荐活跃圈子", prompt: "帮我推荐几个适合 AI 开发者和产品经理加入的交流圈子方向。" },
+    { label: "如何参与共创项目", prompt: "介绍一下在社区里参与开源共创项目的一般流程和建议。" },
+  ],
+  profile: [
+    { label: "回顾我的工作台进展", prompt: "帮我看看当前工作区有哪些文件和记忆，给出今天的工作建议。" },
+  ],
+};
+
+interface ChatItem {
+  id: string;
+  role: "ai" | "me";
+  text: string;
+  toolHint?: string;
+  approvalTitle?: string;
+}
+
+const DEFAULT_W = 400;
+const MIN_W = 320;
+const MAX_W = 640;
+
+export function AssistantDrawer({
+  open,
+  onClose,
+  currentPath,
+  module,
+  auth,
+  onOpenLogin,
+  onAuthExpired,
+}: {
+  open: boolean;
+  onClose: () => void;
+  currentPath: string;
+  module?: V2Module;
+  onNavigate?: Nav;
+  auth: AuthState;
+  onOpenLogin: (hint?: string) => void;
+  onAuthExpired: () => void;
+}) {
+  const [width, setWidth] = React.useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("argi-drawer-w"));
+      return Number.isFinite(saved) && saved >= MIN_W && saved <= MAX_W ? saved : DEFAULT_W;
+    } catch {
+      return DEFAULT_W;
+    }
+  });
+  const widthRef = React.useRef(width);
+  widthRef.current = width;
+  const [resizing, setResizing] = React.useState(false);
+
+  const [chat, setChat] = React.useState<ChatItem[]>([
+    {
+      id: "welcome",
+      role: "ai",
+      text: "你好，我是 Argi 智能助理。我与 AI 工作台实时打通，可以结合你当前浏览的页面解答疑问、对比方案，并随时一键转到完整工作台继续处理。",
+    },
+  ]);
+  const [draft, setDraft] = React.useState("");
+  const [streaming, setStreaming] = React.useState(false);
+  const [activeSessionId, setActiveSessionId] = React.useState("");
+  const stopRef = React.useRef<(() => void) | null>(null);
+  const endRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    return () => stopRef.current?.();
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  React.useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chat, open]);
+
+  if (!open) return null;
+
+  const ctxKey = module ?? "home";
+  const ctxLabel = module ? MODULE_LABEL[module] : "阿吉社区";
+  const suggestions = SUGGESTIONS[ctxKey] ?? SUGGESTIONS.home;
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = widthRef.current;
+    setResizing(true);
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(MAX_W, Math.max(MIN_W, startW + (startX - ev.clientX)));
+      setWidth(next);
+    };
+    const onUp = () => {
+      setResizing(false);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      try {
+        window.localStorage.setItem("argi-drawer-w", String(widthRef.current));
+      } catch {
+        // ignore
+      }
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const sendPrompt = async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text || streaming) return;
+    if (!auth.authenticated) {
+      onOpenLogin("登录后即可直接在这里与真实 Argi 智能助理对话，并自动同步至 AI 工作台。");
+      return;
+    }
+
+    const userId = `u-${Date.now()}`;
+    const aiId = `a-${Date.now()}`;
+    setChat((c) => [...c, { id: userId, role: "me", text }, { id: aiId, role: "ai", text: "" }]);
+    setDraft("");
+    setStreaming(true);
+
+    try {
+      const handle = await startCommunityChat(text, ctxLabel, currentPath, {
+        onDelta: (chunk) => {
+          setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, text: m.text + chunk } : m)));
+        },
+        onTool: (tool, phase) => {
+          setChat((prev) =>
+            prev.map((m) =>
+              m.id === aiId ? { ...m, toolHint: phase === "started" ? `正在调用 ${tool}…` : undefined } : m,
+            ),
+          );
+        },
+        onConfirmation: (title) => {
+          setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, approvalTitle: title } : m)));
+        },
+        onEnd: () => {
+          stopRef.current = null;
+          setStreaming(false);
+          setChat((prev) =>
+            prev.map((m) => (m.id === aiId ? { ...m, toolHint: undefined, text: m.text || "已完成回复。" } : m)),
+          );
+        },
+        onError: (msg, unauthorized) => {
+          stopRef.current = null;
+          setStreaming(false);
+          if (unauthorized) onAuthExpired();
+          setChat((prev) =>
+            prev.map((m) =>
+              m.id === aiId
+                ? { ...m, toolHint: undefined, text: m.text ? `${m.text}\n⚠️ ${msg}` : `⚠️ ${msg}` }
+                : m,
+            ),
+          );
+        },
+      });
+      setActiveSessionId(handle.sessionId);
+      stopRef.current = handle.stop;
+    } catch (err: any) {
+      setStreaming(false);
+      if (err?.status === 401) {
+        onAuthExpired();
+        onOpenLogin("登录已过期，请重新登录后继续对话。");
+      } else {
+        setChat((prev) =>
+          prev.map((m) => (m.id === aiId ? { ...m, text: `⚠️ ${err?.message || "发送失败，请稍后重试。"}` } : m)),
+        );
+      }
+    }
+  };
+
+  return (
+    <>
+      <div className="argi-drawer-scrim" onClick={onClose} aria-hidden="true" />
+      <aside
+        className="argi-drawer"
+        style={{ width }}
+        role="dialog"
+        aria-label="Argi 智能助理"
+      >
+        <div
+          className={`argi-drawer-resizer ${resizing ? "active" : ""}`}
+          onMouseDown={startResize}
+          onDoubleClick={() => setWidth(DEFAULT_W)}
+          title="拖拽调整宽度（双击恢复默认）"
+        />
+
+        <div className="argi-drawer-head">
+          <div className="argi-drawer-title">
+            <span className="argi-drawer-bot">
+              <Bot size={16} />
+            </span>
+            <b>Argi 智能助理</b>
+            <span className="argi-ctx-pill">{ctxLabel}</span>
+          </div>
+          <div className="argi-drawer-head-act">
+            <a
+              href={workbenchUrl(
+                activeSessionId ? { sessionId: activeSessionId } : draft.trim() ? { ask: draft.trim() } : undefined,
+              )}
+              className="argi-drawer-wb-btn"
+              title="在完整 AI 工作台继续当前对话"
+            >
+              <span>完整工作台</span>
+              <ArrowUpRight size={13} />
+            </a>
+            <button type="button" className="argi-drawer-close" onClick={onClose} aria-label="收起助理">
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        <div className="argi-drawer-chips">
+          {suggestions.map((s) => (
+            <button key={s.label} type="button" onClick={() => sendPrompt(s.prompt)} disabled={streaming}>
+              <Sparkles size={11} />
+              <span>{s.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {!auth.authenticated ? (
+          <div className="argi-drawer-body">
+            <div className="joyce-auth-card">
+              <div className="joyce-auth-head">
+                <Lock size={15} />
+                <span>登录后启用真实 Argi 智能助理</span>
+              </div>
+              <p>
+                你现在可以自由浏览阿吉社区全部内容；点击下方登录账号后，即可原页开启真实 AI 流式问答，并与 AI 工作台共享全部会话、文件与记忆。
+              </p>
+              <button
+                type="button"
+                className="argi-btn-primary"
+                onClick={() => onOpenLogin("登录后即可原页开启 Argi 智能助理，并自动同步 AI 工作台。")}
+              >
+                <Sparkles size={14} />
+                <span>立即登录</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="argi-drawer-body">
+              {chat.map((m) => (
+                <div key={m.id} className={`joyce-msg ${m.role}`}>
+                  {m.text || (streaming ? "正在思考并执行…" : "")}
+                  {m.toolHint ? (
+                    <div className="joyce-status">
+                      <Loader2 size={12} className="way-spin" />
+                      <span>{m.toolHint}</span>
+                    </div>
+                  ) : null}
+                  {m.approvalTitle ? (
+                    <div className="joyce-approval-alert">
+                      <ShieldAlert size={13} />
+                      <span>触发安全确认门：{m.approvalTitle}</span>
+                      <a
+                        href={workbenchUrl(activeSessionId ? { sessionId: activeSessionId } : undefined)}
+                        className="joyce-wb-link"
+                      >
+                        去工作台审批 →
+                      </a>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+              <div ref={endRef} />
+            </div>
+
+            <form
+              className="argi-drawer-input"
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendPrompt(draft);
+              }}
+            >
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                disabled={streaming}
+                placeholder={`围绕「${ctxLabel}」问点什么…`}
+              />
+              {streaming ? (
+                <button type="button" className="argi-stop-btn" onClick={() => stopRef.current?.()} title="停止生成">
+                  <Square size={13} />
+                </button>
+              ) : (
+                <button type="submit" className="argi-send-btn" disabled={!draft.trim()} aria-label="发送">
+                  <Send size={14} />
+                </button>
+              )}
+            </form>
+
+            <div className="argi-drawer-foot">
+              {activeSessionId ? (
+                <a href={workbenchUrl({ sessionId: activeSessionId })} className="joyce-wb-link">
+                  已实时同步工作台会话 · 在完整工作台展开 →
+                </a>
+              ) : (
+                <span>已连接真实 AI 工作台 · 拖拽左边缘可自由调宽</span>
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+    </>
+  );
+}

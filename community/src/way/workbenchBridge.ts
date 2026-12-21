@@ -1,10 +1,7 @@
 /**
- * 阿吉社区 ↔ ArgiAI 智能工作台 同源桥接模块
+ * 阿吉社区 ↔ ArgiAI 智能工作台 同源全栈桥接模块
  *
- * 与工作台（/workbench/）共享同一源与同一套后端 Token（localStorage `argiai_token`）：
- * 1. 自动复用工作台登录态（GET /api/auth/me）
- * 2. 在社区右侧栏实时调用真实后端 SSE 对话（POST /api/sessions/{id}/messages + /api/runs/{id}/stream）
- * 3. 一键携带当前会话或问题上下文无缝跳转到 /workbench/ 继续深度工作
+ * 与工作台（/workbench/）共享同一源、同一 Token（`argiai_token`）与同一套后端用户档案/收藏/会话数据。
  */
 
 const TOKEN_KEY = "argiai_token";
@@ -18,51 +15,34 @@ export function getAuthToken(): string {
   }
 }
 
-export function clearAuthToken(): void {
+export function setAuthToken(token: string): void {
   try {
-    window.localStorage.removeItem(TOKEN_KEY);
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
   } catch {
     // ignore
   }
 }
 
+export function clearAuthToken(): void {
+  setAuthToken("");
+}
+
 export interface AuthState {
   authenticated: boolean;
   subject: string;
+  displayName: string;
+  avatarColor: string;
+  roleTitle: string;
 }
 
-export async function checkBackendAuth(): Promise<AuthState> {
-  const token = getAuthToken();
-  const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  try {
-    const resp = await fetch("/api/auth/me", { headers });
-    if (!resp.ok) {
-      if (resp.status === 401 && token) clearAuthToken();
-      return { authenticated: false, subject: "" };
-    }
-    const data = await resp.json();
-    return {
-      authenticated: Boolean(data?.authenticated),
-      subject: String(data?.subject || ""),
-    };
-  } catch {
-    return { authenticated: false, subject: "" };
-  }
-}
-
-export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: string }): string {
-  const params = new URLSearchParams();
-  if (opts?.sessionId) params.set("session", opts.sessionId);
-  if (opts?.ask) params.set("ask", opts.ask);
-  if (opts?.next) params.set("next", opts.next);
-  const qs = params.toString();
-  return qs ? `/workbench/?${qs}` : "/workbench/";
-}
-
-export function openWorkbench(opts?: { sessionId?: string; ask?: string; next?: string }): void {
-  window.location.href = workbenchUrl(opts);
-}
+export const EMPTY_AUTH: AuthState = {
+  authenticated: false,
+  subject: "",
+  displayName: "",
+  avatarColor: "#7C3AED",
+  roleTitle: "",
+};
 
 async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
@@ -74,7 +54,7 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const resp = await fetch(path, { ...init, headers });
   if (resp.status === 401) {
     clearAuthToken();
-    const err = new Error("UNAUTHORIZED");
+    const err = new Error("登录状态已过期，请重新登录");
     (err as any).status = 401;
     throw err;
   }
@@ -83,6 +63,151 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(data?.message || `请求失败 (${resp.status})`);
   }
   return data as T;
+}
+
+export async function checkBackendAuth(): Promise<AuthState> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  try {
+    const resp = await fetch("/api/auth/me", { headers });
+    if (!resp.ok) {
+      if (resp.status === 401 && token) clearAuthToken();
+      return EMPTY_AUTH;
+    }
+    const data = await resp.json();
+    if (!data?.authenticated) return EMPTY_AUTH;
+    return {
+      authenticated: true,
+      subject: String(data.subject || "owner"),
+      displayName: String(data.display_name || data.subject || "owner"),
+      avatarColor: String(data.avatar_color || "#7C3AED"),
+      roleTitle: String(data.role_title || "ArgiAI 成员"),
+    };
+  } catch {
+    return EMPTY_AUTH;
+  }
+}
+
+export async function loginBackend(account: string, password: string): Promise<AuthState> {
+  const resp = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account, password }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.message || "账号或密码不正确");
+  }
+  setAuthToken(String(data.token || ""));
+  return {
+    authenticated: true,
+    subject: String(data.subject || account),
+    displayName: String(data.display_name || data.subject || account),
+    avatarColor: String(data.avatar_color || "#7C3AED"),
+    roleTitle: "ArgiAI 工作台成员",
+  };
+}
+
+export async function logoutBackend(): Promise<void> {
+  const token = getAuthToken();
+  if (token) {
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // ignore
+    }
+  }
+  clearAuthToken();
+}
+
+export async function changeBackendPassword(oldPassword: string, newPassword: string): Promise<void> {
+  await apiJson("/api/auth/password", {
+    method: "POST",
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  });
+}
+
+export interface UnifiedProfileData {
+  profile: {
+    account: string;
+    display_name: string;
+    role_title: string;
+    bio: string;
+    avatar_color: string;
+    preferences: Record<string, any>;
+  };
+  stats: {
+    sessions: number;
+    tasks: number;
+    memories: number;
+    files: number;
+    pending_approvals: number;
+    bookmarks: number;
+    enrollments: number;
+  };
+  recent_sessions: Array<{ id: string; title: string; updated_at: string }>;
+  recent_tasks: Array<{ id: string; title: string; status: string; updated_at: string }>;
+  recent_memories: Array<{ id: string; scope: string; content: string; updated_at: string }>;
+  bookmarks: Array<{ route: string; title: string; kind: string; module: string; saved_at: string }>;
+  enrollments: Array<{ route: string; title: string; kind: string; note?: string; state: string; created_at: string }>;
+}
+
+export async function fetchUnifiedProfile(): Promise<UnifiedProfileData> {
+  return apiJson<UnifiedProfileData>("/api/profile");
+}
+
+export async function updateUnifiedProfile(patch: {
+  display_name?: string;
+  role_title?: string;
+  bio?: string;
+  avatar_color?: string;
+}): Promise<UnifiedProfileData["profile"]> {
+  const res = await apiJson<{ profile: UnifiedProfileData["profile"] }>("/api/profile", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return res.profile;
+}
+
+export async function toggleBackendBookmark(item: {
+  route: string;
+  title: string;
+  kind?: string;
+  module?: string;
+}): Promise<{ bookmarked: boolean; total: number }> {
+  return apiJson("/api/profile/bookmarks/toggle", {
+    method: "POST",
+    body: JSON.stringify({
+      route: item.route,
+      title: item.title,
+      kind: item.kind || "内容",
+      module: item.module || "community",
+    }),
+  });
+}
+
+export async function removeBackendEnrollment(route: string): Promise<void> {
+  await apiJson(`/api/profile/enrollments?route=${encodeURIComponent(route)}`, {
+    method: "DELETE",
+  });
+}
+
+export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string }): string {
+  const params = new URLSearchParams();
+  if (opts?.sessionId) params.set("session", opts.sessionId);
+  if (opts?.ask) params.set("ask", opts.ask);
+  if (opts?.next) params.set("next", opts.next);
+  if (opts?.tab) params.set("tab", opts.tab);
+  const qs = params.toString();
+  return qs ? `/workbench/?${qs}` : "/workbench/";
+}
+
+export function openWorkbench(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string }): void {
+  window.location.href = workbenchUrl(opts);
 }
 
 export async function ensureCommunitySession(): Promise<string> {
@@ -146,7 +271,7 @@ export async function startCommunityChat(
       });
       if (resp.status === 401) {
         clearAuthToken();
-        handlers.onError("登录状态已过期，请重新登录工作台。", true);
+        handlers.onError("登录状态已过期，请重新登录。", true);
         return;
       }
       if (!resp.ok || !resp.body) {

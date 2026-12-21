@@ -35,3 +35,59 @@ def test_login_me_and_logout_revokes_token(client: TestClient):
     out = client.post("/api/auth/logout", headers=headers)
     assert out.status_code == 200
     assert client.get("/api/info", headers=headers).status_code == 401
+
+
+def test_unified_profile_bookmarks_and_password_change(client: TestClient, auth_headers: dict[str, str]):
+    # 1. Read default unified profile
+    p = client.get("/api/profile", headers=auth_headers)
+    assert p.status_code == 200
+    data = p.json()
+    assert data["profile"]["account"] == "owner"
+    assert "sessions" in data["stats"] and "bookmarks" in data["stats"]
+
+    # 2. Update profile display_name & bio -> reflected in /api/auth/me
+    upd = client.patch(
+        "/api/profile",
+        headers=auth_headers,
+        json={"display_name": "小阿吉", "role_title": "产品负责人", "bio": "全栈联动测试"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["profile"]["display_name"] == "小阿吉"
+    me = client.get("/api/auth/me", headers=auth_headers).json()
+    assert me["display_name"] == "小阿吉"
+
+    # 3. Bookmark toggle & enrollment persistence
+    bm1 = client.post(
+        "/api/profile/bookmarks/toggle",
+        headers=auth_headers,
+        json={"route": "/learning/courses/d2l", "title": "动手学深度学习", "kind": "课程", "module": "learning"},
+    )
+    assert bm1.status_code == 200 and bm1.json()["bookmarked"] is True
+    bm2 = client.post(
+        "/api/profile/bookmarks/toggle",
+        headers=auth_headers,
+        json={"route": "/learning/courses/d2l", "title": "动手学深度学习", "kind": "课程", "module": "learning"},
+    )
+    assert bm2.status_code == 200 and bm2.json()["bookmarked"] is False
+
+    en = client.post(
+        "/api/profile/enrollments",
+        headers=auth_headers,
+        json={"route": "/community/events/product-night", "title": "AI 产品夜", "kind": "活动"},
+    )
+    assert en.status_code == 200 and en.json()["enrolled"] is True
+
+    # 4. Change password & re-login with new password
+    bad_pw = client.post(
+        "/api/auth/password",
+        headers=auth_headers,
+        json={"old_password": "wrong", "new_password": "new-secure-pass"},
+    )
+    assert bad_pw.status_code == 401
+    ok_pw = client.post(
+        "/api/auth/password",
+        headers=auth_headers,
+        json={"old_password": "test-secret-pass", "new_password": "new-secure-pass"},
+    )
+    assert ok_pw.status_code == 200
+    assert client.post("/api/auth/login", json={"account": "owner", "password": "new-secure-pass"}).status_code == 200
