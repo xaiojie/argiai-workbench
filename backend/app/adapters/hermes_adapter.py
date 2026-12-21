@@ -501,7 +501,12 @@ class HermesRunner:
         ok = status in _TERMINAL_OK
         text = "".join(text_parts).strip() or self._extract_text(detail.get("output"))
         reasoning = "".join(reasoning_parts).strip()
-        model = str(detail.get("model") or "hermes-agent")
+        existing_run = self.store.get_run(ctx.run_id) or {}
+        raw_model = str(detail.get("model") or "").strip()
+        if not raw_model or raw_model == "hermes-agent":
+            model = str(existing_run.get("model") or "hermes-agent")
+        else:
+            model = raw_model
         if not text:
             text = "（Hermes 执行完成，未返回正文内容）" if ok else "（Hermes 执行失败）"
 

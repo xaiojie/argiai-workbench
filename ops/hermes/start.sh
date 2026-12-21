@@ -90,6 +90,7 @@ docker run -d --name "$NAME" \
   -v "$WORKSPACE:/workspace" \
   --env-file "$DATA/.env" \
   -e HERMES_HOME=/opt/data \
+  -e HERMES_WRITE_SAFE_ROOT=/workspace:/opt/data \
   "$IMAGE" gateway run --no-supervise -v >/dev/null
 
 # 5) 等待健康就绪
