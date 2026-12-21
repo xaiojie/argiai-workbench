@@ -1,4 +1,4 @@
-"""任务与执行空间：异步执行、取消、重跑、四段审计回执、真 SSE 流与产物管理。"""
+"""任务与执行空间：多租户隔离、异步执行、取消、重跑、四段审计回执、真 SSE 流与产物管理。"""
 from __future__ import annotations
 
 import asyncio
@@ -10,8 +10,9 @@ from pydantic import BaseModel, Field
 
 from app.core.container import Container
 from app.core.errors import err
+from app.core.rbac import Principal
 from app.core.runtime import RunRequest
-from app.routers.deps import get_container, get_subject
+from app.routers.deps import get_container, get_principal, require_feature, require_perm
 from app.store.sqlite_store import utcnow
 
 router = APIRouter(tags=["任务与执行"])
@@ -32,21 +33,32 @@ class RunTaskBody(BaseModel):
 
 
 @router.get("/api/tasks")
-def list_tasks(status: str | None = None, q: str = "", ctn: Container = Depends(get_container)):
-    items = ctn.store.list_tasks(status=status, q=q)
+def list_tasks(
+    status: str | None = None,
+    q: str = "",
+    principal: Principal = Depends(require_perm("task.read")),
+    _: Principal = Depends(require_feature("tasks")),
+    ctn: Container = Depends(get_container),
+):
+    items = ctn.store.list_tasks(status=status, q=q, tenant_id=principal.tenant_id)
     for item in items:
-        runs = ctn.store.list_runs(task_id=item["id"], limit=1)
+        runs = ctn.store.list_runs(task_id=item["id"], tenant_id=principal.tenant_id, limit=1)
         item["latest_run"] = runs[0] if runs else None
-        item["artifacts_count"] = len(ctn.store.list_artifacts(task_id=item["id"]))
+        item["artifacts_count"] = len(ctn.store.list_artifacts(task_id=item["id"], tenant_id=principal.tenant_id))
     return {"items": items, "total": len(items)}
 
 
 @router.post("/api/tasks")
 def create_task(
     body: CreateTaskBody,
-    subject: str = Depends(get_subject),
+    principal: Principal = Depends(require_perm("task.write")),
+    _: Principal = Depends(require_feature("tasks")),
     ctn: Container = Depends(get_container),
 ):
+    tenant = ctn.store.get_tenant(principal.tenant_id)
+    max_tasks = int(((tenant or {}).get("quota") or {}).get("max_tasks") or 0)
+    if max_tasks > 0 and ctn.store.stats(tenant_id=principal.tenant_id)["tasks"] >= max_tasks:
+        raise err("QUOTA_EXCEEDED", f"当前租户任务数已达上限（{max_tasks}）")
     runner = (body.runner or ctn.default_runner()).strip().lower()
     if runner not in ("hermes", "direct"):
         runner = ctn.default_runner()
@@ -55,16 +67,19 @@ def create_task(
         description=body.description,
         runner=runner,
         model=ctn.active_model_name(),
+        tenant_id=principal.tenant_id,
+        owner_id=principal.username,
     )
     run = None
     if body.run_immediately:
-        if ctn.runs.active_count() >= ctn.max_parallel():
+        if ctn.runs.active_count() >= ctn.max_parallel(principal.tenant_id):
             raise err("CONCURRENCY_LIMIT")
         prompt = body.description.strip() or body.title.strip()
         run = ctn.runs.start(
             RunRequest(
                 prompt=prompt,
-                subject=subject,
+                subject=principal.username,
+                tenant_id=principal.tenant_id,
                 task_id=task["id"],
                 kind="task",
                 runner=runner,
@@ -75,12 +90,17 @@ def create_task(
 
 
 @router.get("/api/tasks/{task_id}")
-def get_task_detail(task_id: str, ctn: Container = Depends(get_container)):
-    task = ctn.store.get_task(task_id)
+def get_task_detail(
+    task_id: str,
+    principal: Principal = Depends(require_perm("task.read")),
+    _: Principal = Depends(require_feature("tasks")),
+    ctn: Container = Depends(get_container),
+):
+    task = ctn.store.get_task(task_id, tenant_id=principal.tenant_id)
     if not task:
         raise err("TASK_NOT_FOUND")
-    runs = ctn.store.list_runs(task_id=task_id, limit=30)
-    artifacts = ctn.store.list_artifacts(task_id=task_id)
+    runs = ctn.store.list_runs(task_id=task_id, tenant_id=principal.tenant_id, limit=30)
+    artifacts = ctn.store.list_artifacts(task_id=task_id, tenant_id=principal.tenant_id)
     latest_events = ctn.store.list_events(runs[0]["id"]) if runs else []
     return {
         "task": task,
@@ -91,8 +111,13 @@ def get_task_detail(task_id: str, ctn: Container = Depends(get_container)):
 
 
 @router.delete("/api/tasks/{task_id}")
-def delete_task(task_id: str, ctn: Container = Depends(get_container)):
-    if not ctn.store.get_task(task_id):
+def delete_task(
+    task_id: str,
+    principal: Principal = Depends(require_perm("task.delete")),
+    _: Principal = Depends(require_feature("tasks")),
+    ctn: Container = Depends(get_container),
+):
+    if not ctn.store.get_task(task_id, tenant_id=principal.tenant_id):
         raise err("TASK_NOT_FOUND")
     ctn.store.update_task(task_id, {"deleted_at": utcnow()})
     return {"id": task_id, "deleted": True}
@@ -103,18 +128,19 @@ def run_task(
     task_id: str,
     body: RunTaskBody | None = None,
     x_idem_key: str | None = Header(None),
-    subject: str = Depends(get_subject),
+    principal: Principal = Depends(require_perm("task.write")),
+    _: Principal = Depends(require_feature("tasks")),
     ctn: Container = Depends(get_container),
 ):
-    task = ctn.store.get_task(task_id)
+    task = ctn.store.get_task(task_id, tenant_id=principal.tenant_id)
     if not task:
         raise err("TASK_NOT_FOUND")
     if x_idem_key:
-        old_rid = ctn.store.get_idem(x_idem_key, f"task-run:{task_id}")
+        old_rid = ctn.store.get_idem(x_idem_key, f"task-run:{principal.tenant_id}:{task_id}")
         if old_rid:
-            old = ctn.store.get_run(old_rid)
+            old = ctn.store.get_run(old_rid, tenant_id=principal.tenant_id)
             return {"run_id": old_rid, "status": old["status"] if old else "queued", "deduped": True}
-    if ctn.runs.active_count() >= ctn.max_parallel():
+    if ctn.runs.active_count() >= ctn.max_parallel(principal.tenant_id):
         raise err("CONCURRENCY_LIMIT")
 
     payload = body or RunTaskBody()
@@ -123,7 +149,8 @@ def run_task(
     run = ctn.runs.start(
         RunRequest(
             prompt=prompt,
-            subject=subject,
+            subject=principal.username,
+            tenant_id=principal.tenant_id,
             session_id=task.get("session_id", ""),
             task_id=task_id,
             kind="task",
@@ -132,24 +159,36 @@ def run_task(
         )
     )
     if x_idem_key:
-        ctn.store.remember_idem(x_idem_key, f"task-run:{task_id}", run["id"])
+        ctn.store.remember_idem(x_idem_key, f"task-run:{principal.tenant_id}:{task_id}", run["id"])
     return {"run_id": run["id"], "status": run["status"], "runner": run["runner"]}
 
 
 @router.get("/api/runs/{run_id}")
-def get_run(run_id: str, ctn: Container = Depends(get_container)):
-    run = ctn.store.get_run(run_id)
+def get_run(
+    run_id: str,
+    principal: Principal = Depends(get_principal),
+    ctn: Container = Depends(get_container),
+):
+    tid = None if principal.is_super_admin else principal.tenant_id
+    run = ctn.store.get_run(run_id, tenant_id=tid)
     if not run:
         raise err("RUN_NOT_FOUND")
     events = ctn.store.list_events(run_id)
-    artifacts = ctn.store.list_artifacts(run_id=run_id)
-    approvals = ctn.store.list_confirmations(run_id=run_id)
+    artifacts = ctn.store.list_artifacts(run_id=run_id, tenant_id=tid)
+    approvals = ctn.store.list_confirmations(run_id=run_id, tenant_id=tid)
     return {"run": run, "events": events, "artifacts": artifacts, "approvals": approvals}
 
 
 @router.get("/api/runs/{run_id}/stream")
-async def stream_run(run_id: str, request: Request, after: int = 0, ctn: Container = Depends(get_container)):
-    if not await asyncio.to_thread(ctn.store.get_run, run_id):
+async def stream_run(
+    run_id: str,
+    request: Request,
+    after: int = 0,
+    principal: Principal = Depends(get_principal),
+    ctn: Container = Depends(get_container),
+):
+    tid = None if principal.is_super_admin else principal.tenant_id
+    if not await asyncio.to_thread(ctn.store.get_run, run_id, tenant_id=tid):
         raise err("RUN_NOT_FOUND")
 
     async def event_gen():
@@ -179,17 +218,27 @@ async def stream_run(run_id: str, request: Request, after: int = 0, ctn: Contain
 
 
 @router.post("/api/runs/{run_id}/stop")
-def stop_run(run_id: str, ctn: Container = Depends(get_container)):
-    if not ctn.store.get_run(run_id):
+def stop_run(
+    run_id: str,
+    principal: Principal = Depends(get_principal),
+    ctn: Container = Depends(get_container),
+):
+    tid = None if principal.is_super_admin else principal.tenant_id
+    if not ctn.store.get_run(run_id, tenant_id=tid):
         raise err("RUN_NOT_FOUND")
     return {"run_id": run_id, "stopped": ctn.runs.stop(run_id)}
 
 
 @router.get("/api/tasks/{task_id}/audit")
-def export_task_audit(task_id: str, ctn: Container = Depends(get_container)):
-    if not ctn.store.get_task(task_id):
+def export_task_audit(
+    task_id: str,
+    principal: Principal = Depends(require_perm("task.read", "audit.read")),
+    ctn: Container = Depends(get_container),
+):
+    tid = None if principal.is_super_admin else principal.tenant_id
+    if not ctn.store.get_task(task_id, tenant_id=tid):
         raise err("TASK_NOT_FOUND")
-    runs = ctn.store.list_runs(task_id=task_id, limit=50)
+    runs = ctn.store.list_runs(task_id=task_id, tenant_id=tid, limit=50)
     lines = []
     for r in reversed(runs):
         for ev in ctn.store.list_events(r["id"]):
@@ -198,6 +247,12 @@ def export_task_audit(task_id: str, ctn: Container = Depends(get_container)):
 
 
 @router.get("/api/artifacts")
-def list_artifacts(session_id: str = "", task_id: str = "", run_id: str = "", ctn: Container = Depends(get_container)):
-    items = ctn.store.list_artifacts(run_id=run_id, session_id=session_id, task_id=task_id)
+def list_artifacts(
+    session_id: str = "",
+    task_id: str = "",
+    run_id: str = "",
+    principal: Principal = Depends(get_principal),
+    ctn: Container = Depends(get_container),
+):
+    items = ctn.store.list_artifacts(run_id=run_id, session_id=session_id, task_id=task_id, tenant_id=principal.tenant_id)
     return {"items": items, "total": len(items)}

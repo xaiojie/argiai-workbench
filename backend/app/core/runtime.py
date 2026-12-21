@@ -20,6 +20,7 @@ POOL_MAX_WORKERS = 16
 class RunRequest:
     prompt: str
     subject: str = "owner"
+    tenant_id: str = "default"
     session_id: str = ""
     task_id: str = ""
     kind: str = "chat"           # chat | task
@@ -34,6 +35,7 @@ class RunRequest:
 class RunContext:
     run_id: str
     subject: str
+    tenant_id: str = "default"
     session_id: str = ""
     task_id: str = ""
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -67,6 +69,7 @@ class ApprovalBroker:
         timeout_s: int | None = None,
     ) -> dict[str, Any]:
         rec = self.store.create_confirmation({
+            "tenant_id": ctx.tenant_id,
             "run_id": ctx.run_id,
             "session_id": ctx.session_id,
             "task_id": ctx.task_id,
@@ -206,9 +209,11 @@ class RunManager:
         self._ensure_pool()
         rid = f"R-{uuid.uuid4().hex[:10]}"
         runner_name = (req.runner or self.container.default_runner()).strip().lower()
-        runner_obj = self.container.make_runner(runner_name)
+        runner_obj = self.container.make_runner(runner_name, tenant_id=req.tenant_id)
         run = self.container.store.create_run(
             run_id=rid,
+            tenant_id=req.tenant_id,
+            owner_id=req.subject,
             session_id=req.session_id,
             task_id=req.task_id,
             runner=runner_obj.name,
@@ -223,6 +228,7 @@ class RunManager:
         ctx = RunContext(
             run_id=rid,
             subject=req.subject,
+            tenant_id=req.tenant_id,
             session_id=req.session_id,
             task_id=req.task_id,
             cancel=cancel_ev,

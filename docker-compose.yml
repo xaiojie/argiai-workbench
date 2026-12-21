@@ -65,6 +65,7 @@ services:
       ARGI_ADMIN_PASSWORD: ${ARGI_ADMIN_PASSWORD:-argiai-local}
       ARGI_AUTH_SECRET: ${ARGI_AUTH_SECRET:-change-me-to-a-strong-random-secret}
       ARGI_TOKEN_TTL_HOURS: ${ARGI_TOKEN_TTL_HOURS:-24}
+      ARGI_DB_URL: ${ARGI_DB_URL:-}
       ARGI_DB: /app/var/argiai.db
       ARGI_WORKSPACE: /workspace
       ARGI_HERMES_DATA: /app/var/hermes

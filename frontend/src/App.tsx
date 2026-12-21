@@ -22,6 +22,7 @@ export const App: React.FC = () => {
   const [displayName, setDisplayName] = useState('');
   const [avatarColor, setAvatarColor] = useState('#7C3AED');
   const [roleTitle, setRoleTitle] = useState('ArgiAI 工作台成员');
+  const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>(readInitialTab);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -61,6 +62,7 @@ export const App: React.FC = () => {
         setDisplayName(me.display_name || me.subject);
         setAvatarColor(me.avatar_color || '#7C3AED');
         setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
+        setCanAccessAdmin(Boolean(me.can_access_admin));
       }
     } catch {
       // ignore
@@ -140,6 +142,7 @@ export const App: React.FC = () => {
           setDisplayName(me.display_name || me.subject);
           setAvatarColor(me.avatar_color || '#7C3AED');
           setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
+          setCanAccessAdmin(Boolean(me.can_access_admin));
           await bootstrapAuthed(me.subject);
           return;
         }
@@ -227,6 +230,7 @@ export const App: React.FC = () => {
         displayName={displayName || subject}
         avatarColor={avatarColor}
         roleTitle={roleTitle}
+        canAccessAdmin={canAccessAdmin}
         onProfileUpdated={refreshProfileIdentity}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}

@@ -1,4 +1,4 @@
-"""账户认证（标准 RFC 7519 HS256 JWT + SQLite 持久化吊销）与默认拒绝鉴权中间件。"""
+"""多租户账户认证（标准 RFC 7519 HS256 JWT + 数据库持久化吊销 + 实时用户/租户状态校验 + RBAC Principal）。"""
 from __future__ import annotations
 
 import base64
@@ -9,9 +9,13 @@ import os
 import threading
 import time
 import uuid
+from typing import Any
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
+
+from app.core.rbac import DEFAULT_TENANT_ID, Principal
+from app.store.sqlite_store import utcnow
 
 WHITELIST = frozenset({
     "/healthz",
@@ -65,33 +69,91 @@ class AuthService:
         store=None,
     ):
         self._secret = secret.encode("utf-8")
-        self.username = username
+        self.username = username.strip() or "owner"
         self.password = password
         self._password_hash = password_hash
         self.ttl_s = max(1, int(ttl_hours)) * 3600
         self.store = store
         self._revoked: set[str] = set()
         self._lock = threading.Lock()
+        self.ensure_bootstrap_owner()
 
-    def check_password(self, raw_password: str) -> bool:
+    def ensure_bootstrap_owner(self) -> None:
+        """确保默认主租户的平台超级管理员账号在 users 表中存在，并平滑迁移旧单用户配置。"""
+        if self.store is None:
+            return
+        existing = self.store.get_user_by_username(self.username, include_secret=True)
+        if existing:
+            return
+        saved_auth = self.store.get_settings("auth")
+        saved_prof = self.store.get_settings("user_profile")
+        pw_hash = str(self._password_hash or saved_auth.get("password_hash") or "").strip()
+        if not pw_hash:
+            pw_hash = hash_password(self.password)
+        display_name = str(saved_prof.get("display_name") or ("阿吉管理员" if self.username == "owner" else self.username))
+        role_title = str(saved_prof.get("role_title") or "平台超级管理员")
+        bio = str(saved_prof.get("bio") or "正在使用 ArgiAI 智能工作台与阿吉社区")
+        avatar_color = str(saved_prof.get("avatar_color") or "#7C3AED")
+        try:
+            self.store.create_user(
+                user_id=f"U-{self.username}",
+                username=self.username,
+                password_hash=pw_hash,
+                tenant_id=DEFAULT_TENANT_ID,
+                role_id="super_admin",
+                display_name=display_name,
+                role_title=role_title,
+                bio=bio,
+                avatar_color=avatar_color,
+                status="active",
+            )
+        except Exception:
+            # 并发启动容错
+            pass
+
+    def check_password(self, raw_password: str, username: str | None = None) -> bool:
+        if self.store is not None:
+            uname = (username or self.username).strip()
+            u = self.store.get_user_by_username(uname, include_secret=True)
+            if u is None and uname == "admin":
+                u = self.store.get_user_by_username(self.username, include_secret=True)
+            if u and u.get("password_hash"):
+                return verify_password_hash(raw_password, str(u["password_hash"]))
         if self._password_hash:
             return verify_password_hash(raw_password, self._password_hash)
         return hmac.compare_digest(raw_password, self.password)
 
-    def set_password_hash(self, encoded: str) -> None:
+    def set_password_hash(self, encoded: str, username: str | None = None) -> None:
+        uname = (username or self.username).strip()
         with self._lock:
-            self._password_hash = encoded
+            if uname == self.username:
+                self._password_hash = encoded
+        if self.store is not None:
+            u = self.store.get_user_by_username(uname, include_secret=True)
+            if u:
+                self.store.update_user(u["id"], {"password_hash": encoded})
 
     def _sign_input(self, signing_input: str) -> str:
         digest = hmac.new(self._secret, signing_input.encode("utf-8"), hashlib.sha256).digest()
         return _b64url_encode(digest)
 
-    def issue(self, subject: str = "owner", *, ttl_hours: int | None = None) -> tuple[str, int]:
+    def issue(
+        self,
+        subject: str = "owner",
+        *,
+        ttl_hours: int | None = None,
+        user_id: str = "",
+        tenant_id: str = DEFAULT_TENANT_ID,
+        role_id: str = "super_admin",
+    ) -> tuple[str, int]:
         now = int(time.time())
         ttl_s = max(1, int(ttl_hours)) * 3600 if ttl_hours is not None else self.ttl_s
         exp = now + ttl_s
         payload = {
             "sub": subject,
+            "uid": user_id or f"U-{subject}",
+            "tid": tenant_id or DEFAULT_TENANT_ID,
+            "role": role_id or "member",
             "iat": now,
             "exp": exp,
             "jti": uuid.uuid4().hex[:16],
@@ -101,14 +163,126 @@ class AuthService:
         sig = self._sign_input(signing_input)
         return f"{signing_input}.{sig}", exp
 
-    def login(self, account: str, password: str, *, remember: bool = False) -> tuple[str, str, int, int] | None:
+    def authenticate(self, account: str, password: str, *, remember: bool = False) -> tuple[dict[str, Any] | None, str | None]:
+        """校验账号密码、用户启停状态与所属租户状态，返回 (登录结果 dict, 错误码)。"""
         acc = account.strip()
-        allowed_accounts = {self.username, "owner", "admin"}
-        if acc in allowed_accounts and self.check_password(password):
-            ttl_h = 24 * 30 if remember else max(1, self.ttl_s // 3600)
+        if not acc:
+            return None, "AUTH_DENIED"
+        ttl_h = 24 * 30 if remember else max(1, self.ttl_s // 3600)
+
+        if self.store is not None:
+            user = self.store.get_user_by_username(acc, include_secret=True)
+            if user is None and acc == "admin":
+                user = self.store.get_user_by_username(self.username, include_secret=True)
+            if user is None:
+                return None, "AUTH_DENIED"
+            if not verify_password_hash(password, str(user.get("password_hash") or "")):
+                return None, "AUTH_DENIED"
+            if user.get("status") != "active":
+                return None, "ACCOUNT_DISABLED"
+            tenant = self.store.get_tenant(user["tenant_id"])
+            if not tenant or tenant.get("status") != "active":
+                return None, "TENANT_SUSPENDED"
+
+            self.store.update_user(user["id"], {"last_login_at": utcnow()})
+            token, exp = self.issue(
+                user["username"],
+                ttl_hours=ttl_h,
+                user_id=user["id"],
+                tenant_id=user["tenant_id"],
+                role_id=user["role_id"],
+            )
+            principal, _ = self.resolve_principal({
+                "sub": user["username"],
+                "uid": user["id"],
+                "tid": user["tenant_id"],
+                "role": user["role_id"],
+                "iat": int(time.time()),
+            })
+            return {
+                "token": token,
+                "expires_at": exp,
+                "ttl_hours": ttl_h,
+                "user": self.store.get_user(user["id"]),
+                "tenant": tenant,
+                "principal": principal,
+            }, None
+
+        # 无 store 时的降级兼容
+        if acc in {self.username, "owner", "admin"} and self.check_password(password):
             token, exp = self.issue(self.username, ttl_hours=ttl_h)
-            return token, self.username, exp, ttl_h
-        return None
+            return {"token": token, "expires_at": exp, "ttl_hours": ttl_h, "user": None, "tenant": None, "principal": None}, None
+        return None, "AUTH_DENIED"
+
+    def login(self, account: str, password: str, *, remember: bool = False) -> tuple[str, str, int, int] | None:
+        res, _ = self.authenticate(account, password, remember=remember)
+        if not res:
+            return None
+        sub = (res.get("user") or {}).get("username") or self.username
+        return str(res["token"]), str(sub), int(res["expires_at"]), int(res["ttl_hours"])
+
+    def resolve_principal(self, claims: dict[str, Any] | None) -> tuple[Principal | None, str | None]:
+        """根据 JWT claims 从数据库实时还原 Principal，确保禁用用户/暂停租户/强退即时生效。"""
+        if not claims:
+            return None, "AUTH_REQUIRED"
+        sub = str(claims.get("sub") or self.username)
+        uid = str(claims.get("uid") or "")
+        iat = int(claims.get("iat") or 0)
+
+        if self.store is None:
+            return Principal(
+                user_id=uid or f"U-{sub}",
+                username=sub,
+                tenant_id=str(claims.get("tid") or DEFAULT_TENANT_ID),
+                role_id=str(claims.get("role") or "super_admin"),
+                role_name="平台超级管理员",
+                display_name=sub,
+                permissions={"*"},
+            ), None
+
+        user = (self.store.get_user(uid) if uid else None) or self.store.get_user_by_username(sub)
+        if not user:
+            return None, "AUTH_REQUIRED"
+        if user.get("status") != "active":
+            return None, "ACCOUNT_DISABLED"
+
+        # 管理员强制下线检查（token_not_before）
+        nbf = int((user.get("preferences") or {}).get("token_not_before") or 0)
+        if nbf and iat and iat < nbf:
+            return None, "AUTH_REQUIRED"
+
+        tenant = self.store.get_tenant(user["tenant_id"])
+        if not tenant or tenant.get("status") != "active":
+            return None, "TENANT_SUSPENDED"
+
+        role = self.store.get_role(user["role_id"]) or {"id": user["role_id"], "name": user["role_id"], "permissions": []}
+        perms = set(role.get("permissions") or [])
+        return Principal(
+            user_id=user["id"],
+            username=user["username"],
+            tenant_id=user["tenant_id"],
+            role_id=user["role_id"],
+            role_name=str(role.get("name") or user["role_id"]),
+            display_name=str(user.get("display_name") or user["username"]),
+            avatar_color=str(user.get("avatar_color") or "#7C3AED"),
+            role_title=str(user.get("role_title") or role.get("name") or ""),
+            permissions=perms,
+        ), None
+
+    def bootstrap_principal(self) -> Principal:
+        """用于关闭鉴权模式（ARGI_AUTH=off）的默认超级管理员主体。"""
+        p, _ = self.resolve_principal({"sub": self.username, "uid": f"U-{self.username}", "tid": DEFAULT_TENANT_ID})
+        if p:
+            return p
+        return Principal(
+            user_id=f"U-{self.username}",
+            username=self.username,
+            tenant_id=DEFAULT_TENANT_ID,
+            role_id="super_admin",
+            role_name="平台超级管理员",
+            display_name="阿吉管理员",
+            permissions={"*"},
+        )
 
     def _is_revoked(self, token: str, jti: str = "") -> bool:
         with self._lock:
@@ -121,19 +295,21 @@ class AuthService:
                 return False
         return False
 
-    def revoke(self, token: str) -> None:
+    def revoke(self, token: str, *, reason: str = "logout") -> None:
         if not token:
             return
         claims = self.verify(token)
         jti = str(claims.get("jti") or "") if claims else ""
         exp = int(claims.get("exp") or (int(time.time()) + self.ttl_s)) if claims else (int(time.time()) + self.ttl_s)
+        uname = str(claims.get("sub") or "") if claims else ""
+        tid = str(claims.get("tid") or "") if claims else ""
         with self._lock:
             self._revoked.add(token)
             if jti:
                 self._revoked.add(jti)
         if jti and self.store is not None:
             try:
-                self.store.revoke_jti(jti, exp)
+                self.store.revoke_jti(jti, exp, username=uname, tenant_id=tid, reason=reason)
             except Exception:
                 pass
 
@@ -143,7 +319,6 @@ class AuthService:
         try:
             parts = token.split(".")
             if len(parts) == 3:
-                # 标准 RFC 7519 HS256 JWT
                 header_b64, payload_b64, sig = parts
                 header = json.loads(_b64url_decode(header_b64))
                 if header.get("alg") != "HS256":
@@ -152,7 +327,6 @@ class AuthService:
                     return None
                 data = json.loads(_b64url_decode(payload_b64))
             elif len(parts) == 2:
-                # 兼容旧 2 段令牌平滑过渡
                 payload_b64, sig = parts
                 if not hmac.compare_digest(self._sign_input(payload_b64), sig):
                     return None
@@ -204,14 +378,30 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
         if not path.startswith("/api/") or path in WHITELIST:
             return await call_next(request)
         if is_auth_disabled(self.container.config.get("auth.enabled", True)):
-            request.state.subject = self.container.auth.username
+            principal = self.container.auth.bootstrap_principal()
+            request.state.principal = principal
+            request.state.subject = principal.username
+            request.state.tenant_id = principal.tenant_id
             return await call_next(request)
         token = extract_token(request)
         claims = self.container.auth.verify(token)
-        if not claims:
+        principal, err_code = self.container.auth.resolve_principal(claims)
+        if not principal:
+            if err_code == "ACCOUNT_DISABLED":
+                return JSONResponse(
+                    {"code": "ACCOUNT_DISABLED", "message": "当前账号已被管理员禁用，请联系管理员", "detail": {"path": path}},
+                    status_code=403,
+                )
+            if err_code == "TENANT_SUSPENDED":
+                return JSONResponse(
+                    {"code": "TENANT_SUSPENDED", "message": "所属租户已暂停服务，请联系平台管理员", "detail": {"path": path}},
+                    status_code=403,
+                )
             return JSONResponse(
                 {"code": "AUTH_REQUIRED", "message": "需要登录后才能访问该接口", "detail": {"path": path}},
                 status_code=401,
             )
-        request.state.subject = str(claims.get("sub") or self.container.auth.username)
+        request.state.principal = principal
+        request.state.subject = principal.username
+        request.state.tenant_id = principal.tenant_id
         return await call_next(request)

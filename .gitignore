@@ -29,6 +29,9 @@ community/node_modules/
 community/dist/
 community/www/
 community/.vite/
+admin/node_modules/
+admin/dist/
+admin/.vite/
 *.log
 npm-debug.log*
 pnpm-debug.log*

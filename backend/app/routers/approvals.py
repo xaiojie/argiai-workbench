@@ -1,12 +1,13 @@
-"""安全确认门（高危操作人工审批）路由。"""
+"""安全确认门（高危操作人工审批）路由（多租户隔离 + RBAC + 审计记录）。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from app.core.container import Container
 from app.core.errors import err
-from app.routers.deps import get_container, get_subject
+from app.core.rbac import Principal
+from app.routers.deps import get_client_ip, get_container, require_perm
 
 router = APIRouter(prefix="/api/approvals", tags=["安全确认门"])
 
@@ -21,16 +22,27 @@ def list_approvals(
     status: str | None = None,
     run_id: str | None = None,
     session_id: str | None = None,
+    principal: Principal = Depends(require_perm("approval.read")),
     ctn: Container = Depends(get_container),
 ):
-    items = ctn.store.list_confirmations(status=status, run_id=run_id, session_id=session_id)
+    items = ctn.store.list_confirmations(
+        status=status,
+        run_id=run_id,
+        session_id=session_id,
+        tenant_id=principal.tenant_id,
+    )
     pending = sum(1 for i in items if i["status"] == "PENDING")
     return {"items": items, "total": len(items), "pending": pending}
 
 
 @router.get("/{approval_id}")
-def get_approval(approval_id: str, ctn: Container = Depends(get_container)):
-    rec = ctn.store.get_confirmation(approval_id)
+def get_approval(
+    approval_id: str,
+    principal: Principal = Depends(require_perm("approval.read")),
+    ctn: Container = Depends(get_container),
+):
+    tid = None if principal.is_super_admin else principal.tenant_id
+    rec = ctn.store.get_confirmation(approval_id, tenant_id=tid)
     if not rec:
         raise err("APPROVAL_NOT_FOUND")
     return rec
@@ -40,26 +52,27 @@ def get_approval(approval_id: str, ctn: Container = Depends(get_container)):
 def decide_approval(
     approval_id: str,
     body: DecideBody,
-    subject: str = Depends(get_subject),
+    request: Request,
+    principal: Principal = Depends(require_perm("approval.decide")),
     ctn: Container = Depends(get_container),
 ):
     decision = body.decision.strip().lower()
     if decision not in ("approve", "reject"):
         raise err("CONFIG_INVALID", "decision 仅支持 approve 或 reject")
-    existing = ctn.store.get_confirmation(approval_id)
+    tid = None if principal.is_super_admin else principal.tenant_id
+    existing = ctn.store.get_confirmation(approval_id, tenant_id=tid)
     if not existing:
         raise err("APPROVAL_NOT_FOUND")
     if existing["status"] != "PENDING":
         raise err("APPROVAL_ALREADY_DECIDED")
 
-    updated = ctn.approvals.resolve(approval_id, decision, subject, body.note.strip())
+    updated = ctn.approvals.resolve(approval_id, decision, principal.username, body.note.strip())
     if not updated:
         raise err("APPROVAL_ALREADY_DECIDED")
 
-    # 若由 Hermes Gateway 发起的审批，同步回传给 Hermes
     hermes_forwarded = False
     if updated.get("hermes_run_id"):
-        runner = ctn.make_hermes_runner()
+        runner = ctn.make_hermes_runner(tenant_id=existing.get("tenant_id"))
         args = updated.get("args") if isinstance(updated.get("args"), dict) else {}
         exec_gen = args.get("execution_generation")
         hermes_forwarded = runner.submit_approval(
@@ -73,4 +86,15 @@ def decide_approval(
             ctn.store.update_run(updated["run_id"], {"status": "running"})
             if updated.get("task_id"):
                 ctn.store.update_task(updated["task_id"], {"status": "running"})
+
+    ctn.record_audit(
+        principal,
+        action=f"approval.{decision}",
+        target_type="approval",
+        target_id=approval_id,
+        summary=f"{'批准' if decision == 'approve' else '拒绝'}高危审批单：{existing.get('title') or approval_id}",
+        detail={"note": body.note.strip(), "tool_name": existing.get("tool_name"), "hermes_forwarded": hermes_forwarded},
+        tenant_id=existing.get("tenant_id") or principal.tenant_id,
+        ip=get_client_ip(request),
+    )
     return {"approval": updated, "hermes_forwarded": hermes_forwarded}

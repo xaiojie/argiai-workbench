@@ -12,6 +12,9 @@ auth:
   secret: ${ARGI_AUTH_SECRET:-change-me-to-a-strong-random-secret}
   token_ttl_hours: ${ARGI_TOKEN_TTL_HOURS:-24}
 
+database:
+  url: ${ARGI_DB_URL:-}
+
 paths:
   db: ${ARGI_DB:-var/argiai.db}
   workspace: ${ARGI_WORKSPACE:-workspace}

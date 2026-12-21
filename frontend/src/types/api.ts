@@ -1,9 +1,18 @@
 export interface AuthMe {
   authenticated: boolean;
+  user_id?: string;
   subject: string;
+  tenant_id?: string;
+  tenant_name?: string;
+  role_id?: string;
+  role_name?: string;
+  permissions?: string[];
+  is_super_admin?: boolean;
+  can_access_admin?: boolean;
   display_name?: string;
   avatar_color?: string;
   role_title?: string;
+  features?: Record<string, boolean>;
   auth_enabled: boolean;
 }
 

@@ -1,0 +1,332 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Brain,
+  Building2,
+  CheckCircle2,
+  CheckSquare,
+  Cpu,
+  Database,
+  FileText,
+  FolderOpen,
+  MessageSquare,
+  RefreshCw,
+  ShieldAlert,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { adminApi, type AuthMe } from '../lib/adminApi';
+import { Badge, Card, EmptyState, formatTime, SectionHeader } from './UiKit';
+
+export const OverviewSection: React.FC<{
+  me: AuthMe;
+  scopeTenant: string;
+  onJump: (tab: string) => void;
+  onToast: (msg: string, ok?: boolean) => void;
+}> = ({ me, scopeTenant, onJump, onToast }) => {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyApr, setBusyApr] = useState('');
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await adminApi.overview(scopeTenant === '*' ? undefined : scopeTenant);
+      setData(res);
+    } catch (err: any) {
+      onToast(err?.message || '加载总览失败', false);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, [scopeTenant]);
+
+  const handleQuickApprove = async (id: string, decision: 'approve' | 'reject') => {
+    setBusyApr(id);
+    try {
+      await adminApi.decideApproval(id, decision, decision === 'approve' ? '后台总览快捷放行' : '后台总览快捷拒绝');
+      onToast(decision === 'approve' ? '已批准该高危操作' : '已拒绝该高危操作');
+      await load();
+    } catch (err: any) {
+      onToast(err?.message || '处理审批失败', false);
+    } finally {
+      setBusyApr('');
+    }
+  };
+
+  const st = data?.stats || {};
+  const h = data?.health || {};
+  const dbInfo = data?.db_info || {};
+  const tableCounts: Record<string, number> = data?.table_counts || {};
+
+  const kpis = [
+    { label: '租户总数', value: st.tenants ?? 0, sub: me.is_super_admin ? `启用 ${st.active_tenants ?? st.tenants ?? 0}` : '本租户隔离视图', icon: Building2, tone: 'text-brand bg-brand-soft', tab: 'tenants' },
+    { label: '账号成员', value: st.users ?? 0, sub: `活跃 ${st.active_users ?? 0}`, icon: Users, tone: 'text-blue-600 bg-blue-500/10', tab: 'users' },
+    { label: '对话 / 消息', value: `${st.sessions ?? 0} / ${st.messages ?? 0}`, sub: '实时持久化落库', icon: MessageSquare, tone: 'text-indigo-600 bg-indigo-500/10', tab: 'records' },
+    { label: '任务 / 执行', value: `${st.tasks ?? 0} / ${st.runs ?? 0}`, sub: `运行中 ${st.running_runs ?? 0} · 失败 ${st.failed_runs ?? 0}`, icon: CheckSquare, tone: 'text-emerald-600 bg-emerald-500/10', tab: 'records' },
+    { label: '待处理审批', value: st.pending_approvals ?? 0, sub: `历史总计 ${st.total_approvals ?? 0}`, icon: ShieldAlert, tone: (st.pending_approvals || 0) > 0 ? 'text-amber-600 bg-amber-500/15' : 'text-muted bg-subtle', tab: 'approvals' },
+    { label: '长期记忆 / 审计', value: `${st.memories ?? 0} / ${st.audit_logs ?? 0}`, sub: `产物 ${st.artifacts ?? 0} 份`, icon: Brain, tone: 'text-purple-600 bg-purple-500/10', tab: 'data' },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <SectionHeader
+        title="运营与治理总览"
+        subtitle={`当前数据视角：${scopeTenant === '*' ? '全平台（所有租户）' : `租户 ${scopeTenant}`} · 数据库：${dbInfo.engine || 'DB'} ${dbInfo.version || ''}`}
+        actions={
+          <button
+            type="button"
+            onClick={load}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-surface border border-line text-ink hover:bg-subtle cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            刷新指标
+          </button>
+        }
+      />
+
+      {/* KPI Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+        {kpis.map((k) => {
+          const Icon = k.icon;
+          return (
+            <button
+              key={k.label}
+              type="button"
+              onClick={() => onJump(k.tab)}
+              className="text-left bg-surface border border-line rounded-2xl p-4 hover:border-brand/40 transition cursor-pointer"
+            >
+              <div className="flex items-center justify-between mb-2.5">
+                <span className="text-[11px] font-medium text-muted">{k.label}</span>
+                <span className={`w-7 h-7 rounded-lg flex items-center justify-center ${k.tone}`}>
+                  <Icon className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              <div className="text-xl font-bold text-ink tracking-tight">{k.value}</div>
+              <div className="text-[11px] text-muted mt-1 truncate">{k.sub}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Infrastructure Health */}
+      <Card
+        title="核心基础设施与执行引擎状态"
+        subtitle="实时探测数据库、Hermes 内核网关、模型中转站、文件沙箱与扩展插件健康度"
+        right={
+          <Badge tone={h.db ? 'green' : 'red'}>
+            <Database className="w-3 h-3" />
+            {dbInfo.engine || 'MySQL'} {dbInfo.version || ''} ({dbInfo.database || ''})
+          </Badge>
+        }
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+          {[
+            { name: '关系数据库', ok: Boolean(h.db), detail: `${dbInfo.engine || ''} · Schema v${dbInfo.schema_version || '2'}`, icon: Database },
+            { name: 'Hermes 内核网关', ok: Boolean(h.hermes?.ok), detail: h.hermes?.detail || '检测中', icon: Cpu },
+            { name: '直连模型通道', ok: Boolean(h.direct?.ok), detail: h.direct?.detail || '未配置', icon: Activity },
+            { name: '工作区沙箱存储', ok: Boolean(h.files?.ok), detail: h.files?.detail || '', icon: FolderOpen },
+            { name: 'Skills / MCP 扩展', ok: true, detail: `Skills ${h.skills?.enabled ?? 0}/${h.skills?.total ?? 0} · MCP ${h.mcp?.enabled_servers ?? 0}/${h.mcp?.total_servers ?? 0}`, icon: FileText },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.name} className="p-3.5 rounded-xl bg-panel border border-line space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <Icon className="w-3.5 h-3.5 text-brand" />
+                    {item.name}
+                  </span>
+                  <span className={`w-2 h-2 rounded-full ${item.ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                </div>
+                <div className="text-[11px] text-muted truncate" title={item.detail}>
+                  {item.detail}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        {/* Pending Approvals Quick Queue */}
+        <Card
+          title="高危安全确认门 · 待审批队列"
+          subtitle="命中删除/覆写/高危命令或外部写操作的挂起审批单"
+          right={
+            <button type="button" onClick={() => onJump('approvals')} className="text-xs text-brand hover:underline cursor-pointer">
+              全部审批 →
+            </button>
+          }
+        >
+          {!(data?.pending_approvals?.length) ? (
+            <EmptyState text="当前无待处理的高危审批请求，安全运行中" />
+          ) : (
+            <div className="space-y-2.5">
+              {data.pending_approvals.map((a: any) => (
+                <div key={a.id} className="p-3 rounded-xl bg-panel border border-amber-500/30 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Badge tone="amber">{a.tool_name || a.action}</Badge>
+                      <span className="text-xs font-semibold text-ink truncate">{a.title}</span>
+                    </div>
+                    <div className="text-[11px] text-muted mt-1">
+                      租户：{a.tenant_id} · 发起人：{a.subject} · {formatTime(a.created_at)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyApr === a.id}
+                      onClick={() => handleQuickApprove(a.id, 'approve')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      批准
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyApr === a.id}
+                      onClick={() => handleQuickApprove(a.id, 'reject')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-red-600 text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      拒绝
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {/* Tenants Summary */}
+        <Card
+          title="多租户资源概览"
+          subtitle="各独立租户运行状态、套餐等级与业务规模"
+          right={
+            <button type="button" onClick={() => onJump('tenants')} className="text-xs text-brand hover:underline cursor-pointer">
+              管理租户 →
+            </button>
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-[11px] text-muted border-b border-line">
+                  <th className="pb-2 font-medium">租户名称</th>
+                  <th className="pb-2 font-medium">套餐 / 状态</th>
+                  <th className="pb-2 font-medium text-right">用户</th>
+                  <th className="pb-2 font-medium text-right">会话</th>
+                  <th className="pb-2 font-medium text-right">任务</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {(data?.tenants || []).map((t: any) => (
+                  <tr key={t.id} className="hover:bg-panel/60">
+                    <td className="py-2.5">
+                      <div className="font-semibold text-ink">{t.name}</div>
+                      <div className="text-[11px] text-muted font-mono">{t.slug}</div>
+                    </td>
+                    <td className="py-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <Badge tone="brand">{t.plan}</Badge>
+                        <Badge tone={t.status === 'active' ? 'green' : 'red'}>
+                          {t.status === 'active' ? '正常' : '已暂停'}
+                        </Badge>
+                      </div>
+                    </td>
+                    <td className="py-2.5 text-right font-mono">{t.users}</td>
+                    <td className="py-2.5 text-right font-mono">{t.sessions}</td>
+                    <td className="py-2.5 text-right font-mono">{t.tasks}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+
+      {/* Recent Runs & Recent Audits */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <Card
+          title="最近 Agent 执行记录"
+          right={
+            <button type="button" onClick={() => onJump('records')} className="text-xs text-brand hover:underline cursor-pointer">
+              全部记录 →
+            </button>
+          }
+        >
+          {!(data?.recent_runs?.length) ? (
+            <EmptyState text="暂无执行记录" />
+          ) : (
+            <div className="space-y-2">
+              {data.recent_runs.map((r: any) => (
+                <div key={r.id} className="p-2.5 rounded-xl bg-panel border border-line flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink truncate">{r.prompt || r.id}</div>
+                    <div className="text-[11px] text-muted mt-0.5 font-mono">
+                      {r.id} · {r.tenant_id} · {r.runner} / {r.model || '—'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Badge tone={r.status === 'succeeded' ? 'green' : r.status === 'failed' ? 'red' : r.status === 'running' ? 'blue' : 'amber'}>
+                      {r.status}
+                    </Badge>
+                    <span className="text-[11px] text-muted">{formatTime(r.started_at)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card
+          title="最新后台管理审计流"
+          right={
+            <button type="button" onClick={() => onJump('audit')} className="text-xs text-brand hover:underline cursor-pointer">
+              全部审计 →
+            </button>
+          }
+        >
+          {!(data?.recent_audits?.length) ? (
+            <EmptyState text="暂无操作审计日志" />
+          ) : (
+            <div className="space-y-2">
+              {data.recent_audits.map((a: any) => (
+                <div key={a.id} className="p-2.5 rounded-xl bg-panel border border-line flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs text-ink truncate">{a.summary}</div>
+                    <div className="text-[11px] text-muted mt-0.5">
+                      <span className="font-mono text-brand">{a.action}</span> · {a.actor_username} ({a.tenant_id})
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-muted shrink-0">{formatTime(a.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Super-admin MySQL 16-table monitor */}
+      {me.is_super_admin && Object.keys(tableCounts).length > 0 && (
+        <Card
+          title={`数据库全表实时行数监控（共 ${Object.keys(tableCounts).length} 张表）`}
+          subtitle={`${dbInfo.engine || 'MySQL'} · 库名 ${dbInfo.database || 'argiai'} · 主机 ${dbInfo.host || ''}`}
+        >
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+            {Object.entries(tableCounts).map(([tbl, cnt]) => (
+              <div key={tbl} className="p-2.5 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] font-mono text-muted truncate" title={tbl}>{tbl}</div>
+                <div className="text-base font-bold text-ink mt-0.5 font-mono">{cnt}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+};

@@ -15,6 +15,7 @@ import {
   Plus,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   Trash2,
   UserRound,
@@ -41,6 +42,7 @@ interface SidebarProps {
   displayName: string;
   avatarColor: string;
   roleTitle: string;
+  canAccessAdmin?: boolean;
   onProfileUpdated: () => void;
   dark: boolean;
   onToggleTheme: () => void;
@@ -76,6 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   displayName,
   avatarColor,
   roleTitle,
+  canAccessAdmin = false,
   onProfileUpdated,
   dark,
   onToggleTheme,
@@ -269,6 +272,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </span>
         <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
       </a>
+      {canAccessAdmin && (
+        <a
+          href="/admin/"
+          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-brand-soft hover:text-brand transition"
+        >
+          <span className="flex items-center gap-2">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            管理后台 (/admin)
+          </span>
+          <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+        </a>
+      )}
       <button
         type="button"
         onClick={() => openProfileEditor('profile')}

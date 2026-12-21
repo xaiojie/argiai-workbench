@@ -1,0 +1,370 @@
+const TOKEN_KEY = 'argiai_auth_token';
+const LEGACY_TOKEN_KEY = 'argiai_token';
+const LAST_ACCOUNT_KEY = 'argiai_last_account';
+
+let unauthorizedCb: (() => void) | null = null;
+let activeScopeTenant = '*';
+
+export function setUnauthorizedHandler(fn: (() => void) | null) {
+  unauthorizedCb = fn;
+}
+
+export function setAdminScopeTenant(tid: string) {
+  activeScopeTenant = tid || '*';
+}
+
+export function getAdminScopeTenant(): string {
+  return activeScopeTenant;
+}
+
+export function getToken(): string {
+  try {
+    return (
+      localStorage.getItem(TOKEN_KEY) ||
+      sessionStorage.getItem(TOKEN_KEY) ||
+      localStorage.getItem(LEGACY_TOKEN_KEY) ||
+      sessionStorage.getItem(LEGACY_TOKEN_KEY) ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+}
+
+export function setToken(token: string, remember = true): void {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
+    sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+    if (token) {
+      (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function getSavedAccount(): string {
+  try {
+    return localStorage.getItem(LAST_ACCOUNT_KEY) || 'owner';
+  } catch {
+    return 'owner';
+  }
+}
+
+export function setSavedAccount(acc: string): void {
+  try {
+    if (acc) localStorage.setItem(LAST_ACCOUNT_KEY, acc);
+    else localStorage.removeItem(LAST_ACCOUNT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(message: string, status: number, code = 'API_ERROR') {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function req<T>(path: string, init: RequestInit = {}, skipTenantHeader = false): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(init.headers || {});
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (!skipTenantHeader && activeScopeTenant && activeScopeTenant !== '*') {
+    headers.set('X-Tenant-Id', activeScopeTenant);
+  }
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const resp = await fetch(path, { ...init, headers });
+  const text = await resp.text();
+  let data: any = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { message: text };
+    }
+  }
+  if (!resp.ok) {
+    if (resp.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/me') {
+      setToken('');
+      unauthorizedCb?.();
+    }
+    throw new ApiError(data?.message || `请求失败 (${resp.status})`, resp.status, data?.code || 'HTTP_ERROR');
+  }
+  return data as T;
+}
+
+export function downloadFileUrl(path: string): string {
+  const qs = new URLSearchParams({ path });
+  const tok = getToken();
+  if (tok) qs.set('token', tok);
+  return `/api/files/download?${qs.toString()}`;
+}
+
+export interface AuthMe {
+  authenticated: boolean;
+  user_id: string;
+  subject: string;
+  tenant_id: string;
+  tenant_name: string;
+  role_id: string;
+  role_name: string;
+  permissions: string[];
+  is_super_admin: boolean;
+  can_access_admin: boolean;
+  display_name: string;
+  avatar_color: string;
+  role_title: string;
+  features: Record<string, boolean>;
+}
+
+export interface TenantItem {
+  id: string;
+  slug: string;
+  name: string;
+  status: 'active' | 'suspended';
+  plan: 'starter' | 'pro' | 'enterprise';
+  quota: Record<string, number>;
+  features: Record<string, boolean>;
+  raw_features: Record<string, boolean>;
+  effective_features?: Record<string, boolean>;
+  config: Record<string, any>;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+  stats?: Record<string, number>;
+}
+
+export interface UserItem {
+  id: string;
+  username: string;
+  tenant_id: string;
+  tenant_name?: string;
+  role_id: string;
+  role_name?: string;
+  display_name: string;
+  role_title: string;
+  bio: string;
+  avatar_color: string;
+  email: string;
+  status: 'active' | 'disabled';
+  last_login_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RoleItem {
+  id: string;
+  tenant_id: string;
+  name: string;
+  description: string;
+  permissions: string[];
+  is_system: boolean;
+  user_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PermissionDef {
+  code: string;
+  group: string;
+  label: string;
+}
+
+export interface FeatureDef {
+  key: string;
+  label: string;
+  category: string;
+  description: string;
+  default: boolean;
+}
+
+function qs(params: Record<string, string | number | boolean | undefined | null>): string {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+  });
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export const adminApi = {
+  // Auth
+  me: () => req<AuthMe>('/api/auth/me', {}, true),
+  login: (account: string, password: string, remember = true) =>
+    req<AuthMe & { token: string; ttl_hours: number }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ account, password, remember }),
+    }, true),
+  logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }, true),
+
+  // Overview
+  overview: (tenant_id?: string) => req<any>(`/api/admin/overview${qs({ tenant_id })}`),
+
+  // Tenants
+  listTenants: (params?: { status?: string; q?: string }) =>
+    req<{ items: TenantItem[]; total: number; default_quotas: Record<string, number> }>(`/api/admin/tenants${qs(params || {})}`),
+  createTenant: (body: any) => req<{ tenant: TenantItem; init_admin: UserItem | null }>('/api/admin/tenants', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  updateTenant: (tid: string, body: any) => req<{ tenant: TenantItem }>(`/api/admin/tenants/${encodeURIComponent(tid)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }),
+  deleteTenant: (tid: string, force = false) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/tenants/${encodeURIComponent(tid)}${qs({ force })}`, {
+      method: 'DELETE',
+    }),
+
+  // Users
+  listUsers: (params?: { tenant_id?: string; role_id?: string; status?: string; q?: string }) =>
+    req<{ items: UserItem[]; total: number }>(`/api/admin/users${qs(params || {})}`),
+  createUser: (body: any) => req<{ user: UserItem }>('/api/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  updateUser: (uid: string, body: any) => req<{ user: UserItem }>(`/api/admin/users/${encodeURIComponent(uid)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }),
+  resetUserPassword: (uid: string, new_password: string) =>
+    req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(uid)}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ new_password }),
+    }),
+  forceLogoutUser: (uid: string) =>
+    req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(uid)}/force-logout`, { method: 'POST' }),
+  deleteUser: (uid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/users/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
+
+  // Roles
+  listRoles: (tenant_id?: string) =>
+    req<{ items: RoleItem[]; total: number; permission_catalog: PermissionDef[] }>(`/api/admin/roles${qs({ tenant_id })}`),
+  createRole: (body: any) => req<{ role: RoleItem }>('/api/admin/roles', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  updateRole: (rid: string, body: any) => req<{ role: RoleItem }>(`/api/admin/roles/${encodeURIComponent(rid)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }),
+  deleteRole: (rid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/roles/${encodeURIComponent(rid)}`, { method: 'DELETE' }),
+
+  // Features & Security Policy
+  getFeatures: (tenant_id?: string) => req<{
+    catalog: FeatureDef[];
+    global_features: Record<string, boolean>;
+    tenant_id: string;
+    tenant_name: string;
+    tenant_overrides: Record<string, boolean>;
+    effective_features: Record<string, boolean>;
+    security_policy: Record<string, any>;
+  }>(`/api/admin/features${qs({ tenant_id })}`),
+  updateGlobalFeatures: (features: Record<string, boolean>) =>
+    req('/api/admin/features/global', { method: 'PUT', body: JSON.stringify({ features }) }),
+  updateTenantFeatures: (tid: string, body: { features?: Record<string, boolean>; reset?: boolean }) =>
+    req(`/api/admin/features/tenant/${encodeURIComponent(tid)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  updatePolicy: (body: any) => req('/api/admin/policy', { method: 'PUT', body: JSON.stringify(body) }),
+
+  // Capabilities: Models, Skills, MCP, Hermes
+  getModelConfig: () => req<{ config: any; presets: any[] }>('/api/models/config'),
+  saveModelConfig: (body: any) => req('/api/models/config', { method: 'PUT', body: JSON.stringify(body) }),
+  probeModel: (body?: any) => req<any>('/api/models/probe', { method: 'POST', body: JSON.stringify(body || {}) }),
+
+  listSkills: () => req<{ items: any[]; total: number; enabled: number }>('/api/skills'),
+  getSkillDetail: (name: string) => req<any>(`/api/skills/${encodeURIComponent(name)}`),
+  importSkill: (body: { name?: string; url?: string; content?: string }) =>
+    req('/api/skills/import', { method: 'POST', body: JSON.stringify(body) }),
+  toggleSkill: (name: string, enabled: boolean) =>
+    req(`/api/skills/${encodeURIComponent(name)}/toggle`, { method: 'POST', body: JSON.stringify({ enabled }) }),
+  uninstallSkill: (name: string) =>
+    req(`/api/skills/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+
+  listMcpServers: () => req<{ items: any[]; total: number }>('/api/mcp/servers'),
+  upsertMcpServer: (body: any) => req('/api/mcp/servers', { method: 'POST', body: JSON.stringify(body) }),
+  toggleMcpServer: (name: string, enabled: boolean) =>
+    req(`/api/mcp/servers/${encodeURIComponent(name)}/toggle`, { method: 'POST', body: JSON.stringify({ enabled }) }),
+  deleteMcpServer: (name: string) => req(`/api/mcp/servers/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  testMcpServer: (name: string) => req<any>(`/api/mcp/servers/${encodeURIComponent(name)}/test`, { method: 'POST' }),
+
+  hermesStatus: () => req<any>('/api/hermes/status'),
+  hermesParams: () => req<any>('/api/hermes/params'),
+  patchHermesParams: (values: Record<string, any>) =>
+    req<any>('/api/hermes/params', { method: 'PATCH', body: JSON.stringify({ values }) }),
+  hermesLogs: (lines = 100) => req<any>(`/api/hermes/logs?lines=${lines}`),
+
+  // Business Records & Approvals
+  listSessions: (params?: { tenant_id?: string; q?: string; include_deleted?: boolean }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/records/sessions${qs(params || {})}`),
+  getSessionDetail: (sid: string) => req<any>(`/api/admin/records/sessions/${encodeURIComponent(sid)}`),
+  restoreSession: (sid: string) => req(`/api/admin/records/sessions/${encodeURIComponent(sid)}/restore`, { method: 'POST' }),
+  deleteSession: (sid: string, hard = false) =>
+    req(`/api/admin/records/sessions/${encodeURIComponent(sid)}${qs({ hard })}`, { method: 'DELETE' }),
+
+  listTasks: (params?: { tenant_id?: string; status?: string; q?: string; include_deleted?: boolean }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/records/tasks${qs(params || {})}`),
+  restoreTask: (tid: string) => req(`/api/admin/records/tasks/${encodeURIComponent(tid)}/restore`, { method: 'POST' }),
+  deleteTask: (tid: string, hard = false) =>
+    req(`/api/admin/records/tasks/${encodeURIComponent(tid)}${qs({ hard })}`, { method: 'DELETE' }),
+  exportTaskAudit: (tid: string) => req<{ task_id: string; count: number; jsonl: string }>(`/api/tasks/${encodeURIComponent(tid)}/audit`),
+
+  listRuns: (params?: { tenant_id?: string; status?: string }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/records/runs${qs(params || {})}`),
+  getRunEvents: (rid: string) => req<{ run: any; events: any[] }>(`/api/admin/records/runs/${encodeURIComponent(rid)}/events`),
+  stopRun: (rid: string) => req(`/api/admin/records/runs/${encodeURIComponent(rid)}/stop`, { method: 'POST' }),
+
+  listArtifacts: (params?: { tenant_id?: string }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/records/artifacts${qs(params || {})}`),
+  deleteArtifact: (aid: string) => req(`/api/admin/records/artifacts/${encodeURIComponent(aid)}`, { method: 'DELETE' }),
+
+  listApprovals: (params?: { tenant_id?: string; status?: string }) =>
+    req<{ items: any[]; total: number; pending: number }>(`/api/admin/approvals${qs(params || {})}`),
+  decideApproval: (id: string, decision: 'approve' | 'reject', note = '') =>
+    req<any>(`/api/approvals/${encodeURIComponent(id)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note }),
+    }),
+
+  // Data Assets: Memories, Tenant Files, Community Records
+  listMemories: (params?: { tenant_id?: string; scope?: string; state?: string; q?: string }) =>
+    req<{ items: any[]; total: number; scopes: string[] }>(`/api/admin/memories${qs(params || {})}`),
+  createMemory: (body: { tenant_id?: string; scope: string; content: string; candidate?: boolean }) =>
+    req('/api/admin/memories', { method: 'POST', body: JSON.stringify(body) }),
+  updateMemory: (mid: string, body: { scope?: string; content?: string }) =>
+    req(`/api/admin/memories/${encodeURIComponent(mid)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  memoryAction: (mid: string, action: 'adopt' | 'revoke' | 'restore') =>
+    req(`/api/admin/memories/${encodeURIComponent(mid)}/${action}`, { method: 'POST' }),
+  deleteMemory: (mid: string) => req(`/api/admin/memories/${encodeURIComponent(mid)}`, { method: 'DELETE' }),
+
+  listFiles: (params?: { tenant_id?: string; path?: string }) =>
+    req<{ tenant_id: string; root: string; path: string; items: any[]; total: number }>(`/api/admin/files${qs(params || {})}`),
+  readFile: (path: string, tenant_id?: string) =>
+    req<any>(`/api/admin/files/read${qs({ path, tenant_id })}`),
+  writeFile: (body: { tenant_id?: string; path: string; content: string }) =>
+    req('/api/admin/files/write', { method: 'POST', body: JSON.stringify(body) }),
+  mkdir: (body: { tenant_id?: string; path: string }) =>
+    req('/api/admin/files/mkdir', { method: 'POST', body: JSON.stringify(body) }),
+  deleteFile: (path: string, tenant_id?: string) =>
+    req(`/api/admin/files${qs({ path, tenant_id })}`, { method: 'DELETE' }),
+
+  communityRecords: (tenant_id?: string) =>
+    req<{ bookmarks: any[]; enrollments: any[] }>(`/api/admin/community/records${qs({ tenant_id })}`),
+
+  // System Settings, Tokens & Audit
+  systemSettings: () => req<any>('/api/admin/system/settings'),
+  updateSystemSettings: (body: any) => req('/api/admin/system/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  purgeRevokedTokens: () => req<{ purged: number }>('/api/admin/system/tokens/purge', { method: 'POST' }),
+
+  listAuditLogs: (params?: { tenant_id?: string; action?: string; target_type?: string; actor?: string; q?: string; limit?: number }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/audit-logs${qs(params || {})}`),
+};

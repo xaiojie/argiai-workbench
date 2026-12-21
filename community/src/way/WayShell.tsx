@@ -5,6 +5,7 @@ import {
   LogOut,
   Moon,
   Search,
+  ShieldCheck,
   Sparkles,
   Sun,
   UserRound,
@@ -189,6 +190,12 @@ export function WayShell({
                       <Sparkles size={14} />
                       <span>{t("AI 工作台")}</span>
                     </a>
+                    {auth.canAccessAdmin ? (
+                      <a href="/admin/" className="argi-ud-item">
+                        <ShieldCheck size={14} />
+                        <span>{t("管理后台")}</span>
+                      </a>
+                    ) : null}
                     <button
                       type="button"
                       className="argi-ud-item"

@@ -112,7 +112,7 @@ class DirectAgentRunner:
             req.system.strip()
             or "你是 ArgiAI 工作台助理。请基于工作区真实文件与工具结果作答，不编造不存在的数据。需要读写文件或调用外部工具时直接使用函数工具。"
         ]
-        mem_ctx = self.memory.prompt_context() if self.memory else ""
+        mem_ctx = self.memory.prompt_context(tenant_id=req.tenant_id) if self.memory else ""
         if mem_ctx:
             parts.append(mem_ctx)
         skill_ctx = self.skills.prompt_context() if self.skills else ""
@@ -200,6 +200,7 @@ class DirectAgentRunner:
             role="user",
             content=req.prompt,
             refs=req.file_refs,
+            tenant_id=ctx.tenant_id,
         )
         yield self.receipts.emit(
             run_id=ctx.run_id,
@@ -207,6 +208,7 @@ class DirectAgentRunner:
             task_id=req.task_id,
             event_type="message",
             actor=ctx.subject,
+            tenant_id=ctx.tenant_id,
             payload={"role": "user", "text": req.prompt, "refs": req.file_refs},
         )
 
@@ -404,6 +406,7 @@ class DirectAgentRunner:
             role="assistant",
             content=final_text,
             reasoning=final_reasoning,
+            tenant_id=ctx.tenant_id,
         )
         self.store.update_run(ctx.run_id, {"status": "succeeded", "model": model_used, "ended_at": utcnow()})
 
@@ -455,6 +458,7 @@ class DirectAgentRunner:
                 path=meta["path"],
                 mime="text/markdown",
                 size=meta["size"],
+                tenant_id=ctx.tenant_id,
             )
         except Exception:
             return None

@@ -19,6 +19,7 @@ class Receipts:
         session_id: str = "",
         task_id: str = "",
         actor: str = "system",
+        tenant_id: str = "default",
     ) -> dict[str, Any]:
         return self.store.append_event(
             run_id=run_id,
@@ -27,6 +28,7 @@ class Receipts:
             event_type=event_type,
             payload=payload,
             actor=actor,
+            tenant_id=tenant_id,
         )
 
     def export(self, run_id: str) -> list[dict[str, Any]]:

@@ -1,0 +1,439 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowUpRight,
+  Building2,
+  ClipboardList,
+  Cpu,
+  Database,
+  FileSearch,
+  FolderKanban,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Menu,
+  Moon,
+  Server,
+  Shield,
+  ShieldAlert,
+  Sliders,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  adminApi,
+  setAdminScopeTenant,
+  setToken,
+  setUnauthorizedHandler,
+  type AuthMe,
+  type TenantItem,
+} from './lib/adminApi';
+import { AdminLogin } from './components/AdminLogin';
+import { BrandMark } from './components/BrandMark';
+import { OverviewSection } from './components/OverviewSection';
+import { TenantsSection } from './components/TenantsSection';
+import { RolesSection, UsersSection } from './components/UsersRolesSection';
+import { FeaturesPolicySection } from './components/FeaturesPolicySection';
+import { CapabilitiesSection } from './components/CapabilitiesSection';
+import { ApprovalsSection, RecordsSection } from './components/RecordsApprovalsSection';
+import { AuditLogsSection, DataAssetsSection, SystemSection } from './components/DataSystemAuditSection';
+
+type NavKey =
+  | 'dashboard'
+  | 'tenants'
+  | 'users'
+  | 'roles'
+  | 'features'
+  | 'capabilities'
+  | 'records'
+  | 'approvals'
+  | 'data'
+  | 'system'
+  | 'audit';
+
+interface NavGroup {
+  title: string;
+  items: Array<{ id: NavKey; label: string; icon: React.ComponentType<{ className?: string }>; perm?: string }>;
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: '运营总览',
+    items: [{ id: 'dashboard', label: '总览仪表盘', icon: LayoutDashboard, perm: 'admin.access' }],
+  },
+  {
+    title: '多租户与权限治理',
+    items: [
+      { id: 'tenants', label: '租户与配额', icon: Building2, perm: 'tenant.read' },
+      { id: 'users', label: '用户与账号', icon: Users, perm: 'user.read' },
+      { id: 'roles', label: '角色与 RBAC', icon: Shield, perm: 'role.read' },
+    ],
+  },
+  {
+    title: '能力开关与引擎运维',
+    items: [
+      { id: 'features', label: '能力开关与安全', icon: Sliders, perm: 'tenant.read' },
+      { id: 'capabilities', label: '模型 / Skill / MCP', icon: Cpu, perm: 'capability.read' },
+    ],
+  },
+  {
+    title: '记录、数据与审计',
+    items: [
+      { id: 'records', label: '全量业务记录', icon: ClipboardList, perm: 'session.read' },
+      { id: 'approvals', label: '高危安全审批', icon: ShieldAlert, perm: 'approval.read' },
+      { id: 'data', label: '记忆 / 文件 / 社区', icon: FolderKanban, perm: 'memory.read' },
+      { id: 'system', label: '系统与 MySQL 运维', icon: Server, perm: 'capability.read' },
+      { id: 'audit', label: '全量操作审计', icon: FileSearch, perm: 'audit.read' },
+    ],
+  },
+];
+
+export const App: React.FC = () => {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [me, setMe] = useState<AuthMe | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [activeNav, setActiveNav] = useState<NavKey>('dashboard');
+  const [mobileMenu, setMobileMenu] = useState(false);
+
+  const [tenants, setTenants] = useState<TenantItem[]>([]);
+  const [scopeTenant, setScopeTenant] = useState<string>('*');
+  const [dbBadge, setDbBadge] = useState<string>('MySQL');
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const [dark, setDark] = useState(
+    () => (localStorage.getItem('argiai_theme') || localStorage.getItem('way-theme')) === 'dark',
+  );
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    const val = dark ? 'dark' : 'light';
+    localStorage.setItem('argiai_theme', val);
+    localStorage.setItem('way-theme', val);
+  }, [dark]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setMe(null);
+      setSessionExpired(true);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  const showToast = (text: string, ok = true) => {
+    setToast({ text, ok });
+    window.setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 3600);
+  };
+
+  const refreshTenantsAndMeta = async (user: AuthMe) => {
+    try {
+      const [tRes, ov] = await Promise.all([
+        adminApi.listTenants(),
+        adminApi.overview(user.is_super_admin ? undefined : user.tenant_id),
+      ]);
+      setTenants(tRes.items);
+      if (ov?.db_info?.engine) {
+        setDbBadge(`${ov.db_info.engine} ${ov.db_info.version || ''}`.trim());
+      }
+      setPendingApprovals(ov?.stats?.pending_approvals || 0);
+    } catch {
+      // ignore
+    }
+  };
+
+  const initSession = async (user: AuthMe) => {
+    setMe(user);
+    setSessionExpired(false);
+    const initScope = user.is_super_admin ? '*' : user.tenant_id;
+    setScopeTenant(initScope);
+    setAdminScopeTenant(initScope);
+    setAuthChecked(true);
+    if (user.can_access_admin) {
+      await refreshTenantsAndMeta(user);
+    }
+  };
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const cur = await adminApi.me();
+        if (cur?.authenticated) {
+          await initSession(cur);
+          return;
+        }
+      } catch {
+        // not logged in
+      }
+      setAuthChecked(true);
+    })();
+  }, []);
+
+  const handleChangeScope = (nextTid: string) => {
+    setScopeTenant(nextTid);
+    setAdminScopeTenant(nextTid);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await adminApi.logout();
+    } catch {
+      // ignore
+    }
+    setToken('');
+    setMe(null);
+    setSessionExpired(false);
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-panel text-xs text-muted">
+        正在校验管理员权限与多租户上下文...
+      </div>
+    );
+  }
+
+  if (!me) {
+    return <AdminLogin sessionExpired={sessionExpired} onSuccess={initSession} />;
+  }
+
+  if (!me.can_access_admin) {
+    return <AdminLogin forbiddenUser={me} onSwitchAccount={handleLogout} onSuccess={initSession} />;
+  }
+
+  const hasPerm = (perm?: string) => {
+    if (!perm) return true;
+    return me.permissions.includes('*') || me.permissions.includes(perm);
+  };
+
+  const sidebarBody = (
+    <div className="h-full flex flex-col bg-surface border-r border-line w-60 select-none">
+      <div className="h-14 px-4 border-b border-line flex items-center justify-between shrink-0">
+        <a href="/" className="flex items-center gap-2 hover:opacity-85 transition" title="返回阿吉社区首页">
+          <BrandMark height={20} />
+          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-brand-soft text-brand">ADMIN</span>
+        </a>
+        <button
+          type="button"
+          onClick={() => setMobileMenu(false)}
+          className="lg:hidden p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto p-3 space-y-4">
+        {NAV_GROUPS.map((grp) => {
+          const visible = grp.items.filter((i) => hasPerm(i.perm));
+          if (visible.length === 0) return null;
+          return (
+            <div key={grp.title}>
+              <div className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                {grp.title}
+              </div>
+              <div className="space-y-0.5">
+                {visible.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeNav === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveNav(item.id);
+                        setMobileMenu(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition cursor-pointer ${
+                        active
+                          ? 'bg-brand-soft text-brand font-semibold border border-brand/20'
+                          : 'text-muted hover:text-ink hover:bg-panel border border-transparent'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </span>
+                      {item.id === 'approvals' && pendingApprovals > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                          {pendingApprovals}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </nav>
+
+      <div className="p-3 border-t border-line space-y-2 shrink-0">
+        <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl bg-panel">
+          <span
+            className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
+            style={{ background: me.avatar_color || '#7C3AED' }}
+          >
+            {(me.display_name || me.subject).slice(0, 1).toUpperCase()}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-ink truncate">{me.display_name || me.subject}</div>
+            <div className="text-[10px] text-muted truncate">{me.role_name}</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="退出登录"
+            className="p-1.5 rounded-lg text-muted hover:text-red-600 hover:bg-red-500/10 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="h-screen w-screen flex overflow-hidden bg-panel text-ink">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block h-full shrink-0">{sidebarBody}</aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenu && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div className="fixed inset-0 bg-slate-950/45" onClick={() => setMobileMenu(false)} />
+          <div className="relative z-10 h-full">{sidebarBody}</div>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        {/* Top Governance Header */}
+        <header className="h-14 px-4 lg:px-6 bg-surface border-b border-line flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenu(true)}
+              className="lg:hidden p-1.5 rounded-lg text-ink hover:bg-subtle cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {/* Tenant Isolation Scope Switcher */}
+            {me.is_super_admin ? (
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-brand shrink-0" />
+                <select
+                  value={scopeTenant}
+                  onChange={(e) => handleChangeScope(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs font-medium bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
+                >
+                  <option value="*">全平台视角（所有租户）</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      租户隔离：{t.name} ({t.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-soft text-brand text-xs font-semibold">
+                <Lock className="w-3 h-3" />
+                <span>租户隔离：{me.tenant_name}</span>
+              </div>
+            )}
+
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium border border-emerald-500/20">
+              <Database className="w-3 h-3" />
+              {dbBadge}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="/"
+              className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium text-muted hover:text-ink hover:bg-subtle transition"
+            >
+              阿吉社区
+              <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+            </a>
+            <a
+              href="/workbench/"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-brand-soft text-brand hover:bg-brand hover:text-white transition"
+            >
+              智能工作台
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </a>
+            <button
+              type="button"
+              onClick={() => setDark((d) => !d)}
+              className="p-2 rounded-xl text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+              title={dark ? '切换浅色主题' : '切换深色主题'}
+            >
+              {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Content */}
+        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
+          <div className="max-w-7xl mx-auto">
+            {activeNav === 'dashboard' && (
+              <OverviewSection
+                me={me}
+                scopeTenant={scopeTenant}
+                onJump={(t) => setActiveNav(t as NavKey)}
+                onToast={showToast}
+              />
+            )}
+            {activeNav === 'tenants' && (
+              <TenantsSection
+                me={me}
+                onTenantsChanged={() => refreshTenantsAndMeta(me)}
+                onToast={showToast}
+              />
+            )}
+            {activeNav === 'users' && (
+              <UsersSection me={me} scopeTenant={scopeTenant} tenants={tenants} onToast={showToast} />
+            )}
+            {activeNav === 'roles' && (
+              <RolesSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'features' && (
+              <FeaturesPolicySection me={me} scopeTenant={scopeTenant} tenants={tenants} onToast={showToast} />
+            )}
+            {activeNav === 'capabilities' && (
+              <CapabilitiesSection me={me} onToast={showToast} />
+            )}
+            {activeNav === 'records' && (
+              <RecordsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'approvals' && (
+              <ApprovalsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'data' && (
+              <DataAssetsSection me={me} scopeTenant={scopeTenant} tenants={tenants} onToast={showToast} />
+            )}
+            {activeNav === 'system' && (
+              <SystemSection me={me} onToast={showToast} />
+            )}
+            {activeNav === 'audit' && (
+              <AuditLogsSection scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Floating Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg border ${
+            toast.ok
+              ? 'bg-slate-900 text-white border-slate-700 dark:bg-white dark:text-slate-900'
+              : 'bg-red-600 text-white border-red-500'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+};

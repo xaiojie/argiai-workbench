@@ -70,7 +70,7 @@ class HermesRunner:
             req.system.strip()
             or "你是 ArgiAI 工作台助理，底层由 Hermes Agent 驱动。请直接、准确地解决用户问题，需要操作工作区文件或工具时直接调用工具并给出清晰结论。"
         ]
-        mem_ctx = self.memory.prompt_context() if self.memory else ""
+        mem_ctx = self.memory.prompt_context(tenant_id=req.tenant_id) if self.memory else ""
         if mem_ctx:
             parts.append(mem_ctx)
         skill_ctx = self.skills.prompt_context() if self.skills else ""
@@ -237,6 +237,7 @@ class HermesRunner:
             role="user",
             content=req.prompt,
             refs=req.file_refs,
+            tenant_id=ctx.tenant_id,
         )
         yield self.receipts.emit(
             run_id=ctx.run_id,
@@ -244,6 +245,7 @@ class HermesRunner:
             task_id=req.task_id,
             event_type="message",
             actor=ctx.subject,
+            tenant_id=ctx.tenant_id,
             payload={"role": "user", "text": req.prompt, "refs": req.file_refs},
         )
 
@@ -392,6 +394,7 @@ class HermesRunner:
                     if cmd:
                         meta_args["command"] = cmd
                     apr = self.store.create_confirmation({
+                        "tenant_id": ctx.tenant_id,
                         "run_id": ctx.run_id,
                         "session_id": req.session_id,
                         "task_id": req.task_id,
@@ -484,6 +487,7 @@ class HermesRunner:
             role="assistant",
             content=text,
             reasoning=reasoning,
+            tenant_id=ctx.tenant_id,
         )
         self.store.update_run(
             ctx.run_id,
@@ -545,6 +549,7 @@ class HermesRunner:
                 path=meta["path"],
                 mime="text/markdown",
                 size=meta["size"],
+                tenant_id=ctx.tenant_id,
             )
         except Exception:
             return None

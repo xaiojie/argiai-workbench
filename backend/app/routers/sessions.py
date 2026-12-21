@@ -1,4 +1,4 @@
-"""主对话工作区会话管理、流式发起与一键转正式任务。"""
+"""主对话工作区会话管理、流式发起与一键转正式任务（多租户隔离 + RBAC + 能力开关保护）。"""
 from __future__ import annotations
 
 import threading
@@ -8,8 +8,9 @@ from pydantic import BaseModel, Field
 
 from app.core.container import Container
 from app.core.errors import err
+from app.core.rbac import Principal
 from app.core.runtime import RunRequest
-from app.routers.deps import get_container, get_subject
+from app.routers.deps import get_container, require_feature, require_perm
 from app.store.sqlite_store import utcnow
 
 router = APIRouter(prefix="/api/sessions", tags=["主对话工作区"])
@@ -39,28 +40,52 @@ class PromoteTaskBody(BaseModel):
 
 
 @router.get("")
-def list_sessions(q: str = "", ctn: Container = Depends(get_container)):
-    items = ctn.store.list_sessions(q=q)
+def list_sessions(
+    q: str = "",
+    principal: Principal = Depends(require_perm("session.read")),
+    _: Principal = Depends(require_feature("chat")),
+    ctn: Container = Depends(get_container),
+):
+    items = ctn.store.list_sessions(q=q, tenant_id=principal.tenant_id)
     return {"items": items, "total": len(items)}
 
 
 @router.post("")
-def create_session(body: CreateSessionBody | None = None, ctn: Container = Depends(get_container)):
+def create_session(
+    body: CreateSessionBody | None = None,
+    principal: Principal = Depends(require_perm("session.write")),
+    _: Principal = Depends(require_feature("chat")),
+    ctn: Container = Depends(get_container),
+):
+    tenant = ctn.store.get_tenant(principal.tenant_id)
+    max_sessions = int(((tenant or {}).get("quota") or {}).get("max_sessions") or 0)
+    if max_sessions > 0 and ctn.store.stats(tenant_id=principal.tenant_id)["sessions"] >= max_sessions:
+        raise err("QUOTA_EXCEEDED", f"当前租户会话数已达上限（{max_sessions}）")
     payload = body or CreateSessionBody()
     runner = payload.runner or ctn.default_runner()
-    session = ctn.store.create_session(title=payload.title, runner=runner)
+    session = ctn.store.create_session(
+        title=payload.title,
+        runner=runner,
+        tenant_id=principal.tenant_id,
+        owner_id=principal.username,
+    )
     return session
 
 
 @router.get("/{session_id}")
-def get_session_detail(session_id: str, ctn: Container = Depends(get_container)):
-    session = ctn.store.get_session(session_id)
+def get_session_detail(
+    session_id: str,
+    principal: Principal = Depends(require_perm("session.read")),
+    _: Principal = Depends(require_feature("chat")),
+    ctn: Container = Depends(get_container),
+):
+    session = ctn.store.get_session(session_id, tenant_id=principal.tenant_id)
     if not session:
         raise err("SESSION_NOT_FOUND")
-    messages = ctn.store.list_messages(session_id=session_id)
-    runs = ctn.store.list_runs(session_id=session_id, limit=20)
-    artifacts = ctn.store.list_artifacts(session_id=session_id)
-    approvals = ctn.store.list_confirmations(session_id=session_id)
+    messages = ctn.store.list_messages(session_id=session_id, tenant_id=principal.tenant_id)
+    runs = ctn.store.list_runs(session_id=session_id, tenant_id=principal.tenant_id, limit=20)
+    artifacts = ctn.store.list_artifacts(session_id=session_id, tenant_id=principal.tenant_id)
+    approvals = ctn.store.list_confirmations(session_id=session_id, tenant_id=principal.tenant_id)
     return {
         "session": session,
         "messages": messages,
@@ -71,16 +96,27 @@ def get_session_detail(session_id: str, ctn: Container = Depends(get_container))
 
 
 @router.patch("/{session_id}")
-def update_session(session_id: str, body: UpdateSessionBody, ctn: Container = Depends(get_container)):
-    if not ctn.store.get_session(session_id):
+def update_session(
+    session_id: str,
+    body: UpdateSessionBody,
+    principal: Principal = Depends(require_perm("session.write")),
+    _: Principal = Depends(require_feature("chat")),
+    ctn: Container = Depends(get_container),
+):
+    if not ctn.store.get_session(session_id, tenant_id=principal.tenant_id):
         raise err("SESSION_NOT_FOUND")
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
     return ctn.store.update_session(session_id, patch)
 
 
 @router.delete("/{session_id}")
-def delete_session(session_id: str, ctn: Container = Depends(get_container)):
-    if not ctn.store.get_session(session_id):
+def delete_session(
+    session_id: str,
+    principal: Principal = Depends(require_perm("session.delete")),
+    _: Principal = Depends(require_feature("chat")),
+    ctn: Container = Depends(get_container),
+):
+    if not ctn.store.get_session(session_id, tenant_id=principal.tenant_id):
         raise err("SESSION_NOT_FOUND")
     ctn.store.update_session(session_id, {"deleted_at": utcnow()})
     return {"id": session_id, "deleted": True}
@@ -90,21 +126,21 @@ def delete_session(session_id: str, ctn: Container = Depends(get_container)):
 def send_message(
     session_id: str,
     body: SendMessageBody,
-    subject: str = Depends(get_subject),
+    principal: Principal = Depends(require_perm("session.write")),
+    _: Principal = Depends(require_feature("chat")),
     ctn: Container = Depends(get_container),
 ):
-    session = ctn.store.get_session(session_id)
+    session = ctn.store.get_session(session_id, tenant_id=principal.tenant_id)
     if not session:
         raise err("SESSION_NOT_FOUND")
-    if ctn.runs.active_count() >= ctn.max_parallel():
+    if ctn.runs.active_count() >= ctn.max_parallel(principal.tenant_id):
         raise err("CONCURRENCY_LIMIT")
 
     prompt = body.prompt.strip()
     if not prompt:
         raise err("CONFIG_INVALID", "输入内容不能为空")
 
-    # 首次发消息时先设置简短占位标题，并异步调用 AI 凝练自然标题
-    existing_msgs = ctn.store.list_messages(session_id=session_id)
+    existing_msgs = ctn.store.list_messages(session_id=session_id, tenant_id=principal.tenant_id)
     if not existing_msgs and session["title"] in ("新对话", "未命名会话"):
         first_line = prompt.splitlines()[0].strip() or prompt
         fallback_title = first_line[:18] + ("…" if len(first_line) > 18 else "")
@@ -133,16 +169,21 @@ def send_message(
     if runner != session.get("runner"):
         ctn.store.update_session(session_id, {"runner": runner})
 
+    tenant = ctn.store.get_tenant(principal.tenant_id) or {}
+    tenant_sys = str((tenant.get("config") or {}).get("system_prompt") or "").strip()
+
     run = ctn.runs.start(
         RunRequest(
             prompt=prompt,
-            subject=subject,
+            subject=principal.username,
+            tenant_id=principal.tenant_id,
             session_id=session_id,
             task_id=session.get("task_id", ""),
             kind="chat",
             runner=runner,
             file_refs=body.file_refs,
             history=history,
+            system=tenant_sys,
         )
     )
     return {"run_id": run["id"], "status": run["status"], "runner": run["runner"], "session_id": session_id}
@@ -152,15 +193,16 @@ def send_message(
 def promote_to_task(
     session_id: str,
     body: PromoteTaskBody | None = None,
-    subject: str = Depends(get_subject),
+    principal: Principal = Depends(require_perm("task.write")),
+    _: Principal = Depends(require_feature("tasks")),
     ctn: Container = Depends(get_container),
 ):
     """将当前对话一键转为正式异步任务。"""
-    session = ctn.store.get_session(session_id)
+    session = ctn.store.get_session(session_id, tenant_id=principal.tenant_id)
     if not session:
         raise err("SESSION_NOT_FOUND")
     payload = body or PromoteTaskBody()
-    msgs = ctn.store.list_messages(session_id=session_id)
+    msgs = ctn.store.list_messages(session_id=session_id, tenant_id=principal.tenant_id)
     last_user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
     title = (payload.title or session["title"] or last_user[:32] or "对话转入任务").strip()
     desc = payload.description.strip() or last_user
@@ -171,6 +213,8 @@ def promote_to_task(
         session_id=session_id,
         runner=session.get("runner") or ctn.default_runner(),
         model=ctn.active_model_name(),
+        tenant_id=principal.tenant_id,
+        owner_id=principal.username,
     )
     ctn.store.update_session(session_id, {"task_id": task["id"]})
 
@@ -180,7 +224,8 @@ def promote_to_task(
         run = ctn.runs.start(
             RunRequest(
                 prompt=run_prompt,
-                subject=subject,
+                subject=principal.username,
+                tenant_id=principal.tenant_id,
                 session_id=session_id,
                 task_id=task["id"],
                 kind="task",

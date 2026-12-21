@@ -65,6 +65,8 @@ export interface AuthState {
   displayName: string;
   avatarColor: string;
   roleTitle: string;
+  canAccessAdmin?: boolean;
+  tenantName?: string;
 }
 
 export const EMPTY_AUTH: AuthState = {
@@ -73,6 +75,8 @@ export const EMPTY_AUTH: AuthState = {
   displayName: "",
   avatarColor: "#7C3AED",
   roleTitle: "",
+  canAccessAdmin: false,
+  tenantName: "",
 };
 
 async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -114,6 +118,8 @@ export async function checkBackendAuth(): Promise<AuthState> {
       displayName: String(data.display_name || data.subject || "owner"),
       avatarColor: String(data.avatar_color || "#7C3AED"),
       roleTitle: String(data.role_title || "ArgiAI 成员"),
+      canAccessAdmin: Boolean(data.can_access_admin),
+      tenantName: String(data.tenant_name || ""),
     };
   } catch {
     return EMPTY_AUTH;
@@ -139,6 +145,8 @@ export async function loginBackend(account: string, password: string, remember =
     displayName: String(data.display_name || data.subject || acc),
     avatarColor: String(data.avatar_color || "#7C3AED"),
     roleTitle: String(data.role_title || "ArgiAI 工作台成员"),
+    canAccessAdmin: Boolean(data.can_access_admin),
+    tenantName: String(data.tenant_name || ""),
   };
 }
 

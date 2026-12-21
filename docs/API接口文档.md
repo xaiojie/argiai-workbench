@@ -116,3 +116,29 @@
 | `GET` | `/api/hermes/status` | 查询 Hermes 容器网关状态、配置摘要与挂载信息 |
 | `GET` / `PATCH` | `/api/hermes/params` | 读取与原子写回 32 项受控白名单参数（含 `approvals.mode`、`agent.max_turns`、`compression.*` 等；非白名单键返回 `422`） |
 | `GET` | `/api/hermes/logs?lines=80` | 读取 Hermes 容器最近日志（宿主机有 Docker CLI 时） |
+
+---
+
+## 七、企业级多租户管理后台（`/api/admin/*`，需 `admin.access` 及对应细粒度 RBAC 权限）
+
+> 租户隔离规则：平台超管可通过请求头 `X-Tenant-Id` 或查询参数 `tenant_id` 切换全平台/指定租户视角；非超管严格锁定在其所属租户，跨租户查询直接返回 `403 AUTH_FORBIDDEN`。
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/admin/overview` | 仪表盘总览：核心 KPI、MySQL 16 表行数、引擎状态、多租户概览、待审批队列、近期运行与审计流 |
+| `GET` / `POST` | `/api/admin/tenants` | 查询/新建独立租户（同步初始化物理文件沙箱，可选一键创建首位租户管理员） |
+| `PATCH` / `DELETE` | `/api/admin/tenants/{tid}` | 修改租户套餐、6 项配额、系统提示词、启停状态（暂停即刻阻断该租户全部 JWT）或删除租户 |
+| `GET` / `POST` | `/api/admin/users` | 多条件筛选/新建用户账号（支持跨租户或本租户分配角色与配额校验） |
+| `PATCH` / `DELETE` | `/api/admin/users/{uid}` | 编辑用户信息、角色、租户、即时启停或删除账号 |
+| `POST` | `/api/admin/users/{uid}/reset-password` | 管理员重置用户密码（PBKDF2-SHA256 持久化） |
+| `POST` | `/api/admin/users/{uid}/force-logout` | 强制用户全终端下线（更新 `token_not_before`，既有 JWT 立即 401 失效） |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/admin/roles` | 查询/新建/编辑/删除 RBAC 自定义角色与 24 项权限矩阵（内置 5 角色受保护） |
+| `GET` | `/api/admin/features` | 查看 10 项全链路能力开关目录、平台默认、租户覆写及当前生效状态 + ThinPolicy 安全规则 |
+| `PUT` | `/api/admin/features/global` | 修改平台全局默认能力开关 |
+| `PUT` | `/api/admin/features/tenant/{tid}` | 修改或重置单租户能力开关（关闭后对应前台接口即时返回 `403 FEATURE_DISABLED`） |
+| `PUT` | `/api/admin/policy` | 更新高危安全确认门规则（覆写审批、高危工具、Shell 特征、MCP 外发关键词）并实时热加载 |
+| `GET` / `POST` / `DELETE` | `/api/admin/records/sessions` \| `tasks` \| `runs` \| `artifacts` | 全量会话/消息查看、任务/运行/四段回执/产物管理、软删恢复、彻底物理清除与强制停止运行 |
+| `GET` | `/api/admin/approvals` | 全租户高危安全确认门审批队列查询（配合 `/api/approvals/{id}/decide` 一键裁决） |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/admin/memories` \| `files` \| `community/records` | 跨租户长期记忆治理、租户隔离工作区文件读写与社区收藏/报名审计 |
+| `GET` / `PUT` | `/api/admin/system/settings` | 查询数据库引擎与 16 表行数、调整并发上限、查看脱敏配置与吊销 JWT 黑名单（`/system/tokens/purge` 清理过期） |
+| `GET` | `/api/admin/audit-logs` | 多维度检索与导出全量后台操作审计日志 |
