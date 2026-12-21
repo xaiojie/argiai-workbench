@@ -1,4 +1,5 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { ArrowRight, Bot, ExternalLink, Pin, Search, Sparkles, Users, X } from "lucide-react";
 import type { V2CatalogItem } from "../data/v2PageCatalog";
 import { CoverCard, ItemCard, type Nav } from "./WayBits";
@@ -300,6 +301,15 @@ export function WayHome({
     fetchPublicCmsContents(8).then(setCmsItems);
   }, []);
 
+  React.useEffect(() => {
+    if (!activeCms) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActiveCms(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeCms]);
+
   // 阿吉观察：本期头条 1 篇 + 其他栏目 2 篇
   // 头条=AI资讯（news）栏目首篇；v8.40 前误用已废弃的 "headline" 栏目导致头条丢失
   const todayArticles = issueArticles(218);
@@ -545,54 +555,57 @@ export function WayHome({
         <Users size={15} style={{ opacity: 0.5 }} />
       </section>
 
-      {/* 动态 CMS 详情阅读弹窗 */}
-      {activeCms ? (
-        <div className="argi-modal-backdrop" onClick={() => setActiveCms(null)} role="dialog" aria-modal="true">
-          <div className="argi-modal-card argi-cms-modal" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="argi-modal-close" onClick={() => setActiveCms(null)} aria-label="关闭">
-              <X size={16} />
-            </button>
-            <div className="argi-cms-badges" style={{ marginBottom: 10 }}>
-              {activeCms.pinned ? (
-                <span className="argi-cms-pin">
-                  <Pin size={11} /> 置顶
-                </span>
-              ) : null}
-              <span className="argi-cms-kind">{activeCms.kind}</span>
-              <span className="argi-cms-date">{activeCms.author} · {(activeCms.created_at || "").slice(0, 10)}</span>
-            </div>
-            <h3 style={{ margin: "0 0 10px", fontSize: 20, fontWeight: 800, color: "var(--w-txt, #111827)" }}>
-              {activeCms.title}
-            </h3>
-            {activeCms.summary ? (
-              <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--w-txt-2, #4b5563)", lineHeight: 1.65 }}>
-                {activeCms.summary}
-              </p>
-            ) : null}
-            {activeCms.cover_url ? (
-              <img
-                src={activeCms.cover_url}
-                alt={activeCms.title}
-                style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 14, marginBottom: 14 }}
-              />
-            ) : null}
-            <div className="argi-cms-article">{activeCms.body || "暂无更多正文内容。"}</div>
-            {activeCms.link_url ? (
-              <div style={{ marginTop: 18, display: "flex", justifyContent: "flex-end" }}>
-                <a
-                  href={activeCms.link_url}
-                  target={activeCms.link_url.startsWith("http") ? "_blank" : undefined}
-                  rel={activeCms.link_url.startsWith("http") ? "noreferrer" : undefined}
-                  className="argi-btn-primary"
-                >
-                  <span>前往查看</span>
-                  <ExternalLink size={14} />
-                </a>
+      {/* 动态 CMS 详情阅读弹窗（通过 Portal 挂载到 body，避免父级 transform/animation 影响 fixed 居中） */}
+      {activeCms && typeof document !== "undefined"
+        ? createPortal(
+            <div className="argi-modal-backdrop" onClick={() => setActiveCms(null)} role="dialog" aria-modal="true">
+              <div className="argi-modal-card argi-cms-modal" onClick={(e) => e.stopPropagation()}>
+                <button type="button" className="argi-modal-close" onClick={() => setActiveCms(null)} aria-label="关闭">
+                  <X size={16} />
+                </button>
+                <div className="argi-cms-badges argi-cms-modal-badges" style={{ marginBottom: 10 }}>
+                  {activeCms.pinned ? (
+                    <span className="argi-cms-pin">
+                      <Pin size={11} /> 置顶
+                    </span>
+                  ) : null}
+                  <span className="argi-cms-kind">{activeCms.kind}</span>
+                  <span className="argi-cms-date">{activeCms.author} · {(activeCms.created_at || "").slice(0, 10)}</span>
+                </div>
+                <h3 style={{ margin: "0 0 10px", fontSize: 20, fontWeight: 800, color: "var(--w-txt, #111827)", paddingRight: 16 }}>
+                  {activeCms.title}
+                </h3>
+                {activeCms.summary ? (
+                  <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--w-txt-2, #4b5563)", lineHeight: 1.65 }}>
+                    {activeCms.summary}
+                  </p>
+                ) : null}
+                {activeCms.cover_url ? (
+                  <img
+                    src={activeCms.cover_url}
+                    alt={activeCms.title}
+                    style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 14, marginBottom: 14 }}
+                  />
+                ) : null}
+                <div className="argi-cms-article">{activeCms.body || "暂无更多正文内容。"}</div>
+                {activeCms.link_url ? (
+                  <div style={{ marginTop: 18, display: "flex", justifyContent: "flex-end" }}>
+                    <a
+                      href={activeCms.link_url}
+                      target={activeCms.link_url.startsWith("http") ? "_blank" : undefined}
+                      rel={activeCms.link_url.startsWith("http") ? "noreferrer" : undefined}
+                      className="argi-btn-primary"
+                    >
+                      <span>前往查看</span>
+                      <ExternalLink size={14} />
+                    </a>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

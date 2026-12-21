@@ -5361,7 +5361,8 @@ a.cir-ess-item:hover b { color: var(--w-purple); }
 .argi-cms-body p { margin: 0; font-size: 12.5px; color: var(--w-txt-2, #4b5563); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .argi-cms-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
 .argi-cms-tags span { font-size: 11px; color: var(--w-txt-3, #6b7280); background: var(--w-bg-soft, #f4f4f5); padding: 2px 7px; border-radius: 6px; }
-.argi-cms-modal { max-width: 640px !important; width: 92vw !important; }
+.argi-cms-modal { max-width: 640px !important; width: 92vw !important; max-height: 88vh; overflow-y: auto; }
+.argi-cms-modal-badges { padding-right: 40px; }
 .argi-cms-article {
   font-size: 13.5px; line-height: 1.8; color: var(--w-txt, #111827);
   white-space: pre-wrap; max-height: 46vh; overflow-y: auto;
