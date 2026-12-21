@@ -306,14 +306,28 @@ class RunManager:
         with self._lock:
             cancel_ev = self._cancels.get(rid)
             fut = self._futures.get(rid)
+        run = self.container.store.get_run(rid)
+        hermes_rid = str((run or {}).get("hermes_run_id") or "").strip()
+
         if cancel_ev is not None and fut is not None and not fut.done():
             cancel_ev.set()
-            # 若此 run 正在等待审批，立即唤醒拒绝
+            # 若此 run 正在等待审批，立即唤醒拒绝并转发给 Hermes
             for pending in self.container.store.list_confirmations(status="PENDING", run_id=rid):
                 self.container.approvals.resolve(pending["id"], "reject", "system", "运行已被用户取消")
+            if hermes_rid:
+                try:
+                    self.container.make_hermes_runner()._stop(hermes_rid)
+                except Exception:
+                    pass
             return True
-        run = self.container.store.get_run(rid)
         if run and run["status"] in ("queued", "running", "waiting_approval"):
+            if hermes_rid:
+                try:
+                    self.container.make_hermes_runner()._stop(hermes_rid)
+                except Exception:
+                    pass
+            for pending in self.container.store.list_confirmations(status="PENDING", run_id=rid):
+                self.container.approvals.resolve(pending["id"], "reject", "system", "运行已被用户取消")
             self.container.store.update_run(rid, {"status": "stopped", "ended_at": utcnow(), "error": "CANCELLED"})
             if run.get("task_id"):
                 self.container.store.update_task(run["task_id"], {"status": "cancelled"})
