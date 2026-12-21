@@ -39,15 +39,16 @@
 
 ---
 
-## 二、P0 · 本周交付前必清收尾项（12/22–12/31）
+## 二、P0 · 本周交付前收尾项（12/22–12/31）
 
-- [ ] **同步最新交付文档（对齐 Schema v4 / 20 表、模型供应商管理、安全加固与全板块富文本 CMS）**
-  - 更新 [API接口文档.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/API接口文档.md)、[数据模型与字段字典.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/数据模型与字段字典.md)、[功能清单与交互说明.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/功能清单与交互说明.md)、[部署与使用手册.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/部署与使用手册.md)、[验收自检清单.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/验收自检清单.md)（测试数由 10 更新至 13，补充最新验收项）
-- [ ] **准备甲方演示租户与交付验收包**
-  - 在 `/admin/` 创建一个独立演示租户（如 `demo-client`）与普通成员测试账号，方便向甲方（甄晓煜）演示多租户隔离、C 端无 Shell 沙箱、人工点击审批与全板块 CMS 富文本发稿
-  - 核对 `deploy.sh` 与 `.env.example`（包含 `HERMES_LLM_PROXY_KEY` 等新增安全项），验证一键冷启动文档无遗漏
-- [ ] **甲方试跑反馈微调与一期书面验收留痕**
-  - 交付测试地址、演示账号与一期文档包，收集 UI/文案/板块细节微调意见，完成一期正式验收
+- [x] **同步 5 份交付文档（已对齐 Schema v4 / 20 表、13 项单测、模型供应商管理、无 Key 安全加固与全板块富文本 CMS）**
+  - 已更新 [API接口文档.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/API接口文档.md)、[数据模型与字段字典.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/数据模型与字段字典.md)、[功能清单与交互说明.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/功能清单与交互说明.md)、[部署与使用手册.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/部署与使用手册.md)、[验收自检清单.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/验收自检清单.md) 及 [README.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/README.md)
+- [x] **准备甲方演示租户与一键交付包**
+  - 已在线上开通独立演示租户 `demo-client`（「甲方体验空间」）及 `demo_admin` / `demo_member` 账号并完成跨租户隔离与 C 端无 Shell 沙箱实测
+  - 已升级并校验 `deploy.sh` 与 `.env.example`（自动生成随机 `ARGI_AUTH_SECRET` / `HERMES_LLM_PROXY_KEY` / `HERMES_BEARER`，自动建 `var/avatars`、`var/cms_media`、`workspace/tenants`）
+  - 已输出 [甲方试跑与一期验收确认函.md](file:///Volumes/OS/Work/个人开发/ArgiAI/03_新项目开发/docs/甲方试跑与一期验收确认函.md)
+- [ ] **发甲方（甄晓煜）试跑并完成一期书面验收留痕**
+  - 将线上体验入口、演示账号及验收文档发送甲方，收集 UI/文案微调项并闭环
 
 ---
 
