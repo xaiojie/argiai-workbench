@@ -1,78 +1,63 @@
-# ArgiAI · Hermes 核心工作台（一期 MVP）
+# ArgiAI · 阿吉社区与智能工作台一体化工程
 
-基于开源 **Hermes Agent** 内核打造的类 Codex / 豆包式 AI 工作台：清爽 Web 壳（支持 PWA 桌面独立窗口与手机浏览器响应式）+ 精简 FastAPI 业务编排层 + Docker 一键部署。
+基于开源 **Hermes Agent** 内核打造的一体化产品：**公开阿吉社区门户（`/`） + ArgiAI 智能工作台（`/workbench/`）**，采用同域单容器双 SPA + 精简 FastAPI 编排层 + Docker 一键部署架构。
 
 ---
 
 ## 一、核心架构
 
 ```
-前端壳 (React 18 + Vite 6 + Tailwind 4 + PWA)
-   │  REST + SSE 流式事件
-   ▼
-精简业务编排层 (FastAPI + SQLite + ThinPolicy 安全确认门)
-   ├─ Hermes 适配层 (/v1/runs 真 SSE + /stop 取消 + /approval 审批 + 参数同步桥)
-   ├─ 第二大脑 (本地工作区文件沙箱 + 长期记忆)
-   └─ 能力中心 (OpenAI 兼容中转站 + 标准 SKILL.md + MCP stdio/HTTP 客户端)
-   │
-   ▼
-开源底层内核 (Hermes Agent Container · nousresearch/hermes-agent)
+统一入口 Nginx (同域单容器，支持 HTTPS 与 PWA)
+ ├─ /             ──▶ 阿吉社区 SPA (v8.30 完整版，免登录浏览，内嵌真实 SSE Argi 助理)
+ ├─ /workbench/   ──▶ ArgiAI 智能工作台 SPA (三栏可折叠调宽、AI 自动命名、安全确认门、第二大脑)
+ └─ /api/*        ──▶ 精简业务编排层 (FastAPI + SQLite WAL + ThinPolicy 确认门)
+                        ├─ Hermes 适配层 (/v1/runs 真 SSE + /stop 取消 + authority 审批回传 + 32 项参数桥)
+                        ├─ 第二大脑 (/workspace 共享文件沙箱 + 长期记忆)
+                        └─ 能力中心 (OpenAI 兼容中转站 + 标准 SKILL.md + 标准 MCP stdio/HTTP)
+                               │
+                               ▼
+                        Hermes Agent 容器 (nousresearch/hermes-agent:latest)
 ```
-
-## 二、一期 MVP 功能覆盖
-
-1. **账户与基础安全**：登录/登出、HMAC-SHA256 Token 鉴权中间件（`/api/*` 默认拒绝）、环境变量密钥隔离。
-2. **我的助理（主对话工作区）**：左侧会话列表 + 中间 SSE 实时流式对话（思考与工具调用折叠轨迹、`@文件` 上下文引用）+ 右侧产物与工作区预览。
-3. **任务与执行空间**：对话一键转正式任务、异步线程池运行、运行中取消与重跑、四段审计回执（`message → authz → tool → receipt`）导出、产物在线预览与下载。
-4. **安全确认门**：基于确定性 `ThinPolicy`（已弃用旧 `argicore` 空壳），高危操作（删文件、覆盖文件、高危命令、MCP 写操作、Hermes 审批事件）自动暂停挂起并推送审批卡片，人工批准后放行、拒绝后中止并完整留痕。
-5. **第二大脑（文件与记忆）**：工作区目录浏览、文件上传/新建/在线编辑/下载/删除；长期记忆新增、编辑、采纳、撤销/恢复、检索并跨会话召回。
-6. **能力与配置中心**：
-   - DeepSeek 及自定义 OpenAI 兼容中转站配置与一键真实连通性探测；
-   - 标准 `SKILL.md` 导入（URL / GitHub / 本地文本）、预览与启停；
-   - 标准 MCP（stdio / Streamable HTTP）服务增删改查、连通测试与工具发现；
-   - Hermes 31 项核心运行参数面板（实时读取与写回底层 Hermes 配置）。
-7. **Docker 一键部署**：`docker-compose.yml` 编排 `hermes` + `backend` + `frontend (Nginx + PWA)`。
 
 ---
 
-## 三、快速启动
-
-### 方式 A：Docker Compose 一键部署（推荐交付方式）
+## 二、快速启动（Docker Compose 一键部署）
 
 ```bash
 bash deploy.sh
 ```
 
-脚本会自动初始化 `.env` 与 `var/hermes/config.yaml`，并构建启动 `hermes-init` + `hermes` + `backend` + `frontend` 全套服务。启动后访问：`http://127.0.0.1:5180`（默认账号 `owner`，密码见 `.env` 的 `ARGI_ADMIN_PASSWORD`，默认 `argiai-local`）。
+启动完成后访问：
+- **阿吉社区（公开门户）**：`http://127.0.0.1:5180/`
+- **ArgiAI 智能工作台**：`http://127.0.0.1:5180/workbench/`（默认账号 `owner`，密码见 `.env` 中 `ARGI_ADMIN_PASSWORD`，默认 `argiai-local`）
 
-### 方式 B：本地源码开发
-
-```bash
-make setup
-# 可选：启动本机 Hermes 容器
-make hermes
-# 终端 1：启动后端 (http://127.0.0.1:4182)
-make backend
-# 终端 2：启动前端 (http://127.0.0.1:5180)
-make frontend
-```
-
-### 运行测试与检查
+### 本地开发与校验
 
 ```bash
-make test
-make build
+make test    # 后端 pytest 单元测试（7 项全过）
+make build   # 工作台 TypeScript 校验与生产构建
 ```
 
 ---
 
-## 四、目录结构
+## 三、目录结构
 
-| 目录 | 说明 |
+| 目录 / 文件 | 说明 |
 | :--- | :--- |
-| `backend/` | FastAPI 精简后端、Hermes 适配层、ThinPolicy 确认门、SQLite 持久化与 pytest 测试 |
-| `frontend/` | React + TypeScript + Vite + Tailwind + PWA 类 Codex 工作台前端 |
+| `community/` | 阿吉社区前端源码（v8.30 + 同源鉴权 + 真实 SSE Argi 助理 + 工作台互通） |
+| `frontend/` | ArgiAI 智能工作台前端源码（React 18 + Vite 6 + Tailwind 4 + PWA，挂载 `/workbench/`） |
+| `backend/` | FastAPI 精简后端、Hermes 1.0.8 适配层、ThinPolicy 确认门、SQLite 持久化与 pytest 测试 |
 | `config/` | 基础配置（`base.yaml`）与模型/中转站预设（`providers.yaml`） |
-| `ops/hermes/` | 本机 Hermes Agent 容器启动脚本（`start.sh`） |
-| `ops/nginx/` | 生产 Nginx 静态托管与 `/api/` SSE 反向代理配置 |
-| `docker-compose.yml` | Hermes + Backend + Frontend 全栈一键编排 |
+| `ops/` | Hermes 初始化/启动脚本、Nginx 统一双 SPA 反代配置、零依赖 MCP 演示服务 |
+| `docs/` | 完整交付文档（部署手册、功能清单与交互说明、数据模型与字段字典、API 文档、验收自检清单） |
+| `docker-compose.yml` / `deploy.sh` | 一键全栈容器编排与初始化脚本 |
+
+---
+
+## 四、完整交付文档
+
+- [部署与使用手册](docs/部署与使用手册.md)
+- [功能清单与交互说明](docs/功能清单与交互说明.md)
+- [数据模型与字段字典](docs/数据模型与字段字典.md)
+- [API 接口文档](docs/API接口文档.md)
+- [验收自检清单](docs/验收自检清单.md)

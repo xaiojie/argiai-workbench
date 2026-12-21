@@ -1,0 +1,105 @@
+# ArgiAI 后端 API 接口文档
+
+> 基础路径：同域 `/api/*`（公开健康检查位于 `/health` 与 `/healthz`）  
+> 鉴权方式：除 `/health`、`/healthz`、`/api/auth/login` 外，全部接口须携带 `Authorization: Bearer <token>`（下载/SSE 亦支持 `?token=`）。未携带或已吊销 Token 一律返回 `HTTP 401`。  
+> 统一错误格式：`{"code": "ERROR_CODE", "message": "中文错误提示"}`  
+> 在线 OpenAPI 交互文档：开发模式访问 `http://127.0.0.1:4182/docs`。
+
+---
+
+## 一、健康探测与认证（`health` / `auth`）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `GET` | `/healthz` | 否 | 轻量存活探针，返回 `{"ok": true}` |
+| `GET` | `/health` | 否 | 全量健康汇总（DB、文件沙箱、Hermes 网关延迟、默认模型、Skills/MCP 计数、运行统计） |
+| `GET` | `/api/info` | 是 | 运行环境摘要、默认引擎与治理模式（`thin-policy`） |
+| `POST` | `/api/auth/login` | 否 | 登录签发 HMAC-SHA256 Token；入参 `{"account"|"username", "password"}` |
+| `GET` | `/api/auth/me` | 是 | 查询当前登录态与用户名（工作台与阿吉社区同源共享） |
+| `POST` | `/api/auth/logout` | 是 | 立即吊销当前 Token |
+
+---
+
+## 二、对话工作区（`sessions`）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/sessions?q=` | 获取会话列表（按最近活跃倒序，支持关键词过滤） |
+| `POST` | `/api/sessions` | 新建会话；入参 `{"title": "新对话", "runner"?: "hermes"|"direct"}` |
+| `GET` | `/api/sessions/{session_id}` | 获取会话详情（含消息记录 `messages`、运行记录 `runs`、产物 `artifacts`、审批单 `approvals`） |
+| `PATCH` | `/api/sessions/{session_id}` | 重命名或更新会话配置 |
+| `DELETE` | `/api/sessions/{session_id}` | 软删除会话 |
+| `POST` | `/api/sessions/{session_id}/messages` | 发送消息并异步发起运行（首轮消息自动触发后台 AI 标题生成）；入参 `{"prompt", "file_refs"?: [], "runner"?: ...}`，返回 `{"run_id", "status", "runner", "session_id"}` |
+| `POST` | `/api/sessions/{session_id}/promote-task` | 一键将当前对话转为正式任务；入参 `{"title"?, "description"?, "run_immediately"?: false}` |
+
+---
+
+## 三、任务中心与 SSE 实时事件流（`tasks` / `runs`）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/tasks?status=&q=` | 查询正式任务列表（附带最近运行与产物数） |
+| `POST` | `/api/tasks` | 创建正式任务；入参 `{"title", "description"?, "runner"?, "run_immediately"?: false, "file_refs"?: []}` |
+| `GET` | `/api/tasks/{task_id}` | 获取任务详情、历史运行、归档产物与最近运行事件 |
+| `DELETE` | `/api/tasks/{task_id}` | 软删除任务 |
+| `POST` | `/api/tasks/{task_id}/run` | 启动或重跑任务（支持请求头 `X-Idem-Key` 幂等防重） |
+| `GET` | `/api/tasks/{task_id}/audit` | 导出四段审计回执（JSONL 字符串与条数） |
+| `GET` | `/api/runs/{run_id}` | 查询单次执行状态、事件、产物与审批记录 |
+| `GET` | `/api/runs/{run_id}/stream?after=0` | **SSE 实时事件流**（`text/event-stream`，支持 `after` 序号断线续传），事件类型包含 `message`、`authz`、`reasoning`、`delta`、`tool`、`confirmation`、`receipt`、`end` |
+| `POST` | `/api/runs/{run_id}/stop` | 运行中协作式取消（Hermes 模式下同步转发至 `POST /v1/runs/{hermes_run_id}/stop`） |
+| `GET` | `/api/artifacts?session_id=&task_id=&run_id=` | 查询归档产物列表 |
+
+---
+
+## 四、安全确认门（`approvals`）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/approvals?status=&run_id=&session_id=` | 查询审批记录（`PENDING` / `APPROVED` / `REJECTED`）及待审批计数 |
+| `GET` | `/api/approvals/{approval_id}` | 查看单条审批详情与参数快照 |
+| `POST` | `/api/approvals/{approval_id}/decide` | 提交人工决定；入参 `{"decision": "approve"|"reject", "note"?: ""}`；若关联 Hermes 原生审批则自动按 `{"request_id", "execution_generation", "choice"}` 协议回传 Hermes Gateway，返回 `{"approval", "hermes_forwarded": true}` |
+
+---
+
+## 五、第二大脑：工作区文件与长期记忆（`files` / `memory`）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/files?dir=` | 列出指定子目录文件与子文件夹 |
+| `GET` | `/api/files/tree?q=` | 递归列出工作区全部文件（供 `@文件` 补全与右侧预览抽屉使用） |
+| `GET` | `/api/files/read?path=` | 读取文本文件内容 |
+| `POST` | `/api/files/write` | 新建或保存文件；入参 `{"path", "content"}`（严格限制在 `/workspace` 沙箱，路径穿越返回 `403`） |
+| `POST` | `/api/files/mkdir` | 新建文件夹；入参 `{"path"}` |
+| `POST` | `/api/files/upload` | `multipart/form-data` 上传文件（字段 `file` 与可选 `dir`） |
+| `GET` | `/api/files/download?path=` | 下载原始文件（`Content-Disposition: attachment`） |
+| `GET` | `/api/files/search?q=` | 工作区文本全文检索 |
+| `DELETE` | `/api/files?path=` | 删除工作区文件或目录 |
+| `GET` | `/api/memory?q=&state=` | 查询长期记忆（支持按状态 `adopted` / `cand` / `revoked` 与关键词过滤） |
+| `POST` | `/api/memory` | 新增记忆；入参 `{"content", "scope"?, "candidate"?: false}` |
+| `PATCH` | `/api/memory/{id}` | 修改记忆内容或分类 |
+| `POST` | `/api/memory/{id}/adopt` | 采纳候选记忆使其在后续对话中生效 |
+| `POST` | `/api/memory/{id}/revoke` | 撤销已生效记忆（不丢失，可恢复） |
+| `POST` | `/api/memory/{id}/restore` | 恢复已撤销记忆 |
+| `DELETE` | `/api/memory/{id}` | 永久删除记忆 |
+
+---
+
+## 六、能力与配置中心（`models` / `skills` / `mcp` / `hermes`）
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` / `PUT` | `/api/models/config` | 读取/保存模型中转站配置（支持预设、`api_key` 脱敏返回、可选 `sync_hermes: true` 同步写回 Hermes） |
+| `POST` | `/api/models/probe` | 发起真实极简 `chat/completions` 连通性探测，返回模型、延迟与回复摘要 |
+| `GET` | `/api/skills?enabled_only=` | 列出全部 Skill（含 Hermes 内置与用户导入） |
+| `GET` | `/api/skills/{name}` | 查看 Skill 原始 `SKILL.md` 文档 |
+| `POST` | `/api/skills/import` | 导入 Skill（支持 `url` / GitHub `owner/repo` / 粘贴 `content`），自动镜像同步至 `var/hermes/skills/argiai-custom/` |
+| `POST` | `/api/skills/{name}/toggle` | 启停 Skill 并同步镜像目录 |
+| `DELETE` | `/api/skills/{name}` | 卸载用户自定义 Skill |
+| `GET` / `POST` | `/api/mcp/servers` | 查询/新增或更新标准 MCP 服务（`stdio` / `http`），自动同步写回 Hermes `config.yaml` 的 `mcp_servers` |
+| `POST` | `/api/mcp/servers/{name}/toggle` | 启停 MCP 服务并同步 Hermes |
+| `POST` | `/api/mcp/servers/{name}/test` | 实时探活并发现该 MCP 服务的全部工具与 Schema |
+| `DELETE` | `/api/mcp/servers/{name}` | 删除 MCP 服务并同步 Hermes |
+| `GET` | `/api/mcp/tools` | 汇总所有已启用 MCP 服务暴露的工具清单 |
+| `GET` | `/api/hermes/status` | 查询 Hermes 容器网关状态、配置摘要与挂载信息 |
+| `GET` / `PATCH` | `/api/hermes/params` | 读取与原子写回 32 项受控白名单参数（含 `approvals.mode`、`agent.max_turns`、`compression.*` 等；非白名单键返回 `422`） |
+| `GET` | `/api/hermes/logs?lines=80` | 读取 Hermes 容器最近日志（宿主机有 Docker CLI 时） |

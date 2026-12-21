@@ -37,6 +37,8 @@ interface WorkspaceChatProps {
   sessionId: string;
   sessions: Session[];
   health: HealthSummary | null;
+  initialPrompt?: string;
+  onConsumeInitialPrompt?: () => void;
   onSessionMutated: () => void;
   onApprovalsChanged: () => void;
   onPromotedToTask: (taskId: string) => void;
@@ -75,6 +77,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   sessionId,
   sessions,
   health,
+  initialPrompt,
+  onConsumeInitialPrompt,
   onSessionMutated,
   onApprovalsChanged,
   onPromotedToTask,
@@ -201,6 +205,15 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       titleTimersRef.current = [];
     };
   }, [sessionId]);
+
+  // Pre-fill composer when deep-linked from 阿吉社区 (`?ask=...`)
+  useEffect(() => {
+    if (initialPrompt && sessionId) {
+      setInput(initialPrompt);
+      onConsumeInitialPrompt?.();
+      window.setTimeout(() => textareaRef.current?.focus(), 80);
+    }
+  }, [initialPrompt, sessionId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });

@@ -9,5 +9,8 @@ backend/__pycache__/
 backend/.pytest_cache/
 frontend/node_modules/
 frontend/dist/
+community/node_modules/
+community/dist/
+community/www/
 *.log
 .DS_Store

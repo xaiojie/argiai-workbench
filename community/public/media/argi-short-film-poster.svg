@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+  <title id="title">最后一班通往蓝海的列车视频封面</title>
+  <desc id="desc">深蓝色城市夜景中，一束绿色光线穿过列车轨道。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#02070c"/><stop offset="0.56" stop-color="#0a2230"/><stop offset="1" stop-color="#123b45"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#14d1a0" stop-opacity=".9"/><stop offset="1" stop-color="#14d1a0" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <circle cx="910" cy="188" r="330" fill="url(#glow)" opacity=".36"/>
+  <path d="M0 585C246 512 390 500 641 531c264 33 384 19 639-81v270H0Z" fill="#02070c" opacity=".78"/>
+  <path d="M0 615c304-72 451-71 696-33 214 33 352 11 584-74" fill="none" stroke="#14d1a0" stroke-width="4" opacity=".72"/>
+  <g fill="#c8fff0"><text x="86" y="112" font-family="Arial, sans-serif" font-size="24" letter-spacing="6" opacity=".75">ARGI AI 社区 · 站内播放样片</text><text x="82" y="188" font-family="Arial, sans-serif" font-size="54" font-weight="700">最后一班通往蓝海的列车</text><text x="86" y="234" font-family="Arial, sans-serif" font-size="24" opacity=".72">作品展示用合成片段</text></g>
+</svg>

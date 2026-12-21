@@ -92,9 +92,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
           </button>
         </form>
 
-        <div className="mt-6 pt-4 border-t border-line flex items-center gap-2 text-[11px] text-muted">
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-          <span>全接口默认 Token 鉴权保护，密钥由服务端环境变量隔离管理</span>
+        <div className="mt-6 pt-4 border-t border-line space-y-2.5">
+          <div className="flex items-center gap-2 text-[11px] text-muted">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+            <span>全接口默认 Token 鉴权保护，与阿吉社区共享登录态</span>
+          </div>
+          <a
+            href="/"
+            className="block text-center text-xs text-brand hover:underline font-medium pt-0.5"
+          >
+            ← 返回阿吉社区浏览
+          </a>
         </div>
       </div>
     </div>

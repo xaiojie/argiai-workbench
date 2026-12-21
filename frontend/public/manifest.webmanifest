@@ -2,7 +2,8 @@
   "name": "ArgiAI · 智能工作台",
   "short_name": "ArgiAI",
   "description": "ArgiAI 智能助理与协作工作台",
-  "start_url": "/",
+  "start_url": "/workbench/",
+  "scope": "/workbench/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#0f0f12",
@@ -14,7 +15,7 @@
       "purpose": "any maskable"
     },
     {
-      "src": "/icon.svg",
+      "src": "/workbench/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml"
     }

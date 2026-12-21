@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Brain,
   CheckSquare,
+  Compass,
   LogOut,
   MessageSquare,
   Moon,
@@ -176,6 +178,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           );
         })}
+        <a
+          href="/"
+          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm text-muted hover:text-brand hover:bg-brand-soft/50 border border-transparent transition cursor-pointer"
+          title="返回阿吉社区门户"
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Compass className="w-4 h-4 shrink-0" />
+            <span className="truncate">阿吉社区</span>
+          </span>
+          <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+        </a>
       </div>
 
       {/* Sessions Section */}
@@ -316,6 +329,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           );
         })}
+        <a
+          href="/"
+          title="阿吉社区"
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-brand hover:bg-brand-soft/50 transition cursor-pointer"
+        >
+          <Compass className="w-4 h-4" />
+        </a>
       </div>
 
       <div className="flex flex-col items-center gap-1.5">

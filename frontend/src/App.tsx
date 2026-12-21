@@ -16,17 +16,25 @@ export const App: React.FC = () => {
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [dark, setDark] = useState(() => localStorage.getItem('argiai_theme') === 'dark');
+  const [dark, setDark] = useState(
+    () => (localStorage.getItem('argiai_theme') || localStorage.getItem('way-theme')) === 'dark',
+  );
 
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSessionId, setActiveSessionId] = useState('');
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [focusedTaskId, setFocusedTaskId] = useState('');
+  const [initialAsk, setInitialAsk] = useState(() => {
+    const q = new URLSearchParams(window.location.search).get('ask');
+    return q ? q.trim() : '';
+  });
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('argiai_theme', dark ? 'dark' : 'light');
+    const val = dark ? 'dark' : 'light';
+    localStorage.setItem('argiai_theme', val);
+    localStorage.setItem('way-theme', val);
   }, [dark]);
 
   // 全局 401 监听：token 过期或被吊销时平滑回到登录页
@@ -48,7 +56,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const refreshSessions = async (ensureOne = false) => {
+  const refreshSessions = async (ensureOne = false, preferredSessionId = '') => {
     try {
       const res = await api.listSessions();
       if (res.items.length === 0 && ensureOne) {
@@ -58,7 +66,9 @@ export const App: React.FC = () => {
         return;
       }
       setSessions(res.items);
-      if (!activeSessionId && res.items.length > 0) {
+      if (preferredSessionId && res.items.some((s) => s.id === preferredSessionId)) {
+        setActiveSessionId(preferredSessionId);
+      } else if (!activeSessionId && res.items.length > 0) {
         setActiveSessionId(res.items[0].id);
       }
     } catch {
@@ -75,11 +85,25 @@ export const App: React.FC = () => {
     }
   };
 
-  const bootstrapAuthed = async (sub: string) => {
+  const bootstrapAuthed = async (sub: string, fromFreshLogin = false) => {
+    const params = new URLSearchParams(window.location.search);
+    const nextPath = params.get('next') || '';
+    const requestedSession = params.get('session') || '';
+    if (fromFreshLogin && nextPath.startsWith('/') && !nextPath.startsWith('//') && !nextPath.startsWith('/workbench')) {
+      window.location.href = nextPath;
+      return;
+    }
     setSessionExpired(false);
     setSubject(sub);
     setAuthChecked(true);
-    await Promise.all([refreshHealth(), refreshSessions(true), refreshApprovalsCount()]);
+    await Promise.all([refreshHealth(), refreshSessions(true, requestedSession), refreshApprovalsCount()]);
+    if (requestedSession || params.has('ask') || params.has('next')) {
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   useEffect(() => {
@@ -147,7 +171,7 @@ export const App: React.FC = () => {
   }
 
   if (!subject) {
-    return <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub)} />;
+    return <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub, true)} />;
   }
 
   return (
@@ -190,6 +214,8 @@ export const App: React.FC = () => {
               sessionId={activeSessionId}
               sessions={sessions}
               health={health}
+              initialPrompt={initialAsk}
+              onConsumeInitialPrompt={() => setInitialAsk('')}
               onSessionMutated={() => refreshSessions()}
               onApprovalsChanged={refreshApprovalsCount}
               onPromotedToTask={(tid) => {
