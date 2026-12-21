@@ -29,6 +29,8 @@ export type NavTab = 'chat' | 'tasks' | 'brain' | 'settings';
 
 interface SidebarProps {
   activeTab: NavTab;
+  visibleTabs?: NavTab[];
+  readOnly?: boolean;
   onSelectTab: (tab: NavTab) => void;
   sessions: Session[];
   activeSessionId: string;
@@ -65,6 +67,8 @@ const LEFT_MAX_W = 420;
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
+  visibleTabs,
+  readOnly = false,
   onSelectTab,
   sessions,
   activeSessionId,
@@ -365,7 +369,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Primary Menus + Community Link */}
       <div className="p-2.5 space-y-1 shrink-0">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((it) => !visibleTabs || visibleTabs.includes(it.id)).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -410,18 +414,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Sessions Section */}
       <div className="px-3 pt-2 pb-1.5 flex items-center justify-between shrink-0">
         <span className="text-[11px] font-medium uppercase tracking-wider text-muted">最近会话</span>
-        <button
-          onClick={() => {
-            onSelectTab('chat');
-            onCreateSession();
-            onCloseMobile();
-          }}
-          className="inline-flex items-center gap-1 text-xs text-brand hover:bg-brand-soft px-2 py-1 rounded-full font-medium transition cursor-pointer"
-          title="新建对话"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>新建</span>
-        </button>
+        {!readOnly && (
+          <button
+            onClick={() => {
+              onSelectTab('chat');
+              onCreateSession();
+              onCloseMobile();
+            }}
+            className="inline-flex items-center gap-1 text-xs text-brand hover:bg-brand-soft px-2 py-1 rounded-full font-medium transition cursor-pointer"
+            title="新建对话"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>新建</span>
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-2.5 pb-3 space-y-0.5">
@@ -570,7 +576,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div className="w-6 h-px bg-line my-1" />
 
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((it) => !visibleTabs || visibleTabs.includes(it.id)).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (

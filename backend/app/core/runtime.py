@@ -208,7 +208,7 @@ class RunManager:
     def start(self, req: RunRequest) -> dict[str, Any]:
         self._ensure_pool()
         rid = f"R-{uuid.uuid4().hex[:10]}"
-        runner_name = (req.runner or self.container.default_runner()).strip().lower()
+        runner_name = (req.runner or self.container.default_runner(req.tenant_id)).strip().lower()
         runner_obj = self.container.make_runner(runner_name, tenant_id=req.tenant_id)
         run = self.container.store.create_run(
             run_id=rid,
@@ -217,7 +217,7 @@ class RunManager:
             session_id=req.session_id,
             task_id=req.task_id,
             runner=runner_obj.name,
-            model=self.container.active_model_name(req.model_tier),
+            model=self.container.active_model_name(req.model_tier, tenant_id=req.tenant_id),
             kind=req.kind,
             prompt=req.prompt,
         )

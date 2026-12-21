@@ -12,6 +12,7 @@ import json
 import time
 from typing import Any
 
+from app.core.pricing import normalize_usage
 from app.core.runtime import RunContext, RunRequest
 from app.store.sqlite_store import utcnow
 
@@ -268,6 +269,7 @@ class DirectAgentRunner:
         all_reasoning: list[str] = []
         tool_log: list[dict[str, Any]] = []
         model_used = self.model.default_model
+        raw_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         for step in range(1, self.max_steps + 1):
             if ctx.cancelled():
@@ -303,6 +305,11 @@ class DirectAgentRunner:
                         )
                     elif ctype == "tool_calls":
                         pending_calls = chunk["tool_calls"]
+                    elif ctype == "usage" and isinstance(chunk.get("usage"), dict):
+                        u = chunk["usage"]
+                        raw_usage["prompt_tokens"] += int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
+                        raw_usage["completion_tokens"] += int(u.get("completion_tokens") or u.get("output_tokens") or 0)
+                        raw_usage["total_tokens"] += int(u.get("total_tokens") or 0)
             except Exception as exc:
                 err_msg = str(exc)[:260]
                 self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": err_msg})
@@ -411,17 +418,44 @@ class DirectAgentRunner:
         self.store.update_run(ctx.run_id, {"status": "succeeded", "model": model_used, "ended_at": utcnow()})
 
         artifact = self._save_artifact(req, ctx, model_used, final_text, tool_log)
+        elapsed_ms = int((time.time() - t0) * 1000)
+        usage_info = normalize_usage(
+            raw_usage if raw_usage["total_tokens"] or raw_usage["prompt_tokens"] else None,
+            prompt_text=req.prompt + "\n" + "\n".join(h.get("content", "") for h in req.history[-8:]),
+            completion_text=final_text + "\n" + final_reasoning,
+            model=model_used,
+        )
+        try:
+            self.store.record_token_usage(
+                tenant_id=ctx.tenant_id,
+                username=ctx.subject,
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                runner=self.name,
+                model=model_used,
+                prompt_tokens=usage_info["prompt_tokens"],
+                completion_tokens=usage_info["completion_tokens"],
+                total_tokens=usage_info["total_tokens"],
+                cost_cny=usage_info["cost_cny"],
+                latency_ms=elapsed_ms,
+                status="succeeded",
+            )
+        except Exception:
+            pass
         yield self.receipts.emit(
             run_id=ctx.run_id,
             session_id=req.session_id,
             task_id=req.task_id,
             event_type="receipt",
+            tenant_id=ctx.tenant_id,
             payload={
                 "status": "succeeded",
                 "artifacts": [artifact] if artifact else [],
-                "ms": int((time.time() - t0) * 1000),
+                "ms": elapsed_ms,
                 "model": model_used,
                 "runner": self.name,
+                "usage": usage_info,
             },
         )
 

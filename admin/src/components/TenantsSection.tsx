@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, PauseCircle, Pencil, PlayCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Building2, KeyRound, PauseCircle, Pencil, PlayCircle, Plus, RefreshCw, RotateCcw, Search, Trash2, Zap } from 'lucide-react';
 import { adminApi, type AuthMe, type TenantItem } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader } from './UiKit';
 
@@ -41,6 +41,18 @@ export const TenantsSection: React.FC<{
   const [ePrompt, setEPrompt] = useState('');
   const [eQuota, setEQuota] = useState<Record<string, number>>({});
 
+  // Tenant Independent Model Channel modal
+  const [modelModal, setModelModal] = useState<TenantItem | null>(null);
+  const [tmEnabled, setTmEnabled] = useState(false);
+  const [tmFeatureOn, setTmFeatureOn] = useState(true);
+  const [tmPresets, setTmPresets] = useState<any[]>([]);
+  const [tmProvider, setTmProvider] = useState('deepseek');
+  const [tmBaseUrl, setTmBaseUrl] = useState('');
+  const [tmModel, setTmModel] = useState('');
+  const [tmKey, setTmKey] = useState('');
+  const [tmKeyMasked, setTmKeyMasked] = useState('');
+  const [tmProbe, setTmProbe] = useState<any>(null);
+
   const load = async () => {
     setLoading(true);
     try {
@@ -64,6 +76,45 @@ export const TenantsSection: React.FC<{
     setENotes(t.notes || '');
     setEPrompt(String(t.config?.system_prompt || ''));
     setEQuota({ ...t.quota });
+  };
+
+  const openModelModal = async (t: TenantItem) => {
+    setModelModal(t);
+    setTmProbe(null);
+    setTmKey('');
+    try {
+      const res = await adminApi.getTenantModelConfig(t.id);
+      setTmFeatureOn(res.feature_enabled);
+      setTmEnabled(res.override_enabled);
+      setTmPresets(res.presets || []);
+      setTmProvider(res.config?.provider_id || 'deepseek');
+      setTmBaseUrl(res.config?.base_url || '');
+      setTmModel(res.config?.model || '');
+      setTmKeyMasked(res.config?.api_key_masked || '');
+    } catch (err: any) {
+      onToast(err?.message || '读取租户模型通道失败', false);
+    }
+  };
+
+  const saveTenantModel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modelModal) return;
+    setSaving(true);
+    try {
+      await adminApi.saveTenantModelConfig(modelModal.id, {
+        enabled: tmEnabled,
+        provider_id: tmProvider,
+        base_url: tmBaseUrl,
+        model: tmModel,
+        api_key: tmKey,
+      });
+      onToast(tmEnabled ? `租户「${modelModal.name}」独立模型通道已生效（密钥与计费完全隔离）` : `租户「${modelModal.name}」已恢复继承平台默认模型`);
+      setModelModal(null);
+    } catch (err: any) {
+      onToast(err?.message || '保存租户模型失败', false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -268,7 +319,15 @@ export const TenantsSection: React.FC<{
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-line flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => openModelModal(t)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface border border-line text-ink hover:border-brand cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-brand" />
+                      独立模型 Key
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEdit(t)}
@@ -487,6 +546,115 @@ export const TenantsSection: React.FC<{
               取消
             </button>
             <button type="submit" disabled={saving} className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer disabled:opacity-50">
+              {saving ? '保存中...' : '保存配置'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {/* Tenant Independent Model Channel Modal */}
+      <Modal
+        open={Boolean(modelModal)}
+        title={`租户独立模型通道：${modelModal?.name || ''}`}
+        subtitle="开启后该租户使用专属中转站与 API Key 独立计费，与平台共享通道完全隔离"
+        onClose={() => setModelModal(null)}
+      >
+        <form onSubmit={saveTenantModel} className="space-y-3.5">
+          {!tmFeatureOn && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300">
+              当前租户尚未开启【自定义模型与中转站】能力开关，请先前往「能力开关与安全」开启。
+            </div>
+          )}
+
+          <label className="flex items-center justify-between p-3 rounded-xl bg-panel border border-line cursor-pointer">
+            <div>
+              <div className="text-xs font-semibold text-ink">启用租户专属 API Key / 模型覆盖</div>
+              <div className="text-[11px] text-muted">关闭则自动继承平台默认模型通道与 Hermes 引擎</div>
+            </div>
+            <input type="checkbox" checked={tmEnabled} disabled={!tmFeatureOn} onChange={(e) => setTmEnabled(e.target.checked)} className="w-4 h-4 accent-brand" />
+          </label>
+
+          {tmEnabled && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-muted mb-1">供应商预设</label>
+                <select
+                  value={tmProvider}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    setTmProvider(pid);
+                    const f = tmPresets.find((p) => p.id === pid);
+                    if (f) {
+                      setTmBaseUrl(f.base_url || '');
+                      setTmModel(f.models?.default || '');
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink"
+                >
+                  {tmPresets.map((p) => <option key={p.id} value={p.id}>{p.name || p.id}</option>)}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-muted mb-1">Base URL</label>
+                  <input value={tmBaseUrl} onChange={(e) => setTmBaseUrl(e.target.value)} required className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-muted mb-1">模型名</label>
+                  <input value={tmModel} onChange={(e) => setTmModel(e.target.value)} required className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-muted mb-1">
+                  专属 API Key {tmKeyMasked ? `（已保存：${tmKeyMasked}，留空不改）` : ''}
+                </label>
+                <input type="password" value={tmKey} onChange={(e) => setTmKey(e.target.value)} placeholder="sk-..." className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!modelModal) return;
+                    setTmProbe({ loading: true });
+                    try {
+                      setTmProbe(await adminApi.probeTenantModel(modelModal.id, { base_url: tmBaseUrl, model: tmModel, api_key: tmKey || undefined }));
+                    } catch (err: any) {
+                      setTmProbe({ ok: false, error: err?.message });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs border border-line text-ink hover:bg-subtle cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5 text-amber-500" />
+                  测试租户通道连通性
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!modelModal) return;
+                    await adminApi.saveTenantModelConfig(modelModal.id, { reset: true });
+                    onToast('已重置为继承平台默认通道');
+                    setModelModal(null);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs border border-line text-muted hover:text-ink cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  恢复继承
+                </button>
+              </div>
+
+              {tmProbe && (
+                <div className={`p-2.5 rounded-xl text-xs border ${tmProbe.loading ? 'bg-panel border-line text-muted' : tmProbe.ok ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-600'}`}>
+                  {tmProbe.loading ? '探测中...' : tmProbe.ok ? `连通正常（${tmProbe.ms} ms · ${tmProbe.model}）` : `探测失败：${tmProbe.error}`}
+                </div>
+              )}
+            </>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setModelModal(null)} className="px-4 py-2 rounded-xl text-xs border border-line text-muted cursor-pointer">取消</button>
+            <button type="submit" disabled={saving || (!tmFeatureOn && tmEnabled)} className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer disabled:opacity-50">
               {saving ? '保存中...' : '保存配置'}
             </button>
           </div>

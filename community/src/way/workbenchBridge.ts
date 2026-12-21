@@ -67,6 +67,8 @@ export interface AuthState {
   roleTitle: string;
   canAccessAdmin?: boolean;
   tenantName?: string;
+  features?: Record<string, boolean>;
+  permissions?: string[];
 }
 
 export const EMPTY_AUTH: AuthState = {
@@ -77,7 +79,36 @@ export const EMPTY_AUTH: AuthState = {
   roleTitle: "",
   canAccessAdmin: false,
   tenantName: "",
+  features: undefined,
+  permissions: [],
 };
+
+export interface PublicCmsItem {
+  id: string;
+  module: string;
+  kind: string;
+  title: string;
+  summary: string;
+  body: string;
+  cover_url: string;
+  link_url: string;
+  tags: string[];
+  pinned: boolean;
+  author: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function fetchPublicCmsContents(limit = 12): Promise<PublicCmsItem[]> {
+  try {
+    const resp = await fetch(`/api/community/contents?limit=${limit}`);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return Array.isArray(data?.items) ? data.items : [];
+  } catch {
+    return [];
+  }
+}
 
 async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
@@ -120,6 +151,8 @@ export async function checkBackendAuth(): Promise<AuthState> {
       roleTitle: String(data.role_title || "ArgiAI 成员"),
       canAccessAdmin: Boolean(data.can_access_admin),
       tenantName: String(data.tenant_name || ""),
+      features: data.features && typeof data.features === "object" ? data.features : undefined,
+      permissions: Array.isArray(data.permissions) ? data.permissions : [],
     };
   } catch {
     return EMPTY_AUTH;
@@ -147,6 +180,8 @@ export async function loginBackend(account: string, password: string, remember =
     roleTitle: String(data.role_title || "ArgiAI 工作台成员"),
     canAccessAdmin: Boolean(data.can_access_admin),
     tenantName: String(data.tenant_name || ""),
+    features: data.features && typeof data.features === "object" ? data.features : undefined,
+    permissions: Array.isArray(data.permissions) ? data.permissions : [],
   };
 }
 

@@ -206,23 +206,43 @@ class Container:
             "preferences": saved.get("preferences") if isinstance(saved.get("preferences"), dict) else {},
         }
 
-    # ---------------- 模型与中转站配置 ----------------
+    # ---------------- 模型与中转站配置（支持全局默认 + 租户级独立 Key 覆盖） ----------------
     def provider_presets(self) -> list[dict[str, Any]]:
         return list(self.config.get("providers", []) or [])
 
-    def model_config(self) -> dict[str, Any]:
-        saved = self.store.get_settings("model_channel")
+    def tenant_model_override_raw(self, tenant_id: str) -> dict[str, Any]:
+        return self.store.get_settings(f"model_channel:{tenant_id}")
+
+    def model_config(self, tenant_id: str | None = None) -> dict[str, Any]:
+        saved_global = self.store.get_settings("model_channel")
         presets = self.provider_presets()
-        pid = str(saved.get("provider_id") or "deepseek")
+
+        tid = (tenant_id or "").strip()
+        tenant_saved: dict[str, Any] = {}
+        use_tenant = False
+        if tid and self.is_feature_enabled(tid, "model_override"):
+            cand = self.tenant_model_override_raw(tid)
+            if cand and bool(cand.get("enabled")):
+                tenant_saved = cand
+                use_tenant = True
+
+        saved = tenant_saved if use_tenant else saved_global
+        pid = str(saved.get("provider_id") or saved_global.get("provider_id") or "deepseek")
         preset = next((p for p in presets if p["id"] == pid), presets[0] if presets else {})
 
         base_url = str(saved.get("base_url") or preset.get("base_url") or "").strip()
         model = str(saved.get("model") or (preset.get("models") or {}).get("default") or "deepseek-chat").strip()
         saved_key = str(saved.get("api_key") or "").strip()
-        env_key_name = str(preset.get("env_key") or "")
-        env_key = os.environ.get(env_key_name, "").strip() if env_key_name else ""
-        effective_key = saved_key or env_key
-        runner = str(saved.get("default_runner") or self.config.get("executor.default_runner", "hermes")).strip()
+        if use_tenant:
+            effective_key = saved_key
+            key_source = "tenant" if saved_key else "none"
+        else:
+            env_key_name = str(preset.get("env_key") or "")
+            env_key = os.environ.get(env_key_name, "").strip() if env_key_name else ""
+            effective_key = saved_key or env_key
+            key_source = "saved" if saved_key else ("env" if env_key else "none")
+
+        runner = str(saved.get("default_runner") or saved_global.get("default_runner") or self.config.get("executor.default_runner", "hermes")).strip()
         if runner not in ("hermes", "direct"):
             runner = "hermes"
 
@@ -233,18 +253,21 @@ class Container:
             "api_key": effective_key,
             "api_key_masked": mask_key(effective_key),
             "has_key": bool(effective_key) or pid == "ollama",
-            "key_source": "saved" if saved_key else ("env" if env_key else "none"),
+            "key_source": key_source,
             "default_runner": runner,
+            "scope": "tenant" if use_tenant else "global",
+            "inherited": not use_tenant,
+            "tenant_id": tid or DEFAULT_TENANT_ID,
         }
 
-    def default_runner(self) -> str:
-        return self.model_config()["default_runner"]
+    def default_runner(self, tenant_id: str | None = None) -> str:
+        return self.model_config(tenant_id=tenant_id)["default_runner"]
 
-    def active_model_name(self, tier: str = "default") -> str:
-        return self.model_config()["model"]
+    def active_model_name(self, tier: str = "default", tenant_id: str | None = None) -> str:
+        return self.model_config(tenant_id=tenant_id)["model"]
 
-    def make_model_client(self, override: dict[str, Any] | None = None) -> OpenAICompatClient:
-        cfg = self.model_config()
+    def make_model_client(self, override: dict[str, Any] | None = None, *, tenant_id: str | None = None) -> OpenAICompatClient:
+        cfg = self.model_config(tenant_id=tenant_id)
         override = override or {}
         base_url = str(override.get("base_url") or cfg["base_url"]).strip()
         model = str(override.get("model") or cfg["model"]).strip()
@@ -267,8 +290,12 @@ class Container:
         )
 
     def make_direct_runner(self, tenant_id: str | None = None) -> DirectAgentRunner:
+        try:
+            mc = self.make_model_client(tenant_id=tenant_id)
+        except TypeError:
+            mc = self.make_model_client()
         return DirectAgentRunner(
-            model_client=self.make_model_client(),
+            model_client=mc,
             store=self.store,
             receipts=self.receipts,
             files=self.files_for_tenant(tenant_id),
@@ -280,7 +307,11 @@ class Container:
         )
 
     def make_runner(self, name: str | None = None, *, tenant_id: str | None = None):
-        chosen = (name or self.default_runner()).strip().lower()
+        cfg = self.model_config(tenant_id=tenant_id)
+        # 若该租户启用了独立模型通道/API Key，自动走租户隔离直连代理，避免密钥与计费串入共享 Hermes 容器
+        if cfg.get("scope") == "tenant":
+            return self.make_direct_runner(tenant_id=tenant_id)
+        chosen = (name or cfg["default_runner"]).strip().lower()
         if chosen == "direct":
             return self.make_direct_runner(tenant_id=tenant_id)
         return self.make_hermes_runner(tenant_id=tenant_id)

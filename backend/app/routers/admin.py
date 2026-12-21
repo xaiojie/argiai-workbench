@@ -144,6 +144,51 @@ class SystemSettingsBody(BaseModel):
     extra_value: Any = None
 
 
+class TenantModelConfigBody(BaseModel):
+    enabled: bool = True
+    provider_id: str = "deepseek"
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    reset: bool = False
+
+
+class TenantModelProbeBody(BaseModel):
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class CreateCmsContentBody(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    module: str = "community"
+    kind: str = "资讯"
+    summary: str = ""
+    body: str = ""
+    cover_url: str = ""
+    link_url: str = ""
+    tags: list[str] = Field(default_factory=list)
+    status: str = "published"
+    pinned: bool = False
+    sort_order: int = 0
+    author: str = ""
+
+
+class UpdateCmsContentBody(BaseModel):
+    title: str | None = None
+    module: str | None = None
+    kind: str | None = None
+    summary: str | None = None
+    body: str | None = None
+    cover_url: str | None = None
+    link_url: str | None = None
+    tags: list[str] | None = None
+    status: str | None = None
+    pinned: bool | None = None
+    sort_order: int | None = None
+    author: str | None = None
+
+
 # -------------------- Helpers --------------------
 def _mask_setting_value(group: str, key: str, value: Any) -> Any:
     k_low = key.lower()
@@ -200,11 +245,13 @@ def admin_overview(
     pending_approvals = ctn.store.list_confirmations(status="PENDING", tenant_id=scope_tid, limit=8)
     recent_audits = ctn.store.list_audit_logs(tenant_id=scope_tid, limit=12)
     recent_runs = ctn.store.list_runs(tenant_id=scope_tid, limit=8)
+    usage = ctn.store.usage_analytics(tenant_id=scope_tid, days=14)
 
     return {
         "principal": principal.to_dict(),
         "scope_tenant_id": scope_tid or "*",
         "stats": health["stats"],
+        "usage": usage,
         "db_info": health["db_info"],
         "table_counts": ctn.store.table_counts() if principal.is_super_admin else {},
         "health": {
@@ -1468,3 +1515,213 @@ def admin_list_audit_logs(
         limit=limit,
     )
     return {"items": items, "total": len(items)}
+
+
+# -------------------- 9. Token 用量与成本趋势统计 --------------------
+@router.get("/analytics/usage")
+def admin_usage_analytics(
+    request: Request,
+    tenant_id: str | None = None,
+    days: int = 14,
+    principal: Principal = Depends(require_perm("admin.access")),
+    ctn: Container = Depends(get_container),
+):
+    scope_tid = resolve_admin_scope_tenant(request, principal, tenant_id)
+    return ctn.store.usage_analytics(tenant_id=scope_tid, days=days)
+
+
+# -------------------- 10. 租户级独立大模型 Key 与中转站覆写 --------------------
+@router.get("/tenants/{tid}/model-config")
+def admin_get_tenant_model_config(
+    tid: str,
+    principal: Principal = Depends(require_perm("tenant.read", "tenant.settings", "capability.read")),
+    ctn: Container = Depends(get_container),
+):
+    tenant = ctn.store.get_tenant(tid)
+    if not tenant:
+        raise err("TENANT_NOT_FOUND")
+    if not principal.is_super_admin and tenant["id"] != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权查看其他租户的模型通道配置")
+    eff = ctn.model_config(tenant_id=tenant["id"])
+    raw = ctn.tenant_model_override_raw(tenant["id"])
+    safe_eff = {k: v for k, v in eff.items() if k != "api_key"}
+    return {
+        "tenant_id": tenant["id"],
+        "tenant_name": tenant["name"],
+        "feature_enabled": ctn.is_feature_enabled(tenant["id"], "model_override"),
+        "override_enabled": bool(raw.get("enabled")),
+        "config": safe_eff,
+        "presets": ctn.provider_presets(),
+    }
+
+
+@router.put("/tenants/{tid}/model-config")
+def admin_save_tenant_model_config(
+    tid: str,
+    body: TenantModelConfigBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("tenant.settings", "tenant.manage", "capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    tenant = ctn.store.get_tenant(tid)
+    if not tenant:
+        raise err("TENANT_NOT_FOUND")
+    if not principal.is_super_admin and tenant["id"] != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权修改其他租户的模型通道配置")
+    if not ctn.is_feature_enabled(tenant["id"], "model_override") and not body.reset and body.enabled:
+        raise err("FEATURE_DISABLED", "该租户未开启【自定义模型与中转站】能力开关")
+
+    grp = f"model_channel:{tenant['id']}"
+    if body.reset or not body.enabled:
+        ctn.store.set_setting(grp, "enabled", False)
+        summary = f"租户「{tenant['name']}」恢复继承平台默认模型通道"
+    else:
+        patch: dict[str, Any] = {
+            "enabled": True,
+            "provider_id": body.provider_id.strip() or "deepseek",
+            "base_url": body.base_url.strip(),
+            "model": body.model.strip(),
+            "default_runner": "direct",
+        }
+        raw_key = body.api_key.strip()
+        if raw_key and not raw_key.startswith("••"):
+            patch["api_key"] = raw_key
+        ctn.store.set_settings_bulk(grp, patch)
+        summary = f"配置租户「{tenant['name']}」独立模型通道：{patch['provider_id']} / {patch['model']}"
+
+    ctn.record_audit(
+        principal,
+        action="tenant.model.update",
+        target_type="tenant",
+        target_id=tenant["id"],
+        summary=summary,
+        detail={"enabled": bool(body.enabled and not body.reset), "provider_id": body.provider_id, "model": body.model},
+        tenant_id=tenant["id"],
+        ip=get_client_ip(request),
+    )
+    eff = ctn.model_config(tenant_id=tenant["id"])
+    return {
+        "tenant_id": tenant["id"],
+        "override_enabled": not eff["inherited"],
+        "config": {k: v for k, v in eff.items() if k != "api_key"},
+    }
+
+
+@router.post("/tenants/{tid}/model-probe")
+def admin_probe_tenant_model(
+    tid: str,
+    body: TenantModelProbeBody | None = None,
+    principal: Principal = Depends(require_perm("tenant.settings", "tenant.manage", "capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    tenant = ctn.store.get_tenant(tid)
+    if not tenant:
+        raise err("TENANT_NOT_FOUND")
+    if not principal.is_super_admin and tenant["id"] != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权探测其他租户的模型通道")
+    override = body.model_dump(exclude_none=True) if body else {}
+    client = ctn.make_model_client(override, tenant_id=tenant["id"])
+    result = client.probe()
+    return {**result, "base_url": client.base_url}
+
+
+# -------------------- 11. 阿吉社区 CMS 动态内容管理 --------------------
+@router.get("/community/contents")
+def admin_list_cms_contents(
+    module: str | None = None,
+    kind: str | None = None,
+    status: str | None = None,
+    q: str = "",
+    limit: int = 100,
+    _: Principal = Depends(require_perm("admin.access")),
+    ctn: Container = Depends(get_container),
+):
+    items = ctn.store.list_community_contents(module=module, kind=kind, status=status, q=q, limit=limit)
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/community/contents")
+def admin_create_cms_content(
+    body: CreateCmsContentBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("tenant.settings", "capability.manage", "tenant.manage")),
+    ctn: Container = Depends(get_container),
+):
+    if body.module not in ("community", "learning", "capabilities", "hardware", "creation"):
+        raise err("CONFIG_INVALID", "板块仅支持 community / learning / capabilities / hardware / creation")
+    if body.status not in ("published", "draft", "archived"):
+        raise err("CONFIG_INVALID", "状态仅支持 published / draft / archived")
+    item = ctn.store.create_community_content(
+        title=body.title,
+        module=body.module,
+        kind=body.kind,
+        summary=body.summary,
+        body=body.body,
+        cover_url=body.cover_url,
+        link_url=body.link_url,
+        tags=body.tags,
+        status=body.status,
+        pinned=body.pinned,
+        sort_order=body.sort_order,
+        author=body.author or principal.display_name or principal.username,
+        tenant_id="*" if principal.is_super_admin else principal.tenant_id,
+    )
+    ctn.record_audit(
+        principal,
+        action="cms.create",
+        target_type="cms",
+        target_id=item["id"],
+        summary=f"发布社区 CMS 内容：{item['title']}（{item['status']}）",
+        detail={"module": item["module"], "kind": item["kind"], "status": item["status"]},
+        ip=get_client_ip(request),
+    )
+    return {"item": item}
+
+
+@router.patch("/community/contents/{cid}")
+def admin_update_cms_content(
+    cid: str,
+    body: UpdateCmsContentBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("tenant.settings", "capability.manage", "tenant.manage")),
+    ctn: Container = Depends(get_container),
+):
+    existing = ctn.store.get_community_content(cid)
+    if not existing:
+        raise err("NOT_FOUND", "内容不存在")
+    if body.status is not None and body.status not in ("published", "draft", "archived"):
+        raise err("CONFIG_INVALID", "状态仅支持 published / draft / archived")
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    updated = ctn.store.update_community_content(cid, patch)
+    ctn.record_audit(
+        principal,
+        action="cms.update",
+        target_type="cms",
+        target_id=cid,
+        summary=f"更新社区 CMS 内容：{existing['title']}",
+        detail={"fields": list(patch.keys())},
+        ip=get_client_ip(request),
+    )
+    return {"item": updated}
+
+
+@router.delete("/community/contents/{cid}")
+def admin_delete_cms_content(
+    cid: str,
+    request: Request,
+    principal: Principal = Depends(require_perm("tenant.settings", "capability.manage", "tenant.manage")),
+    ctn: Container = Depends(get_container),
+):
+    existing = ctn.store.get_community_content(cid)
+    if not existing:
+        raise err("NOT_FOUND", "内容不存在")
+    ctn.store.delete_community_content(cid)
+    ctn.record_audit(
+        principal,
+        action="cms.delete",
+        target_type="cms",
+        target_id=cid,
+        summary=f"删除社区 CMS 内容：{existing['title']}",
+        ip=get_client_ip(request),
+    )
+    return {"id": cid, "deleted": True}

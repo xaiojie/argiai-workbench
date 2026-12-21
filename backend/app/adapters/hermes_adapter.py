@@ -15,6 +15,7 @@ from typing import Any, Iterator
 
 import httpx
 
+from app.core.pricing import normalize_usage
 from app.core.runtime import RunContext, RunRequest
 from app.store.sqlite_store import utcnow
 
@@ -499,18 +500,45 @@ class HermesRunner:
             },
         )
         artifact = self._save_artifact(req, ctx, hermes_rid, model, text, tool_log)
+        elapsed_ms = int((time.time() - t0) * 1000)
+        usage_info = normalize_usage(
+            detail.get("usage") if isinstance(detail.get("usage"), dict) else None,
+            prompt_text=req.prompt + "\n" + "\n".join(m.get("content", "") for m in req.history[-8:]),
+            completion_text=text + "\n" + reasoning,
+            model=model,
+        )
+        try:
+            self.store.record_token_usage(
+                tenant_id=ctx.tenant_id,
+                username=ctx.subject,
+                run_id=ctx.run_id,
+                session_id=req.session_id,
+                task_id=req.task_id,
+                runner=self.name,
+                model=model,
+                prompt_tokens=usage_info["prompt_tokens"],
+                completion_tokens=usage_info["completion_tokens"],
+                total_tokens=usage_info["total_tokens"],
+                cost_cny=usage_info["cost_cny"],
+                latency_ms=elapsed_ms,
+                status="succeeded" if ok else "failed",
+            )
+        except Exception:
+            pass
         yield self.receipts.emit(
             run_id=ctx.run_id,
             session_id=req.session_id,
             task_id=req.task_id,
             event_type="receipt",
+            tenant_id=ctx.tenant_id,
             payload={
                 "status": "succeeded" if ok else "failed",
                 "artifacts": [artifact] if artifact else [],
-                "ms": int((time.time() - t0) * 1000),
+                "ms": elapsed_ms,
                 "model": model,
                 "runner": self.name,
                 "hermes_run_id": hermes_rid,
+                "usage": usage_info,
             },
         )
 

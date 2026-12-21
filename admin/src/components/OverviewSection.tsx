@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Brain,
   Building2,
   CheckCircle2,
   CheckSquare,
+  Coins,
   Cpu,
   Database,
   FileText,
@@ -25,14 +27,21 @@ export const OverviewSection: React.FC<{
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({ me, scopeTenant, onJump, onToast }) => {
   const [data, setData] = useState<any>(null);
+  const [usage, setUsage] = useState<any>(null);
+  const [days, setDays] = useState<number>(14);
   const [loading, setLoading] = useState(true);
   const [busyApr, setBusyApr] = useState('');
 
-  const load = async () => {
+  const load = async (targetDays = days) => {
     setLoading(true);
     try {
-      const res = await adminApi.overview(scopeTenant === '*' ? undefined : scopeTenant);
+      const tid = scopeTenant === '*' ? undefined : scopeTenant;
+      const [res, usg] = await Promise.all([
+        adminApi.overview(tid),
+        adminApi.usageAnalytics({ tenant_id: tid, days: targetDays }),
+      ]);
       setData(res);
+      setUsage(usg);
     } catch (err: any) {
       onToast(err?.message || '加载总览失败', false);
     } finally {
@@ -41,8 +50,8 @@ export const OverviewSection: React.FC<{
   };
 
   useEffect(() => {
-    load();
-  }, [scopeTenant]);
+    load(days);
+  }, [scopeTenant, days]);
 
   const handleQuickApprove = async (id: string, decision: 'approve' | 'reject') => {
     setBusyApr(id);
@@ -79,7 +88,7 @@ export const OverviewSection: React.FC<{
         actions={
           <button
             type="button"
-            onClick={load}
+            onClick={() => load(days)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-surface border border-line text-ink hover:bg-subtle cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -111,6 +120,134 @@ export const OverviewSection: React.FC<{
           );
         })}
       </div>
+
+      {/* Token Usage & Cost Trend Chart */}
+      {usage && (() => {
+        const uSum = usage.summary || {};
+        const daily: any[] = usage.daily || [];
+        const maxTok = Math.max(1, ...daily.map((d) => Number(d.total_tokens || 0)));
+        const maxRuns = Math.max(1, ...daily.map((d) => Number(d.runs || 0)));
+        const fmtTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
+        return (
+          <Card
+            title="Token 消耗、调用量趋势与成本估算"
+            subtitle={`最近 ${days} 天统计 · 输入 ${fmtTok(uSum.prompt_tokens || 0)} + 输出 ${fmtTok(uSum.completion_tokens || 0)} · 平均延迟 ${uSum.avg_latency_ms || 0} ms`}
+            right={
+              <div className="flex items-center gap-1.5">
+                {[7, 14, 30].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDays(d)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      days === d ? 'bg-brand text-white' : 'bg-panel border border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    近 {d} 天
+                  </button>
+                ))}
+              </div>
+            }
+          >
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted flex items-center gap-1"><BarChart3 className="w-3 h-3 text-brand" />总 Token 消耗</div>
+                <div className="text-lg font-bold text-ink font-mono mt-0.5">{fmtTok(uSum.total_tokens || 0)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted flex items-center gap-1"><Coins className="w-3 h-3 text-amber-500" />估算成本 (CNY)</div>
+                <div className="text-lg font-bold text-ink font-mono mt-0.5">¥{Number(uSum.total_cost_cny || 0).toFixed(4)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted">区间执行总次数</div>
+                <div className="text-lg font-bold text-ink font-mono mt-0.5">{uSum.total_runs || 0}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted">执行成功率</div>
+                <div className="text-lg font-bold text-emerald-600 font-mono mt-0.5">
+                  {uSum.total_runs ? `${Math.round(((uSum.succeeded_runs || 0) / uSum.total_runs) * 100)}%` : '100%'}
+                </div>
+              </div>
+            </div>
+
+            {/* Responsive Bar Trend Chart */}
+            <div className="p-4 rounded-xl bg-panel border border-line">
+              <div className="flex items-center justify-between text-[11px] text-muted mb-3">
+                <span>每日 Token 柱状趋势（悬停查看明细）</span>
+                <span className="inline-flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-xs bg-brand inline-block" />Token 总量</span>
+                  <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" />调用次数</span>
+                </span>
+              </div>
+              <div className="h-36 flex items-end gap-1.5 pt-2">
+                {daily.map((d) => {
+                  const tokPct = d.total_tokens > 0 ? Math.max(8, Math.round((d.total_tokens / maxTok) * 100)) : 2;
+                  const runPct = d.runs > 0 ? Math.max(8, Math.round((d.runs / maxRuns) * 100)) : 2;
+                  return (
+                    <div
+                      key={d.date}
+                      className="flex-1 h-full flex flex-col items-center justify-end gap-1 group relative"
+                      title={`${d.date}\n调用：${d.runs} 次\nToken：${d.total_tokens} (输入 ${d.prompt_tokens} / 输出 ${d.completion_tokens})\n估算成本：¥${Number(d.cost_cny || 0).toFixed(4)}`}
+                    >
+                      <div className="w-full flex items-end justify-center gap-0.5 flex-1">
+                        <div
+                          className="w-1/2 max-w-[14px] rounded-t-sm bg-brand/85 group-hover:bg-brand transition-all"
+                          style={{ height: `${tokPct}%` }}
+                        />
+                        <div
+                          className="w-1/2 max-w-[10px] rounded-t-sm bg-emerald-500/75 group-hover:bg-emerald-500 transition-all"
+                          style={{ height: `${runPct}%` }}
+                        />
+                      </div>
+                      <span className="text-[9px] text-muted font-mono hidden sm:block">{d.date.slice(5)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* By-Model Breakdown */}
+            {(usage.by_model || []).length > 0 && (
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-ink">按模型消耗占比</div>
+                  {usage.by_model.slice(0, 5).map((m: any) => {
+                    const pct = uSum.total_tokens ? Math.round((m.total_tokens / uSum.total_tokens) * 100) : 0;
+                    return (
+                      <div key={m.model} className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="font-mono text-ink truncate">{m.model}</span>
+                          <span className="text-muted font-mono">{fmtTok(m.total_tokens)} · ¥{Number(m.cost_cny || 0).toFixed(4)} ({m.runs}次)</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
+                          <div className="h-full bg-brand rounded-full" style={{ width: `${Math.max(4, pct)}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-ink">按租户消耗分布</div>
+                  {(usage.by_tenant || []).slice(0, 5).map((t: any) => {
+                    const pct = uSum.total_tokens ? Math.round((t.total_tokens / uSum.total_tokens) * 100) : 0;
+                    return (
+                      <div key={t.tenant_id} className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="font-mono text-ink">{t.tenant_id}</span>
+                          <span className="text-muted font-mono">{fmtTok(t.total_tokens)} · ¥{Number(t.cost_cny || 0).toFixed(4)} ({t.runs}次)</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
+                          <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.max(4, pct)}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </Card>
+        );
+      })()}
 
       {/* Infrastructure Health */}
       <Card

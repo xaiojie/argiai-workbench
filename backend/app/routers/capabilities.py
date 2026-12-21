@@ -54,10 +54,10 @@ class UpsertMcpBody(BaseModel):
 # ---------------- 模型与中转站 ----------------
 @router.get("/models/config")
 def get_model_config(
-    _: Principal = Depends(require_perm("capability.read")),
+    principal: Principal = Depends(require_perm("capability.read")),
     ctn: Container = Depends(get_container),
 ):
-    cfg = ctn.model_config()
+    cfg = ctn.model_config(tenant_id=principal.tenant_id)
     safe_cfg = {k: v for k, v in cfg.items() if k != "api_key"}
     return {"config": safe_cfg, "presets": ctn.provider_presets()}
 

@@ -286,6 +286,30 @@ export function AssistantDrawer({
               </button>
             </div>
           </div>
+        ) : auth.features?.community_assistant === false || auth.features?.chat === false ? (
+          <div className="argi-drawer-body">
+            <div className="joyce-auth-card">
+              <div className="joyce-auth-head">
+                <Lock size={15} />
+                <span>当前租户未开启社区随行助理</span>
+              </div>
+              <p>
+                所属租户管理员已在后台关闭【阿吉社区随行助理】或【智能对话】能力开关。如需开启，请联系管理员在管理后台（/admin）调整能力开关。
+              </p>
+            </div>
+          </div>
+        ) : auth.permissions && auth.permissions.length > 0 && !auth.permissions.includes("*") && !auth.permissions.includes("session.write") ? (
+          <div className="argi-drawer-body">
+            <div className="joyce-auth-card">
+              <div className="joyce-auth-head">
+                <Lock size={15} />
+                <span>当前账号为只读权限</span>
+              </div>
+              <p>
+                你的账号当前为只读访客角色，可自由浏览阿吉社区与历史记录，但无法发起新的 AI 对话执行。
+              </p>
+            </div>
+          </div>
         ) : (
           <>
             <div className="argi-drawer-body">

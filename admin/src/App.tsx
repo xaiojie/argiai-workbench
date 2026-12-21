@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Newspaper,
   Server,
   Shield,
   ShieldAlert,
@@ -37,6 +38,7 @@ import { FeaturesPolicySection } from './components/FeaturesPolicySection';
 import { CapabilitiesSection } from './components/CapabilitiesSection';
 import { ApprovalsSection, RecordsSection } from './components/RecordsApprovalsSection';
 import { AuditLogsSection, DataAssetsSection, SystemSection } from './components/DataSystemAuditSection';
+import { CmsSection } from './components/CmsSection';
 
 type NavKey =
   | 'dashboard'
@@ -45,6 +47,7 @@ type NavKey =
   | 'roles'
   | 'features'
   | 'capabilities'
+  | 'cms'
   | 'records'
   | 'approvals'
   | 'data'
@@ -74,6 +77,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'features', label: '能力开关与安全', icon: Sliders, perm: 'tenant.read' },
       { id: 'capabilities', label: '模型 / Skill / MCP', icon: Cpu, perm: 'capability.read' },
+      { id: 'cms', label: '社区内容 CMS', icon: Newspaper, perm: 'admin.access' },
     ],
   },
   {
@@ -402,6 +406,9 @@ export const App: React.FC = () => {
             )}
             {activeNav === 'capabilities' && (
               <CapabilitiesSection me={me} onToast={showToast} />
+            )}
+            {activeNav === 'cms' && (
+              <CmsSection me={me} onToast={showToast} />
             )}
             {activeNav === 'records' && (
               <RecordsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />

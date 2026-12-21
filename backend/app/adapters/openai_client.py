@@ -122,48 +122,97 @@ class OpenAICompatClient:
             "messages": messages,
             "temperature": temperature,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
 
         tool_acc: dict[int, dict[str, Any]] = {}
+        usage_acc: dict[str, Any] = {}
         try:
             with self._client(httpx.Timeout(connect=10, read=self.timeout_s, write=15, pool=10)) as client:
-                with client.stream("POST", f"{self.base_url}/chat/completions", json=body, headers=self._headers()) as resp:
-                    if resp.status_code >= 400:
+                def _do_stream(req_body: dict[str, Any]):
+                    return client.stream("POST", f"{self.base_url}/chat/completions", json=req_body, headers=self._headers())
+
+                with _do_stream(body) as resp:
+                    if resp.status_code == 400:
+                        text = resp.read().decode("utf-8", errors="replace")
+                        if "stream_options" in text.lower():
+                            fallback_body = {k: v for k, v in body.items() if k != "stream_options"}
+                            with _do_stream(fallback_body) as resp2:
+                                if resp2.status_code >= 400:
+                                    t2 = resp2.read().decode("utf-8", errors="replace")
+                                    raise err("MODEL_UNAVAILABLE", f"模型接口返回 HTTP {resp2.status_code}：{t2[:240]}")
+                                for raw_line in resp2.iter_lines():
+                                    if not raw_line or not raw_line.startswith("data:"):
+                                        continue
+                                    payload = raw_line[5:].strip()
+                                    if payload == "[DONE]":
+                                        break
+                                    try:
+                                        chunk = json.loads(payload)
+                                    except json.JSONDecodeError:
+                                        continue
+                                    if isinstance(chunk.get("usage"), dict):
+                                        usage_acc = chunk["usage"]
+                                    choice = (chunk.get("choices") or [{}])[0]
+                                    delta = choice.get("delta") or {}
+                                    if delta.get("reasoning_content"):
+                                        yield {"type": "reasoning", "text": str(delta["reasoning_content"])}
+                                    if delta.get("content"):
+                                        yield {"type": "content", "text": str(delta["content"])}
+                                    for tc in delta.get("tool_calls") or []:
+                                        idx = int(tc.get("index", 0))
+                                        slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments_raw": ""})
+                                        if tc.get("id"):
+                                            slot["id"] = str(tc["id"])
+                                        fn = tc.get("function") or {}
+                                        if fn.get("name"):
+                                            slot["name"] += str(fn["name"])
+                                        if fn.get("arguments"):
+                                            slot["arguments_raw"] += str(fn["arguments"])
+                        else:
+                            raise err("MODEL_UNAVAILABLE", f"模型接口返回 HTTP {resp.status_code}：{text[:240]}")
+                    elif resp.status_code >= 400:
                         text = resp.read().decode("utf-8", errors="replace")
                         raise err("MODEL_UNAVAILABLE", f"模型接口返回 HTTP {resp.status_code}：{text[:240]}")
-                    for raw_line in resp.iter_lines():
-                        if not raw_line or not raw_line.startswith("data:"):
-                            continue
-                        payload = raw_line[5:].strip()
-                        if payload == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(payload)
-                        except json.JSONDecodeError:
-                            continue
-                        choice = (chunk.get("choices") or [{}])[0]
-                        delta = choice.get("delta") or {}
-                        if delta.get("reasoning_content"):
-                            yield {"type": "reasoning", "text": str(delta["reasoning_content"])}
-                        if delta.get("content"):
-                            yield {"type": "content", "text": str(delta["content"])}
-                        for tc in delta.get("tool_calls") or []:
-                            idx = int(tc.get("index", 0))
-                            slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments_raw": ""})
-                            if tc.get("id"):
-                                slot["id"] = str(tc["id"])
-                            fn = tc.get("function") or {}
-                            if fn.get("name"):
-                                slot["name"] += str(fn["name"])
-                            if fn.get("arguments"):
-                                slot["arguments_raw"] += str(fn["arguments"])
+                    else:
+                        for raw_line in resp.iter_lines():
+                            if not raw_line or not raw_line.startswith("data:"):
+                                continue
+                            payload = raw_line[5:].strip()
+                            if payload == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(payload)
+                            except json.JSONDecodeError:
+                                continue
+                            if isinstance(chunk.get("usage"), dict):
+                                usage_acc = chunk["usage"]
+                            choice = (chunk.get("choices") or [{}])[0]
+                            delta = choice.get("delta") or {}
+                            if delta.get("reasoning_content"):
+                                yield {"type": "reasoning", "text": str(delta["reasoning_content"])}
+                            if delta.get("content"):
+                                yield {"type": "content", "text": str(delta["content"])}
+                            for tc in delta.get("tool_calls") or []:
+                                idx = int(tc.get("index", 0))
+                                slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments_raw": ""})
+                                if tc.get("id"):
+                                    slot["id"] = str(tc["id"])
+                                fn = tc.get("function") or {}
+                                if fn.get("name"):
+                                    slot["name"] += str(fn["name"])
+                                if fn.get("arguments"):
+                                    slot["arguments_raw"] += str(fn["arguments"])
         except ArgiError:
             raise
         except Exception as exc:
             raise err("MODEL_UNAVAILABLE", f"流式模型调用中断：{type(exc).__name__}: {exc}") from exc
+
+        if usage_acc:
+            yield {"type": "usage", "usage": usage_acc}
 
         if tool_acc:
             calls = []

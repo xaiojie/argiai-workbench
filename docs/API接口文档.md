@@ -140,5 +140,9 @@
 | `GET` / `POST` / `DELETE` | `/api/admin/records/sessions` \| `tasks` \| `runs` \| `artifacts` | 全量会话/消息查看、任务/运行/四段回执/产物管理、软删恢复、彻底物理清除与强制停止运行 |
 | `GET` | `/api/admin/approvals` | 全租户高危安全确认门审批队列查询（配合 `/api/approvals/{id}/decide` 一键裁决） |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/admin/memories` \| `files` \| `community/records` | 跨租户长期记忆治理、租户隔离工作区文件读写与社区收藏/报名审计 |
-| `GET` / `PUT` | `/api/admin/system/settings` | 查询数据库引擎与 16 表行数、调整并发上限、查看脱敏配置与吊销 JWT 黑名单（`/system/tokens/purge` 清理过期） |
+| `GET` / `PUT` | `/api/admin/system/settings` | 查询数据库引擎与 18 表行数、调整并发上限、查看脱敏配置与吊销 JWT 黑名单（`/system/tokens/purge` 清理过期） |
 | `GET` | `/api/admin/audit-logs` | 多维度检索与导出全量后台操作审计日志 |
+| `GET` | `/api/admin/analytics/usage?days=14&tenant_id=` | Token 消耗、调用成功率、平均延迟、CNY 估算成本日趋势及按模型/租户分布 |
+| `GET` / `PUT` / `POST` | `/api/admin/tenants/{tid}/model-config` \| `model-probe` | 配置、重置或探活单租户独立大模型中转站与专属 API Key（与平台共享通道完全隔离） |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/admin/community/contents` | 阿吉社区动态 CMS 内容全量管理（发布/草稿/归档/置顶） |
+| `GET` | `/api/community/contents`（公开免鉴权） | 阿吉社区门户读取已发布的动态 CMS 内容与详情（`/api/community/contents/{id}`） |

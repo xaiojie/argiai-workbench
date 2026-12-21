@@ -128,3 +128,95 @@ def test_multitenant_isolation_and_rbac_enforcement(client: TestClient, auth_hea
     )
     assert pol.status_code == 200
     assert client.app.state.container.policy.high_risk["require_approval_on_overwrite"] is False
+
+
+def test_cms_tenant_model_override_and_token_analytics(client: TestClient, auth_headers: dict[str, str]):
+    # 1. Community CMS: publish + draft -> public unauthenticated endpoint returns ONLY published
+    pub = client.post(
+        "/api/admin/community/contents",
+        headers=auth_headers,
+        json={
+            "title": "ArgiAI 2.0 正式接入 MySQL 8.4 与多租户后台",
+            "module": "community",
+            "kind": "公告",
+            "summary": "全站现已支持多租户隔离与动态 CMS 发布",
+            "body": "正文内容测试",
+            "tags": ["发布", "架构"],
+            "status": "published",
+            "pinned": True,
+        },
+    )
+    assert pub.status_code == 200, pub.text
+    cid = pub.json()["item"]["id"]
+
+    draft = client.post(
+        "/api/admin/community/contents",
+        headers=auth_headers,
+        json={"title": "草稿测试文章", "status": "draft"},
+    )
+    assert draft.status_code == 200
+
+    # Public guest (no Authorization header) sees ONLY published CMS item
+    guest_list = client.get("/api/community/contents")
+    assert guest_list.status_code == 200
+    assert guest_list.json()["total"] == 1
+    assert guest_list.json()["items"][0]["id"] == cid
+    assert client.get(f"/api/community/contents/{cid}").status_code == 200
+    assert client.get(f"/api/community/contents/{draft.json()['item']['id']}").status_code == 404
+
+    # 2. Tenant-level independent model channel override
+    t_res = client.post(
+        "/api/admin/tenants",
+        headers=auth_headers,
+        json={"slug": "billing-co", "name": "独立计费租户", "plan": "enterprise"},
+    )
+    assert t_res.status_code == 200
+    tid = t_res.json()["tenant"]["id"]
+
+    # Initially inherits global
+    m0 = client.get(f"/api/admin/tenants/{tid}/model-config", headers=auth_headers)
+    assert m0.status_code == 200 and m0.json()["override_enabled"] is False
+
+    # Configure independent tenant API key & model -> isolated from default tenant!
+    m1 = client.put(
+        f"/api/admin/tenants/{tid}/model-config",
+        headers=auth_headers,
+        json={
+            "enabled": True,
+            "provider_id": "openai",
+            "base_url": "https://tenant-relay.example.com/v1",
+            "model": "gpt-4o-mini",
+            "api_key": "sk-tenant-isolated-9999",
+        },
+    )
+    assert m1.status_code == 200 and m1.json()["override_enabled"] is True
+    assert m1.json()["config"]["model"] == "gpt-4o-mini"
+    assert m1.json()["config"]["scope"] == "tenant"
+    # Default tenant remains completely untouched!
+    def_cfg = client.app.state.container.model_config("default")
+    assert def_cfg["scope"] == "global" and def_cfg["model"] != "gpt-4o-mini"
+
+    # Reset back to global inheritance
+    m2 = client.put(f"/api/admin/tenants/{tid}/model-config", headers=auth_headers, json={"reset": True})
+    assert m2.status_code == 200 and m2.json()["override_enabled"] is False
+
+    # 3. Token usage recording & 14-day analytics
+    store = client.app.state.container.store
+    store.record_token_usage(
+        tenant_id=tid,
+        username="tester",
+        model="gpt-4o-mini",
+        prompt_tokens=1000,
+        completion_tokens=500,
+        total_tokens=1500,
+        cost_cny=0.0033,
+        latency_ms=420,
+        status="succeeded",
+    )
+    an = client.get(f"/api/admin/analytics/usage?days=7&tenant_id={tid}", headers=auth_headers)
+    assert an.status_code == 200
+    adata = an.json()
+    assert len(adata["daily"]) == 7
+    assert adata["summary"]["total_tokens"] == 1500
+    assert adata["summary"]["total_runs"] == 1
+    assert adata["by_model"][0]["model"] == "gpt-4o-mini"

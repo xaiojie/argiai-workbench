@@ -148,7 +148,10 @@ def send_message(
 
         def _auto_title() -> None:
             try:
-                client = ctn.make_model_client()
+                try:
+                    client = ctn.make_model_client(tenant_id=principal.tenant_id)
+                except TypeError:
+                    client = ctn.make_model_client()
                 if not hasattr(client, "summarize_title"):
                     return
                 ai_title = client.summarize_title(prompt)

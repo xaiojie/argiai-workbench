@@ -37,6 +37,7 @@ interface WorkspaceChatProps {
   sessionId: string;
   sessions: Session[];
   health: HealthSummary | null;
+  readOnly?: boolean;
   initialPrompt?: string;
   onConsumeInitialPrompt?: () => void;
   onSessionMutated: () => void;
@@ -77,6 +78,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   sessionId,
   sessions,
   health,
+  readOnly = false,
   initialPrompt,
   onConsumeInitialPrompt,
   onSessionMutated,
@@ -616,6 +618,11 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             <h2 className="text-sm font-semibold text-ink truncate" title={session?.title || '我的助理'}>
               {session?.title || '我的助理'}
             </h2>
+            {readOnly && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 shrink-0">
+                只读权限
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -995,8 +1002,10 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 ref={textareaRef}
                 rows={1}
                 value={input}
+                disabled={readOnly}
                 onChange={(e) => handleInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                 onKeyDown={(e) => {
+                  if (readOnly) return;
                   if (mentionQuery !== null && mentionCandidates.length > 0) {
                     if (e.key === 'ArrowDown') {
                       e.preventDefault();
@@ -1023,8 +1032,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     handleSend();
                   }
                 }}
-                placeholder="输入指令（Enter 发送，键入 @ 引用任意目录文件，或直接拖拽文件上传）..."
-                className="flex-1 bg-transparent text-sm text-ink placeholder:text-muted resize-none py-1.5 focus:outline-none max-h-40"
+                placeholder={readOnly ? '当前角色为只读访客权限，仅支持浏览历史对话与工作区文件...' : '输入指令（Enter 发送，键入 @ 引用任意目录文件，或直接拖拽文件上传）...'}
+                className="flex-1 bg-transparent text-sm text-ink placeholder:text-muted resize-none py-1.5 focus:outline-none max-h-40 disabled:opacity-60"
               />
               {live ? (
                 <button
@@ -1037,9 +1046,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               ) : (
                 <button
                   onClick={handleSend}
-                  disabled={!input.trim() || !sessionId}
+                  disabled={readOnly || !input.trim() || !sessionId}
                   className="p-2 rounded-full bg-accent text-surface hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
-                  title="发送"
+                  title={readOnly ? '只读权限不可发送' : '发送'}
                 >
                   <Send className="w-4 h-4" />
                 </button>

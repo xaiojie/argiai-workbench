@@ -367,4 +367,66 @@ export const adminApi = {
 
   listAuditLogs: (params?: { tenant_id?: string; action?: string; target_type?: string; actor?: string; q?: string; limit?: number }) =>
     req<{ items: any[]; total: number }>(`/api/admin/audit-logs${qs(params || {})}`),
+
+  // Analytics & Token Usage
+  usageAnalytics: (params?: { tenant_id?: string; days?: number }) =>
+    req<{
+      days: number;
+      summary: {
+        total_runs: number;
+        succeeded_runs: number;
+        failed_runs: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        total_tokens: number;
+        total_cost_cny: number;
+        avg_latency_ms: number;
+      };
+      daily: Array<{
+        date: string;
+        runs: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        total_tokens: number;
+        cost_cny: number;
+      }>;
+      by_model: Array<{ model: string; runs: number; total_tokens: number; cost_cny: number }>;
+      by_tenant: Array<{ tenant_id: string; runs: number; total_tokens: number; cost_cny: number }>;
+    }>(`/api/admin/analytics/usage${qs(params || {})}`),
+
+  // Tenant Independent Model Channel
+  getTenantModelConfig: (tid: string) =>
+    req<{
+      tenant_id: string;
+      tenant_name: string;
+      feature_enabled: boolean;
+      override_enabled: boolean;
+      config: any;
+      presets: any[];
+    }>(`/api/admin/tenants/${encodeURIComponent(tid)}/model-config`),
+  saveTenantModelConfig: (tid: string, body: any) =>
+    req<any>(`/api/admin/tenants/${encodeURIComponent(tid)}/model-config`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  probeTenantModel: (tid: string, body?: any) =>
+    req<any>(`/api/admin/tenants/${encodeURIComponent(tid)}/model-probe`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+
+  // Community CMS Contents
+  listCmsContents: (params?: { module?: string; kind?: string; status?: string; q?: string }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/community/contents${qs(params || {})}`),
+  createCmsContent: (body: any) =>
+    req<{ item: any }>('/api/admin/community/contents', { method: 'POST', body: JSON.stringify(body) }),
+  updateCmsContent: (cid: string, body: any) =>
+    req<{ item: any }>(`/api/admin/community/contents/${encodeURIComponent(cid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteCmsContent: (cid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/community/contents/${encodeURIComponent(cid)}`, {
+      method: 'DELETE',
+    }),
 };

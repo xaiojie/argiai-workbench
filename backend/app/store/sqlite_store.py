@@ -13,14 +13,14 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_QUOTAS, DEFAULT_TENANT_ID, SYSTEM_ROLES
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -233,6 +233,45 @@ CREATE TABLE IF NOT EXISTS revoked_tokens (
   tenant_id TEXT DEFAULT '',
   reason TEXT DEFAULT 'logout',
   revoked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS community_contents (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT '*',
+  module TEXT NOT NULL DEFAULT 'community',
+  kind TEXT NOT NULL DEFAULT '资讯',
+  title TEXT NOT NULL,
+  summary TEXT DEFAULT '',
+  body TEXT DEFAULT '',
+  cover_url TEXT DEFAULT '',
+  link_url TEXT DEFAULT '',
+  tags_json TEXT DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'published',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  author TEXT DEFAULT '阿吉社区',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS token_usage (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT DEFAULT '',
+  username TEXT DEFAULT 'owner',
+  run_id TEXT DEFAULT '',
+  session_id TEXT DEFAULT '',
+  task_id TEXT DEFAULT '',
+  runner TEXT DEFAULT 'hermes',
+  provider TEXT DEFAULT '',
+  model TEXT DEFAULT '',
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_cny REAL NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'succeeded',
+  created_at TEXT NOT NULL
 );
 """
 
@@ -490,6 +529,50 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       KEY idx_revoked_exp (exp)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS community_contents (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT '*',
+      module VARCHAR(32) NOT NULL DEFAULT 'community',
+      kind VARCHAR(32) NOT NULL DEFAULT '资讯',
+      title VARCHAR(255) NOT NULL,
+      summary TEXT,
+      body LONGTEXT,
+      cover_url VARCHAR(512) NOT NULL DEFAULT '',
+      link_url VARCHAR(512) NOT NULL DEFAULT '',
+      tags_json TEXT,
+      status VARCHAR(24) NOT NULL DEFAULT 'published',
+      pinned TINYINT NOT NULL DEFAULT 0,
+      sort_order INT NOT NULL DEFAULT 0,
+      author VARCHAR(128) NOT NULL DEFAULT '阿吉社区',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_cms_status_mod (status, module, pinned, sort_order)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS token_usage (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      user_id VARCHAR(64) NOT NULL DEFAULT '',
+      username VARCHAR(128) NOT NULL DEFAULT 'owner',
+      run_id VARCHAR(64) NOT NULL DEFAULT '',
+      session_id VARCHAR(64) NOT NULL DEFAULT '',
+      task_id VARCHAR(64) NOT NULL DEFAULT '',
+      runner VARCHAR(32) NOT NULL DEFAULT 'hermes',
+      provider VARCHAR(64) NOT NULL DEFAULT '',
+      model VARCHAR(128) NOT NULL DEFAULT '',
+      prompt_tokens INT NOT NULL DEFAULT 0,
+      completion_tokens INT NOT NULL DEFAULT 0,
+      total_tokens INT NOT NULL DEFAULT 0,
+      cost_cny DOUBLE NOT NULL DEFAULT 0,
+      latency_ms INT NOT NULL DEFAULT 0,
+      status VARCHAR(32) NOT NULL DEFAULT 'succeeded',
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_usage_tenant_at (tenant_id, created_at),
+      KEY idx_usage_model (model)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
 
 ALL_TABLES: tuple[str, ...] = (
@@ -505,6 +588,8 @@ ALL_TABLES: tuple[str, ...] = (
     "artifacts",
     "confirmations",
     "memories",
+    "community_contents",
+    "token_usage",
     "settings",
     "idem",
     "revoked_tokens",
@@ -2029,6 +2114,287 @@ class SqliteStore:
             return True
         except Exception:
             return False
+
+    # ---------------- Community CMS Contents ----------------
+    @staticmethod
+    def _decode_cms(d: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not d:
+            return None
+        try:
+            tags = json.loads(d.pop("tags_json", "[]") or "[]")
+        except Exception:
+            tags = []
+        d["tags"] = [str(t) for t in tags] if isinstance(tags, list) else []
+        d["pinned"] = bool(d.get("pinned"))
+        d["summary"] = d.get("summary") or ""
+        d["body"] = d.get("body") or ""
+        d["cover_url"] = d.get("cover_url") or ""
+        d["link_url"] = d.get("link_url") or ""
+        d["author"] = d.get("author") or "阿吉社区"
+        return d
+
+    def list_community_contents(
+        self,
+        *,
+        module: str | None = None,
+        kind: str | None = None,
+        status: str | None = None,
+        q: str = "",
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM community_contents WHERE 1=1"
+        args: list[Any] = []
+        if module:
+            sql += " AND module=?"
+            args.append(module)
+        if kind:
+            sql += " AND kind=?"
+            args.append(kind)
+        if status:
+            sql += " AND status=?"
+            args.append(status)
+        if q.strip():
+            sql += " AND (title LIKE ? OR summary LIKE ? OR author LIKE ?)"
+            pat = f"%{q.strip()}%"
+            args.extend([pat, pat, pat])
+        sql += " ORDER BY pinned DESC, sort_order DESC, created_at DESC LIMIT ?"
+        args.append(max(1, min(300, limit)))
+        with self._conn() as conn:
+            rows = self._fetchall(conn, sql, args)
+        return [c for c in (self._decode_cms(r) for r in rows) if c]
+
+    def get_community_content(self, cid: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            r = self._fetchone(conn, "SELECT * FROM community_contents WHERE id=?", (cid,))
+        return self._decode_cms(r)
+
+    def create_community_content(
+        self,
+        *,
+        title: str,
+        module: str = "community",
+        kind: str = "资讯",
+        summary: str = "",
+        body: str = "",
+        cover_url: str = "",
+        link_url: str = "",
+        tags: list[str] | None = None,
+        status: str = "published",
+        pinned: bool = False,
+        sort_order: int = 0,
+        author: str = "阿吉社区",
+        tenant_id: str = "*",
+    ) -> dict[str, Any]:
+        cid = f"CMS-{uuid.uuid4().hex[:10]}"
+        now = utcnow()
+        with self._lock, self._conn() as conn:
+            cur = self._exec(
+                conn,
+                "INSERT INTO community_contents(id, tenant_id, module, kind, title, summary, body, cover_url, link_url, "
+                "tags_json, status, pinned, sort_order, author, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    cid,
+                    tenant_id or "*",
+                    module.strip() or "community",
+                    kind.strip() or "资讯",
+                    title.strip(),
+                    summary.strip(),
+                    body,
+                    cover_url.strip(),
+                    link_url.strip(),
+                    json.dumps([str(t).strip() for t in (tags or []) if str(t).strip()], ensure_ascii=False),
+                    status,
+                    1 if pinned else 0,
+                    int(sort_order),
+                    author.strip() or "阿吉社区",
+                    now,
+                    now,
+                ),
+            )
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_community_content(cid)  # type: ignore[return-value]
+
+    def update_community_content(self, cid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        cols: dict[str, Any] = {}
+        for k in ("module", "kind", "title", "summary", "body", "cover_url", "link_url", "status", "author"):
+            if k in patch and patch[k] is not None:
+                cols[k] = str(patch[k]).strip() if k != "body" else str(patch[k])
+        if "pinned" in patch and patch["pinned"] is not None:
+            cols["pinned"] = 1 if patch["pinned"] else 0
+        if "sort_order" in patch and patch["sort_order"] is not None:
+            cols["sort_order"] = int(patch["sort_order"])
+        if "tags" in patch and isinstance(patch["tags"], list):
+            cols["tags_json"] = json.dumps([str(t).strip() for t in patch["tags"] if str(t).strip()], ensure_ascii=False)
+        if not cols:
+            return self.get_community_content(cid)
+        sets = ", ".join(f"{k}=?" for k in cols)
+        with self._lock, self._conn() as conn:
+            cur = self._exec(conn, f"UPDATE community_contents SET {sets}, updated_at=? WHERE id=?", (*cols.values(), utcnow(), cid))
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_community_content(cid)
+
+    def delete_community_content(self, cid: str) -> bool:
+        with self._lock, self._conn() as conn:
+            cur = self._exec(conn, "DELETE FROM community_contents WHERE id=?", (cid,))
+            affected = cur.rowcount
+            if self.dialect == "mysql":
+                cur.close()
+        return affected > 0
+
+    # ---------------- Token Usage & Cost Analytics ----------------
+    def record_token_usage(
+        self,
+        *,
+        tenant_id: str = DEFAULT_TENANT_ID,
+        user_id: str = "",
+        username: str = "owner",
+        run_id: str = "",
+        session_id: str = "",
+        task_id: str = "",
+        runner: str = "hermes",
+        provider: str = "",
+        model: str = "",
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        cost_cny: float = 0.0,
+        latency_ms: int = 0,
+        status: str = "succeeded",
+    ) -> dict[str, Any]:
+        uid = f"USG-{uuid.uuid4().hex[:10]}"
+        now = utcnow()
+        p_t = max(0, int(prompt_tokens))
+        c_t = max(0, int(completion_tokens))
+        tot = max(p_t + c_t, int(total_tokens))
+        with self._lock, self._conn() as conn:
+            cur = self._exec(
+                conn,
+                "INSERT INTO token_usage(id, tenant_id, user_id, username, run_id, session_id, task_id, runner, provider, model, "
+                "prompt_tokens, completion_tokens, total_tokens, cost_cny, latency_ms, status, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    uid,
+                    tenant_id or DEFAULT_TENANT_ID,
+                    user_id,
+                    username or "owner",
+                    run_id,
+                    session_id,
+                    task_id,
+                    runner,
+                    provider,
+                    model,
+                    p_t,
+                    c_t,
+                    tot,
+                    round(float(cost_cny), 6),
+                    max(0, int(latency_ms)),
+                    status,
+                    now,
+                ),
+            )
+            if self.dialect == "mysql":
+                cur.close()
+        return {"id": uid, "total_tokens": tot, "cost_cny": round(float(cost_cny), 6), "created_at": now}
+
+    def usage_analytics(self, *, tenant_id: str | None = None, days: int = 14) -> dict[str, Any]:
+        sc = _scope_tenant(tenant_id)
+        span = max(1, min(90, int(days)))
+        today = datetime.now(UTC).date()
+        start_date = today - timedelta(days=span - 1)
+        since_iso = f"{start_date.isoformat()}T00:00:00Z"
+
+        sql = "SELECT * FROM token_usage WHERE created_at >= ?"
+        args: list[Any] = [since_iso]
+        if sc:
+            sql += " AND tenant_id=?"
+            args.append(sc)
+        sql += " ORDER BY created_at ASC"
+
+        with self._conn() as conn:
+            rows = self._fetchall(conn, sql, args)
+
+        # Continuous date buckets
+        buckets: dict[str, dict[str, Any]] = {}
+        for i in range(span):
+            day_str = (start_date + timedelta(days=i)).isoformat()
+            buckets[day_str] = {
+                "date": day_str,
+                "runs": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost_cny": 0.0,
+            }
+
+        by_model: dict[str, dict[str, Any]] = {}
+        by_tenant: dict[str, dict[str, Any]] = {}
+        total_runs = 0
+        succeeded = 0
+        failed = 0
+        sum_prompt = 0
+        sum_completion = 0
+        sum_total = 0
+        sum_cost = 0.0
+        sum_ms = 0
+
+        for r in rows:
+            total_runs += 1
+            if r.get("status") == "succeeded":
+                succeeded += 1
+            elif r.get("status") in ("failed", "rejected"):
+                failed += 1
+            pt = int(r.get("prompt_tokens") or 0)
+            ct = int(r.get("completion_tokens") or 0)
+            tt = int(r.get("total_tokens") or (pt + ct))
+            cost = float(r.get("cost_cny") or 0.0)
+            ms = int(r.get("latency_ms") or 0)
+
+            sum_prompt += pt
+            sum_completion += ct
+            sum_total += tt
+            sum_cost += cost
+            sum_ms += ms
+
+            day_key = str(r.get("created_at") or "")[:10]
+            if day_key in buckets:
+                b = buckets[day_key]
+                b["runs"] += 1
+                b["prompt_tokens"] += pt
+                b["completion_tokens"] += ct
+                b["total_tokens"] += tt
+                b["cost_cny"] = round(b["cost_cny"] + cost, 6)
+
+            mdl = str(r.get("model") or "unknown")
+            bm = by_model.setdefault(mdl, {"model": mdl, "runs": 0, "total_tokens": 0, "cost_cny": 0.0})
+            bm["runs"] += 1
+            bm["total_tokens"] += tt
+            bm["cost_cny"] = round(bm["cost_cny"] + cost, 6)
+
+            tid_k = str(r.get("tenant_id") or DEFAULT_TENANT_ID)
+            bt = by_tenant.setdefault(tid_k, {"tenant_id": tid_k, "runs": 0, "total_tokens": 0, "cost_cny": 0.0})
+            bt["runs"] += 1
+            bt["total_tokens"] += tt
+            bt["cost_cny"] = round(bt["cost_cny"] + cost, 6)
+
+        return {
+            "days": span,
+            "summary": {
+                "total_runs": total_runs,
+                "succeeded_runs": succeeded,
+                "failed_runs": failed,
+                "prompt_tokens": sum_prompt,
+                "completion_tokens": sum_completion,
+                "total_tokens": sum_total,
+                "total_cost_cny": round(sum_cost, 4),
+                "avg_latency_ms": int(sum_ms / total_runs) if total_runs else 0,
+            },
+            "daily": list(buckets.values()),
+            "by_model": sorted(by_model.values(), key=lambda x: x["total_tokens"], reverse=True),
+            "by_tenant": sorted(by_tenant.values(), key=lambda x: x["total_tokens"], reverse=True),
+        }
 
     # ---------------- Metrics ----------------
     def stats(self, *, tenant_id: str | None = None) -> dict[str, int]:

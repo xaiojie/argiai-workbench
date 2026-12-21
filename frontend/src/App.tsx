@@ -23,6 +23,8 @@ export const App: React.FC = () => {
   const [avatarColor, setAvatarColor] = useState('#7C3AED');
   const [roleTitle, setRoleTitle] = useState('ArgiAI 工作台成员');
   const [canAccessAdmin, setCanAccessAdmin] = useState(false);
+  const [features, setFeatures] = useState<Record<string, boolean>>({});
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>(readInitialTab);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -63,6 +65,8 @@ export const App: React.FC = () => {
         setAvatarColor(me.avatar_color || '#7C3AED');
         setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
         setCanAccessAdmin(Boolean(me.can_access_admin));
+        setFeatures(me.features || {});
+        setPermissions(me.permissions || []);
       }
     } catch {
       // ignore
@@ -143,6 +147,8 @@ export const App: React.FC = () => {
           setAvatarColor(me.avatar_color || '#7C3AED');
           setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
           setCanAccessAdmin(Boolean(me.can_access_admin));
+          setFeatures(me.features || {});
+          setPermissions(me.permissions || []);
           await bootstrapAuthed(me.subject);
           return;
         }
@@ -213,10 +219,30 @@ export const App: React.FC = () => {
     return <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub, true)} />;
   }
 
+  const isFeatOn = (k: string) => features[k] !== false;
+  const hasPerm = (p: string) => permissions.length === 0 || permissions.includes('*') || permissions.includes(p);
+  const readOnlyChat = !hasPerm('session.write');
+
+  const visibleTabs: NavTab[] = (['chat', 'tasks', 'brain', 'settings'] as NavTab[]).filter((t) => {
+    if (t === 'chat') return isFeatOn('chat');
+    if (t === 'tasks') return isFeatOn('tasks');
+    if (t === 'brain') return isFeatOn('memory') || isFeatOn('files');
+    if (t === 'settings') return isFeatOn('skills') || isFeatOn('mcp') || hasPerm('capability.manage');
+    return true;
+  });
+
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.includes(activeTab)) {
+      setActiveTab(visibleTabs[0]);
+    }
+  }, [features, permissions]);
+
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-surface text-ink">
       <Sidebar
         activeTab={activeTab}
+        visibleTabs={visibleTabs}
+        readOnly={readOnlyChat}
         onSelectTab={setActiveTab}
         sessions={sessions}
         activeSessionId={activeSessionId}
@@ -256,11 +282,12 @@ export const App: React.FC = () => {
         </div>
 
         <main className="flex-1 flex min-h-0 overflow-hidden">
-          {activeTab === 'chat' && (
+          {activeTab === 'chat' && isFeatOn('chat') && (
             <WorkspaceChat
               sessionId={activeSessionId}
               sessions={sessions}
               health={health}
+              readOnly={readOnlyChat}
               initialPrompt={initialAsk}
               onConsumeInitialPrompt={() => setInitialAsk('')}
               onSessionMutated={() => refreshSessions()}
@@ -272,11 +299,19 @@ export const App: React.FC = () => {
               onOpenSettings={() => setActiveTab('settings')}
             />
           )}
-          {activeTab === 'tasks' && (
+          {activeTab === 'tasks' && isFeatOn('tasks') && (
             <TasksView initialTaskId={focusedTaskId} onApprovalsChanged={refreshApprovalsCount} />
           )}
-          {activeTab === 'brain' && <BrainView />}
+          {activeTab === 'brain' && (isFeatOn('memory') || isFeatOn('files')) && <BrainView />}
           {activeTab === 'settings' && <SettingsView onConfigChanged={refreshHealth} />}
+          {visibleTabs.length === 0 && (
+            <div className="flex-1 flex items-center justify-center p-6 text-center">
+              <div className="max-w-sm space-y-2">
+                <div className="text-sm font-semibold text-ink">当前租户暂未开启任何工作台能力模块</div>
+                <p className="text-xs text-muted">请联系租户管理员前往后台（/admin）开启对话、任务、第二大脑等能力开关。</p>
+              </div>
+            </div>
+          )}
         </main>
       </div>
     </div>

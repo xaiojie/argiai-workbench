@@ -22,6 +22,7 @@ WHITELIST = frozenset({
     "/health",
     "/api/auth/login",
     "/api/auth/me",
+    "/api/community/contents",
     "/api/docs",
     "/api/openapi.json",
 })
@@ -375,7 +376,7 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if request.method == "OPTIONS":
             return await call_next(request)
-        if not path.startswith("/api/") or path in WHITELIST:
+        if not path.startswith("/api/") or path in WHITELIST or (request.method == "GET" and path.startswith("/api/community/contents")):
             return await call_next(request)
         if is_auth_disabled(self.container.config.get("auth.enabled", True)):
             principal = self.container.auth.bootstrap_principal()
