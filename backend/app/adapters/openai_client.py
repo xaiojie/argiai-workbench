@@ -211,3 +211,36 @@ class OpenAICompatClient:
             }
         except Exception as exc:
             return {"ok": False, "model": mdl, "ms": int((time.time() - t0) * 1000), "error": f"{type(exc).__name__}: {exc}"}
+
+    def summarize_title(self, prompt: str, timeout_s: float = 12.0) -> str:
+        """根据首轮用户消息快速生成一个简短自然的对话标题（失败时静默返回空串）。"""
+        text = (prompt or "").strip()
+        if not text or not self.base_url:
+            return ""
+        body = {
+            "model": self.default_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "你是对话标题生成助手。请根据用户的第一句话，提炼一个简洁、自然的中文标题（4到14个字）。不要加引号、书名号、序号或末尾标点，不要解释，只输出标题本身。",
+                },
+                {"role": "user", "content": text[:500]},
+            ],
+            "max_tokens": 32,
+            "temperature": 0.2,
+            "stream": False,
+        }
+        try:
+            with self._client(timeout_s) as client:
+                r = client.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers())
+            if r.status_code >= 400:
+                return ""
+            data = r.json()
+            msg = ((data.get("choices") or [{}])[0]).get("message") or {}
+            raw = (msg.get("content") or "").strip().splitlines()[0].strip()
+            cleaned = raw.strip(" \"'“”‘’《》【】[]「」()（）:：。.!！?？,，-—·")
+            if not cleaned:
+                return ""
+            return cleaned[:24]
+        except Exception:
+            return ""

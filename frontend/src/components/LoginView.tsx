@@ -37,9 +37,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
           <div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand uppercase tracking-wider">
               <span className="w-1.5 h-1.5 rounded-full bg-brand" />
-              Hermes 核心工作台 · 一期 MVP
+              ArgiAI · 智能工作台
             </div>
-            <p className="text-xs text-muted mt-1">类 Codex 流式工作空间 · 安全确认门 · 第二大脑</p>
+            <p className="text-xs text-muted mt-1">智能对话助理 · 安全确认门 · 第二大脑</p>
           </div>
         </div>
 

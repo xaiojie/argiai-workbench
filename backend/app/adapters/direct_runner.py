@@ -423,7 +423,8 @@ class DirectAgentRunner:
         )
 
     def _save_artifact(self, req: RunRequest, ctx: RunContext, model: str, text: str, tool_log: list[dict[str, Any]]) -> dict[str, Any] | None:
-        if not self.files:
+        # 仅正式任务执行归档 runs/R-xxx.md 报告，避免普通对话产生冗余机器编码文件
+        if not self.files or (req.kind != "task" and not req.task_id):
             return None
         rel_path = f"runs/{ctx.run_id}.md"
         lines = [

@@ -1,6 +1,8 @@
 """主对话工作区会话管理、流式发起与一键转正式任务。"""
 from __future__ import annotations
 
+import threading
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
@@ -101,13 +103,31 @@ def send_message(
     if not prompt:
         raise err("CONFIG_INVALID", "输入内容不能为空")
 
-    # 首次发消息时自动用前 24 字命名会话
+    # 首次发消息时先设置简短占位标题，并异步调用 AI 凝练自然标题
     existing_msgs = ctn.store.list_messages(session_id=session_id)
     if not existing_msgs and session["title"] in ("新对话", "未命名会话"):
-        ctn.store.update_session(session_id, {"title": prompt[:28]})
+        first_line = prompt.splitlines()[0].strip() or prompt
+        fallback_title = first_line[:18] + ("…" if len(first_line) > 18 else "")
+        ctn.store.update_session(session_id, {"title": fallback_title})
+
+        def _auto_title() -> None:
+            try:
+                client = ctn.make_model_client()
+                if not hasattr(client, "summarize_title"):
+                    return
+                ai_title = client.summarize_title(prompt)
+                if not ai_title:
+                    return
+                latest = ctn.store.get_session(session_id)
+                if latest and latest.get("title") == fallback_title:
+                    ctn.store.update_session(session_id, {"title": ai_title})
+            except Exception:
+                pass
+
+        threading.Thread(target=_auto_title, daemon=True, name=f"argi-title-{session_id}").start()
 
     history = [{"role": m["role"], "content": m["content"]} for m in existing_msgs[-16:]]
-    runner = (body.runner or session.get("runner") or ctn.default_runner()).strip().lower()
+    runner = (body.runner or ctn.default_runner()).strip().lower()
     if runner not in ("hermes", "direct"):
         runner = ctn.default_runner()
     if runner != session.get("runner"):

@@ -10,7 +10,9 @@ import {
   FolderOpen,
   ListTodo,
   Loader2,
-  PanelRight,
+  PanelRightClose,
+  PanelRightOpen,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -23,7 +25,6 @@ import {
 import { api, downloadFileUrl, streamRunEvents } from '../lib/api';
 import type {
   ApprovalItem,
-  Artifact,
   ChatMessage,
   FileItem,
   HealthSummary,
@@ -60,8 +61,19 @@ interface LiveState {
   error?: string;
 }
 
+const RIGHT_DEFAULT_W = 340;
+const RIGHT_MIN_W = 260;
+const RIGHT_MAX_W = 640;
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   sessionId,
+  sessions,
   health,
   onSessionMutated,
   onApprovalsChanged,
@@ -70,9 +82,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
-  const [runner, setRunner] = useState<'hermes' | 'direct'>(health?.default_runner || 'hermes');
 
   const [input, setInput] = useState('');
   const [fileRefs, setFileRefs] = useState<string[]>([]);
@@ -91,13 +101,57 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [live, setLive] = useState<LiveState | null>(null);
   const [showReasoning, setShowReasoning] = useState(true);
   const [showTools, setShowTools] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+
+  // Right workspace/preview drawer: default COLLAPSED, collapsible + resizable
+  const [rightOpen, setRightOpen] = useState<boolean>(() => localStorage.getItem('argiai_right_open') === '1');
+  const [rightWidth, setRightWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('argiai_right_width'));
+    return Number.isFinite(saved) && saved >= RIGHT_MIN_W && saved <= RIGHT_MAX_W ? saved : RIGHT_DEFAULT_W;
+  });
+  const [rightResizing, setRightResizing] = useState(false);
+  const rightWidthRef = useRef(rightWidth);
+  rightWidthRef.current = rightWidth;
+
   const [previewFile, setPreviewFile] = useState<{ path: string; content: string } | null>(null);
   const [toast, setToast] = useState('');
 
   const stopStreamRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const titleTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    localStorage.setItem('argiai_right_open', rightOpen ? '1' : '0');
+  }, [rightOpen]);
+
+  const startRightResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = rightWidthRef.current;
+    setRightResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(RIGHT_MAX_W, Math.max(RIGHT_MIN_W, startW + (startX - ev.clientX)));
+      setRightWidth(next);
+    };
+    const onUp = () => {
+      setRightResizing(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      localStorage.setItem('argiai_right_width', String(rightWidthRef.current));
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const resetRightWidth = () => {
+    setRightWidth(RIGHT_DEFAULT_W);
+    localStorage.setItem('argiai_right_width', String(RIGHT_DEFAULT_W));
+  };
 
   const refreshTree = async () => {
     try {
@@ -112,7 +166,6 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     if (!sid) {
       setSession(null);
       setMessages([]);
-      setArtifacts([]);
       setApprovals([]);
       return;
     }
@@ -120,21 +173,32 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       const detail = await api.getSession(sid);
       setSession(detail.session);
       setMessages(detail.messages);
-      setArtifacts(detail.artifacts);
       setApprovals(detail.approvals);
-      setRunner(detail.session.runner || health?.default_runner || 'hermes');
     } catch {
       // ignore if deleted
     }
   };
 
+  // Sync active session title when parent sessions list updates (e.g. AI auto-title ready)
+  useEffect(() => {
+    const matched = sessions.find((s) => s.id === sessionId);
+    if (matched && session && matched.title !== session.title) {
+      setSession((prev) => (prev ? { ...prev, title: matched.title } : prev));
+    }
+  }, [sessions, sessionId]);
+
   useEffect(() => {
     stopStreamRef.current?.();
+    titleTimersRef.current.forEach((t) => window.clearTimeout(t));
+    titleTimersRef.current = [];
     setLive(null);
+    setPreviewFile(null);
     loadSession(sessionId);
     refreshTree();
     return () => {
       stopStreamRef.current?.();
+      titleTimersRef.current.forEach((t) => window.clearTimeout(t));
+      titleTimersRef.current = [];
     };
   }, [sessionId]);
 
@@ -142,13 +206,18 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, live?.content, live?.tools.length, live?.confirmations.length]);
 
+  const visibleWorkspaceFiles = useMemo(
+    () => workspaceFiles.filter((f) => !f.path.startsWith('runs/')),
+    [workspaceFiles],
+  );
+
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.trim().toLowerCase();
-    return workspaceFiles
+    return visibleWorkspaceFiles
       .filter((f) => !q || f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
       .slice(0, 8);
-  }, [mentionQuery, workspaceFiles]);
+  }, [mentionQuery, visibleWorkspaceFiles]);
 
   const openFilePicker = async () => {
     const next = !showFilePicker;
@@ -218,13 +287,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       setPreviewFile({ path: res.path, content: res.content });
       setRightOpen(true);
     } catch (err: any) {
-      setToast(err?.message || '读取产物失败');
+      setToast(err?.message || '读取文件失败');
     }
   };
 
   const handleSend = async () => {
     const prompt = input.trim();
     if (!prompt || !sessionId || live) return;
+    const isFirstTurn = messages.length === 0;
     setInput('');
     setMentionQuery(null);
     const refsToSend = [...fileRefs];
@@ -244,7 +314,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     setMessages((prev) => [...prev, tempUser]);
 
     try {
-      const started = await api.sendMessage(sessionId, prompt, refsToSend, runner);
+      // 默认始终沿用服务端配置的执行引擎（默认 Hermes），不在前台暴露底层切换
+      const started = await api.sendMessage(sessionId, prompt, refsToSend);
       const initialLive: LiveState = {
         runId: started.run_id,
         runner: started.runner,
@@ -255,6 +326,19 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         confirmations: [],
       };
       setLive(initialLive);
+
+      // 首轮对话：刷新会话列表以实时展示 AI 自动生成的自然标题
+      if (isFirstTurn) {
+        onSessionMutated();
+        titleTimersRef.current.push(
+          window.setTimeout(() => {
+            onSessionMutated();
+          }, 2200),
+          window.setTimeout(() => {
+            onSessionMutated();
+          }, 5500),
+        );
+      }
 
       stopStreamRef.current = streamRunEvents(
         started.run_id,
@@ -318,7 +402,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         },
         async () => {
           setLive(null);
-          await loadSession(sessionId);
+          await Promise.all([loadSession(sessionId), refreshTree()]);
           onSessionMutated();
           onApprovalsChanged();
         },
@@ -365,6 +449,127 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   };
 
   const pendingSessionApprovals = approvals.filter((a) => a.status === 'PENDING');
+  const engineOffline = Boolean(
+    health && ((health.default_runner || 'hermes') === 'hermes' ? !health.hermes.ok : !health.direct.ok),
+  );
+
+  const rightPanelContent = (
+    <div className="flex-1 flex flex-col min-h-0 bg-panel">
+      <div className="h-14 px-4 border-b border-line flex items-center justify-between gap-2 shrink-0">
+        <span className="text-xs font-semibold text-ink flex items-center gap-1.5 truncate">
+          <FolderOpen className="w-4 h-4 text-brand shrink-0" />
+          <span className="truncate">{previewFile ? '文件预览' : '工作区文件'}</span>
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          {previewFile ? (
+            <button
+              onClick={() => setPreviewFile(null)}
+              className="text-xs text-brand hover:underline px-1.5 py-1 cursor-pointer"
+            >
+              返回列表
+            </button>
+          ) : (
+            <button
+              onClick={refreshTree}
+              className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"
+              title="刷新文件列表"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            onClick={() => setRightOpen(false)}
+            className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"
+            title="收起右侧栏"
+          >
+            <PanelRightClose className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {previewFile ? (
+        <div className="flex-1 flex flex-col min-h-0">
+          <div className="px-4 py-2 border-b border-line flex items-center justify-between gap-2 bg-surface">
+            <span className="text-xs font-mono text-ink truncate" title={previewFile.path}>
+              {previewFile.path}
+            </span>
+            <a
+              href={downloadFileUrl(previewFile.path)}
+              className="inline-flex items-center gap-1 text-xs text-brand hover:underline shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              下载
+            </a>
+          </div>
+          <div className="flex-1 overflow-auto p-4">
+            {previewFile.path.endsWith('.md') ? (
+              <MarkdownContent content={previewFile.content} />
+            ) : (
+              <pre className="text-xs font-mono text-ink whitespace-pre-wrap leading-relaxed">
+                {previewFile.content}
+              </pre>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          {visibleWorkspaceFiles.length === 0 ? (
+            <div className="py-12 text-center text-xs text-muted px-4 leading-relaxed">
+              工作区暂无文件。可直接拖拽文件到对话区上传，或让助理帮你在工作区生成文档。
+            </div>
+          ) : (
+            visibleWorkspaceFiles.map((file) => {
+              const referenced = fileRefs.includes(file.path);
+              return (
+                <div
+                  key={file.path}
+                  onClick={() => openPreview(file.path)}
+                  className="p-3 rounded-2xl bg-surface border border-line hover:border-brand/35 transition space-y-2 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex items-start gap-2">
+                      <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-ink truncate">{file.name}</div>
+                        <div className="text-[11px] font-mono text-muted truncate">{file.path}</div>
+                      </div>
+                    </div>
+                    <span className="text-[10px] text-muted shrink-0">{formatBytes(file.size)}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 pt-0.5" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      onClick={() => openPreview(file.path)}
+                      className="flex-1 py-1 text-xs rounded-full bg-brand-soft text-brand font-medium hover:opacity-85 transition cursor-pointer"
+                    >
+                      预览
+                    </button>
+                    <button
+                      onClick={() => toggleFileRef(file.path)}
+                      className={`px-2.5 py-1 text-xs rounded-full border transition cursor-pointer ${
+                        referenced
+                          ? 'bg-brand text-white border-brand'
+                          : 'border-line text-muted hover:text-ink hover:border-brand/40'
+                      }`}
+                      title="引用到当前输入框"
+                    >
+                      {referenced ? '已引用' : '@引用'}
+                    </button>
+                    <a
+                      href={downloadFileUrl(file.path)}
+                      className="inline-flex items-center justify-center p-1.5 rounded-full border border-line text-muted hover:text-ink"
+                      title="下载文件"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -395,25 +600,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0 flex items-center gap-2.5">
             <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
-            <h2 className="text-sm font-semibold text-ink truncate">{session?.title || '我的助理'}</h2>
-            <div className="hidden sm:flex items-center bg-panel border border-line rounded-full p-0.5 text-[11px]">
-              <button
-                onClick={() => setRunner('hermes')}
-                className={`px-2.5 py-0.5 rounded-full transition cursor-pointer ${
-                  runner === 'hermes' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
-                }`}
-              >
-                Hermes 内核
-              </button>
-              <button
-                onClick={() => setRunner('direct')}
-                className={`px-2.5 py-0.5 rounded-full transition cursor-pointer ${
-                  runner === 'direct' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
-                }`}
-              >
-                直连模型
-              </button>
-            </div>
+            <h2 className="text-sm font-semibold text-ink truncate" title={session?.title || '我的助理'}>
+              {session?.title || '我的助理'}
+            </h2>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -427,33 +616,31 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               <span className="hidden sm:inline">转为任务</span>
             </button>
             <button
-              onClick={() => setRightOpen((v) => !v)}
-              className={`p-1.5 rounded-full border transition cursor-pointer ${
-                rightOpen ? 'border-brand/30 bg-brand-soft text-brand' : 'border-line text-muted hover:text-ink'
+              onClick={() => {
+                const next = !rightOpen;
+                setRightOpen(next);
+                if (next) refreshTree();
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-xs transition cursor-pointer ${
+                rightOpen
+                  ? 'border-brand/30 bg-brand-soft text-brand font-medium'
+                  : 'border-line text-muted hover:text-ink hover:border-brand/30'
               }`}
-              title="切换产物与工作区预览栏"
+              title={rightOpen ? '收起工作区文件栏' : '展开工作区文件栏'}
             >
-              <PanelRight className="w-4 h-4" />
+              {rightOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+              <span className="hidden md:inline">文件</span>
             </button>
           </div>
         </header>
 
-        {/* Banner if Hermes offline */}
-        {runner === 'hermes' && health && !health.hermes.ok && (
+        {/* Banner if active engine offline */}
+        {engineOffline && (
           <div className="px-4 md:px-6 py-2 bg-amber-500/10 border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300">
-            <span>
-              当前未检测到运行中的 Hermes 容器（{health.hermes.detail}）。可执行{' '}
-              <code className="px-1 py-0.5 bg-black/5 dark:bg-white/10 rounded">bash deploy.sh</code> 或{' '}
-              <code className="px-1 py-0.5 bg-black/5 dark:bg-white/10 rounded">make hermes</code> 启动，或切换「直连模型」立即体验。
-            </span>
-            <div className="flex items-center gap-3">
-              <button onClick={() => setRunner('direct')} className="underline font-medium cursor-pointer">
-                切到直连模型
-              </button>
-              <button onClick={onOpenSettings} className="underline cursor-pointer">
-                去配置
-              </button>
-            </div>
+            <span>当前智能助理服务暂未连接，请稍后重试或检查模型与服务配置。</span>
+            <button onClick={onOpenSettings} className="underline font-medium cursor-pointer">
+              前往配置
+            </button>
           </div>
         )}
 
@@ -479,7 +666,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 <div>
                   <h3 className="text-base font-semibold text-ink">你好，今天要一起完成什么任务？</h3>
                   <p className="text-xs text-muted mt-1">
-                    输入 <code className="px-1 py-0.5 rounded bg-brand-soft text-brand font-mono">@</code> 快捷引用任意工作区文件、拖拽文件直传，高危写删动作自动进入安全确认门。
+                    输入 <code className="px-1 py-0.5 rounded bg-brand-soft text-brand font-mono">@</code> 快捷引用工作区文件、拖拽文件直传，高危写删动作自动进入安全确认门。
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 text-left">
@@ -507,10 +694,16 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     {m.refs && m.refs.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mb-2">
                         {m.refs.map((r) => (
-                          <span key={r} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/15">
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => openPreview(r)}
+                            className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 transition cursor-pointer"
+                            title="点击预览该文件"
+                          >
                             <FileText className="w-3 h-3" />
                             {r}
-                          </span>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -577,7 +770,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                   <span>
                     {live.status === 'waiting_approval'
                       ? '已命中高危规则，等待人工审批确认...'
-                      : `正在通过 ${live.runner === 'hermes' ? 'Hermes 内核' : '直连模型'} 实时执行...`}
+                      : '正在思考并执行...'}
                   </span>
                 </div>
 
@@ -720,7 +913,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         <FileText className="w-3.5 h-3.5 shrink-0" />
                         <span className="font-mono truncate">{f.path}</span>
                       </span>
-                      <span className="text-[10px] text-muted shrink-0">{f.size} B</span>
+                      <span className="text-[10px] text-muted shrink-0">{formatBytes(f.size)}</span>
                     </button>
                   ))
                 )}
@@ -747,14 +940,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             {showFilePicker && (
               <div className="mb-2 p-3 bg-panel border border-line rounded-2xl max-h-44 overflow-y-auto">
                 <div className="text-[11px] font-medium text-muted mb-2 flex items-center justify-between">
-                  <span>工作区全部文件（递归检索，点选挂载上下文）</span>
-                  <span className="text-[10px]">共 {workspaceFiles.length} 个</span>
+                  <span>工作区文件（点选挂载到本轮上下文）</span>
+                  <span className="text-[10px]">共 {visibleWorkspaceFiles.length} 个</span>
                 </div>
-                {workspaceFiles.length === 0 ? (
+                {visibleWorkspaceFiles.length === 0 ? (
                   <div className="text-xs text-muted py-2">工作区暂无文件，可直接拖拽文件到此页面上传或在「第二大脑」新建。</div>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
-                    {workspaceFiles.map((f) => {
+                    {visibleWorkspaceFiles.map((f) => {
                       const checked = fileRefs.includes(f.path);
                       return (
                         <button
@@ -843,83 +1036,34 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         </div>
       </div>
 
-      {/* Right Artifacts & Preview Pane */}
+      {/* Right Collapsible & Resizable Workspace Files / Preview Drawer */}
       {rightOpen && (
-        <aside className="hidden lg:flex w-80 xl:w-96 border-l border-line bg-panel flex-col shrink-0">
-          <div className="h-14 px-4 border-b border-line flex items-center justify-between shrink-0">
-            <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
-              <FolderOpen className="w-4 h-4 text-brand" />
-              会话产物与预览
-            </span>
-            {previewFile && (
-              <button onClick={() => setPreviewFile(null)} className="text-xs text-brand hover:underline cursor-pointer">
-                返回列表
-              </button>
-            )}
-          </div>
+        <>
+          {/* Desktop / Tablet Resizable Panel */}
+          <aside
+            className="hidden md:flex border-l border-line bg-panel flex-col shrink-0 relative h-full"
+            style={{ width: rightWidth }}
+          >
+            {/* Draggable Left Edge Handle */}
+            <div
+              onMouseDown={startRightResize}
+              onDoubleClick={resetRightWidth}
+              title="拖拽调整右侧栏宽度（双击恢复默认）"
+              className={`absolute top-0 left-0 w-1.5 h-full cursor-col-resize z-20 transition-colors ${
+                rightResizing ? 'bg-brand/60' : 'hover:bg-brand/40'
+              }`}
+            />
+            {rightPanelContent}
+          </aside>
 
-          {previewFile ? (
-            <div className="flex-1 flex flex-col min-h-0">
-              <div className="px-4 py-2 border-b border-line flex items-center justify-between bg-surface">
-                <span className="text-xs font-mono text-ink truncate">{previewFile.path}</span>
-                <a
-                  href={downloadFileUrl(previewFile.path)}
-                  className="inline-flex items-center gap-1 text-xs text-brand hover:underline shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  下载
-                </a>
-              </div>
-              <div className="flex-1 overflow-auto p-4">
-                {previewFile.path.endsWith('.md') ? (
-                  <MarkdownContent content={previewFile.content} />
-                ) : (
-                  <pre className="text-xs font-mono text-ink whitespace-pre-wrap leading-relaxed">
-                    {previewFile.content}
-                  </pre>
-                )}
-              </div>
+          {/* Mobile Slide-Over Drawer */}
+          <div className="fixed inset-0 z-50 md:hidden flex justify-end">
+            <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setRightOpen(false)} />
+            <div className="relative z-10 h-full w-[86vw] max-w-sm flex flex-col border-l border-line shadow-xl">
+              {rightPanelContent}
             </div>
-          ) : (
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {artifacts.length === 0 ? (
-                <div className="py-12 text-center text-xs text-muted px-4">
-                  每次执行完成后，生成的报告与落盘产物会自动归档到这里，支持一键预览与下载。
-                </div>
-              ) : (
-                artifacts.map((art) => (
-                  <div
-                    key={art.id}
-                    className="p-3 rounded-2xl bg-surface border border-line hover:border-brand/35 transition space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-ink truncate">{art.name}</div>
-                        <div className="text-[11px] font-mono text-muted truncate">{art.path}</div>
-                      </div>
-                      <span className="text-[10px] text-muted shrink-0">{art.size} B</span>
-                    </div>
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        onClick={() => openPreview(art.path)}
-                        className="flex-1 py-1 text-xs rounded-full bg-brand-soft text-brand font-medium hover:opacity-85 transition cursor-pointer"
-                      >
-                        在线预览
-                      </button>
-                      <a
-                        href={downloadFileUrl(art.path)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-full border border-line text-muted hover:text-ink"
-                      >
-                        <Download className="w-3 h-3" />
-                        下载
-                      </a>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </aside>
+          </div>
+        </>
       )}
     </div>
   );

@@ -163,3 +163,39 @@ def test_skills_mcp_and_hermes_config_writeback(client: TestClient, auth_headers
     # Non-whitelisted key must be rejected
     bad = client.patch("/api/hermes/params", headers=auth_headers, json={"values": {"arbitrary.evil_key": "rm -rf /"}})
     assert bad.status_code == 422
+
+
+def test_first_message_auto_generates_ai_title(client: TestClient, auth_headers: dict[str, str]):
+    ctn = client.app.state.container
+
+    class _FakeTitleClient:
+        default_model = "fake-test-model"
+        base_url = "http://fake.local/v1"
+        api_key = "fake-key"
+
+        def summarize_title(self, prompt: str, timeout_s: float = 12.0) -> str:
+            return "工作区文件分类摘要"
+
+        def stream_chat(self, messages, *, model=None, tools=None, temperature=0.2):
+            yield {"type": "content", "text": "已完成摘要。"}
+
+    ctn.make_model_client = lambda override=None: _FakeTitleClient()
+    sess = client.post("/api/sessions", headers=auth_headers, json={"title": "新对话", "runner": "direct"}).json()
+    sent = client.post(
+        f"/api/sessions/{sess['id']}/messages",
+        headers=auth_headers,
+        json={"prompt": "请帮我列出当前工作区目录里的所有文件并做分类摘要", "runner": "direct"},
+    ).json()
+    ctn.runs.wait(sent["run_id"], timeout=5.0)
+
+    deadline = time.time() + 3.0
+    title = ""
+    while time.time() < deadline:
+        detail = client.get(f"/api/sessions/{sess['id']}", headers=auth_headers).json()
+        title = detail["session"]["title"]
+        if title == "工作区文件分类摘要":
+            break
+        time.sleep(0.05)
+    assert title == "工作区文件分类摘要"
+    # Chat turn should NOT generate clutter runs/R-xxx.md artifacts
+    assert detail["artifacts"] == []

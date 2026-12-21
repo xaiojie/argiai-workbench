@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Brain,
   CheckSquare,
   LogOut,
   MessageSquare,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Settings,
   ShieldAlert,
@@ -42,6 +44,10 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
   { id: 'settings', label: '能力与配置', icon: Settings },
 ];
 
+const LEFT_DEFAULT_W = 256;
+const LEFT_MIN_W = 200;
+const LEFT_MAX_W = 420;
+
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
@@ -59,26 +65,84 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
 }) => {
-  const hermesOk = Boolean(health?.hermes?.ok);
+  const [collapsed, setCollapsed] = useState<boolean>(() => localStorage.getItem('argiai_left_collapsed') === '1');
+  const [width, setWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('argiai_left_width'));
+    return Number.isFinite(saved) && saved >= LEFT_MIN_W && saved <= LEFT_MAX_W ? saved : LEFT_DEFAULT_W;
+  });
+  const [resizing, setResizing] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
 
-  const body = (
-    <div className="h-full flex flex-col bg-panel border-r border-line w-[264px] select-none">
+  useEffect(() => {
+    localStorage.setItem('argiai_left_collapsed', collapsed ? '1' : '0');
+  }, [collapsed]);
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = widthRef.current;
+    setResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(LEFT_MAX_W, Math.max(LEFT_MIN_W, startW + (ev.clientX - startX)));
+      setWidth(next);
+    };
+    const onUp = () => {
+      setResizing(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      localStorage.setItem('argiai_left_width', String(widthRef.current));
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const resetWidth = () => {
+    setWidth(LEFT_DEFAULT_W);
+    localStorage.setItem('argiai_left_width', String(LEFT_DEFAULT_W));
+  };
+
+  const serviceOk = Boolean(
+    health?.default_runner === 'direct' ? health?.direct?.ok : health?.hermes?.ok ?? true,
+  );
+
+  const renderExpandedBody = (isMobile: boolean) => (
+    <div
+      className="h-full flex flex-col bg-panel border-r border-line select-none w-full"
+      style={isMobile ? { width: 272 } : undefined}
+    >
       {/* Header with Official ARGI BrandMark */}
-      <div className="h-14 px-4 flex items-center justify-between border-b border-line shrink-0">
-        <div className="flex flex-col gap-0.5">
-          <BrandMark height={22} />
+      <div className="h-14 px-3.5 flex items-center justify-between border-b border-line shrink-0 gap-2">
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <BrandMark height={21} />
           <div className="flex items-center gap-1.5 text-[10px] text-muted">
-            <span className={`w-1.5 h-1.5 rounded-full ${hermesOk ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-            <span>{hermesOk ? 'Hermes 内核在线' : 'Hermes 未启动'}</span>
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serviceOk ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+            <span className="truncate">{serviceOk ? '助理在线' : '连接异常'}</span>
           </div>
         </div>
-        <button
-          onClick={onCloseMobile}
-          className="md:hidden p-1.5 rounded-lg text-muted hover:bg-subtle hover:text-ink cursor-pointer"
-          aria-label="关闭侧栏"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        {isMobile ? (
+          <button
+            onClick={onCloseMobile}
+            className="p-1.5 rounded-lg text-muted hover:bg-subtle hover:text-ink cursor-pointer shrink-0"
+            aria-label="关闭侧栏"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            onClick={() => setCollapsed(true)}
+            className="p-1.5 rounded-lg text-muted hover:bg-subtle hover:text-ink transition cursor-pointer shrink-0"
+            title="收起左侧栏"
+            aria-label="收起左侧栏"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       {/* Primary 4 Menus */}
@@ -99,12 +163,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   : 'text-muted hover:text-ink hover:bg-subtle/70 border border-transparent'
               }`}
             >
-              <span className="flex items-center gap-2.5">
-                <Icon className="w-4 h-4" />
-                <span>{item.label}</span>
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
               </span>
               {item.id === 'chat' && pendingApprovals > 0 && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
                   <ShieldAlert className="w-3 h-3" />
                   {pendingApprovals}
                 </span>
@@ -147,6 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onSelectSession(s.id);
                   onCloseMobile();
                 }}
+                title={s.title}
                 className={`group flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs cursor-pointer transition ${
                   isSelected
                     ? 'bg-surface border border-line text-ink font-medium shadow-2xs'
@@ -159,7 +224,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     e.stopPropagation();
                     onDeleteSession(s.id);
                   }}
-                  className="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-subtle text-muted hover:text-red-500 transition cursor-pointer"
+                  className="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-subtle text-muted hover:text-red-500 transition cursor-pointer shrink-0"
                   title="删除会话"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -171,19 +236,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Footer */}
-      <div className="p-3 border-t border-line flex items-center justify-between shrink-0">
+      <div className="p-3 border-t border-line flex items-center justify-between shrink-0 gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-full bg-brand-soft border border-brand/20 flex items-center justify-center text-xs font-semibold text-brand uppercase">
+          <div className="w-7 h-7 rounded-full bg-brand-soft border border-brand/20 flex items-center justify-center text-xs font-semibold text-brand uppercase shrink-0">
             {subject.slice(0, 1)}
           </div>
           <div className="min-w-0">
             <div className="text-xs font-medium text-ink truncate">{subject}</div>
-            <div className="text-[10px] text-muted truncate">
-              {health?.default_runner === 'direct' ? '直连模型模式' : 'Hermes 内核模式'}
-            </div>
+            <div className="text-[10px] text-muted truncate">智能工作台</div>
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={onToggleTheme}
             className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"
@@ -203,13 +266,99 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
+  const collapsedRail = (
+    <div className="h-full w-14 flex flex-col items-center bg-panel border-r border-line select-none py-2.5 justify-between">
+      <div className="flex flex-col items-center gap-2 w-full px-1.5">
+        <button
+          onClick={() => setCollapsed(false)}
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"
+          title="展开左侧栏"
+          aria-label="展开左侧栏"
+        >
+          <PanelLeftOpen className="w-4 h-4" />
+        </button>
+
+        <div className="py-1">
+          <BrandMark showWordmark={false} height={22} />
+        </div>
+
+        <button
+          onClick={() => {
+            onSelectTab('chat');
+            onCreateSession();
+          }}
+          className="w-9 h-9 rounded-xl flex items-center justify-center bg-brand-soft text-brand hover:opacity-85 transition cursor-pointer"
+          title="新建对话"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+
+        <div className="w-6 h-px bg-line my-1" />
+
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => onSelectTab(item.id)}
+              title={item.label}
+              className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition cursor-pointer ${
+                active
+                  ? 'bg-brand-soft text-brand border border-brand/20'
+                  : 'text-muted hover:text-ink hover:bg-subtle/70 border border-transparent'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {item.id === 'chat' && pendingApprovals > 0 && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-col items-center gap-1.5">
+        <button
+          onClick={onToggleTheme}
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"
+          title={dark ? '切换浅色主题' : '切换深色主题'}
+        >
+          {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+        <button
+          onClick={onLogout}
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-red-500 hover:bg-subtle transition cursor-pointer"
+          title="退出登录"
+        >
+          <LogOut className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <>
-      <aside className="hidden md:block shrink-0 h-full">{body}</aside>
+      {collapsed ? (
+        <aside className="hidden md:block shrink-0 h-full">{collapsedRail}</aside>
+      ) : (
+        <aside className="hidden md:flex shrink-0 h-full relative" style={{ width }}>
+          {renderExpandedBody(false)}
+          {/* Draggable Right Edge Handle */}
+          <div
+            onMouseDown={startResize}
+            onDoubleClick={resetWidth}
+            title="拖拽调整左侧栏宽度（双击恢复默认）"
+            className={`absolute top-0 right-0 w-1.5 h-full cursor-col-resize z-20 transition-colors ${
+              resizing ? 'bg-brand/60' : 'hover:bg-brand/40'
+            }`}
+          />
+        </aside>
+      )}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={onCloseMobile} />
-          <div className="relative z-10 h-full">{body}</div>
+          <div className="relative z-10 h-full">{renderExpandedBody(true)}</div>
         </div>
       )}
     </>
