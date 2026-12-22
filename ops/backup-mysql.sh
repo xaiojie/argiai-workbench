@@ -3,11 +3,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BACKUP_DIR="${ARGI_BACKUP_DIR:-${ROOT}/var/backups}"
-RETENTION_DAYS="${ARGI_BACKUP_RETENTION_DAYS:-7}"
-MYSQL_CONTAINER="${ARGI_MYSQL_CONTAINER:-xiaoshitanji-admin-mysql}"
-
-mkdir -p "$BACKUP_DIR"
 
 if [ -f "${ROOT}/.env" ]; then
   set -a
@@ -15,6 +10,12 @@ if [ -f "${ROOT}/.env" ]; then
   source "${ROOT}/.env"
   set +a
 fi
+
+BACKUP_DIR="${ARGI_BACKUP_DIR:-${ROOT}/var/backups}"
+RETENTION_DAYS="${ARGI_BACKUP_RETENTION_DAYS:-7}"
+MYSQL_CONTAINER="${ARGI_MYSQL_CONTAINER:-argiai-mysql}"
+
+mkdir -p "$BACKUP_DIR"
 
 DB_URL="${ARGI_DB_URL:-}"
 if [[ "$DB_URL" != mysql://* ]]; then
