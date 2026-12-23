@@ -179,6 +179,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const approvalPickerRef = useRef<HTMLDivElement | null>(null);
 
   const stopStreamRef = useRef<(() => void) | null>(null);
+  const latestSessionIdRef = useRef<string>(sessionId);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const titleTimersRef = useRef<number[]>([]);
@@ -329,6 +330,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     }
     try {
       const detail = await api.getSession(sid);
+      if (latestSessionIdRef.current !== sid) return;
       setSession(detail.session);
       setMessages(detail.messages);
       setApprovals(detail.approvals);
@@ -356,11 +358,16 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   }, [sessions, sessionId]);
 
   useEffect(() => {
+    latestSessionIdRef.current = sessionId;
     stopStreamRef.current?.();
     titleTimersRef.current.forEach((t) => window.clearTimeout(t));
     titleTimersRef.current = [];
     setLive(null);
     setPreviewFile(null);
+    setMessages([]);
+    setApprovals([]);
+    const matched = sessions.find((s) => s.id === sessionId) || null;
+    setSession(matched);
     loadSession(sessionId);
     refreshTree();
     return () => {
