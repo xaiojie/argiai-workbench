@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core.container import Container
 from app.core.errors import ArgiError, argi_error_handler, unhandled_error_handler
 from app.core.security import AuthGateMiddleware
-from app.routers import admin, approvals, auth, capabilities, community, files, health, hermes, internal_llm, memory, profile, sessions, tasks
+from app.routers import admin, approvals, auth, capabilities, community, files, health, hermes, im, internal_llm, memory, phase3, platform, profile, sessions, tasks
 
 logging.basicConfig(
     level=os.environ.get("ARGI_LOG_LEVEL", "INFO").upper(),
@@ -37,6 +37,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         # 仅确保工作区目录存在，不注入演示假任务或假能力数据
         container.files.root.mkdir(parents=True, exist_ok=True)
+        container.scheduler.start()
         yield
         container.close()
 
@@ -73,6 +74,13 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         internal_llm.router,
         community.router,
         community.media_router,
+        im.router,
+        im.notifications_router,
+        phase3.kb_router,
+        phase3.mail_router,
+        phase3.odoo_router,
+        phase3.evolution_router,
+        platform.router,
         admin.router,
     ):
         app.include_router(router)

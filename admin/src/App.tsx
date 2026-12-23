@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
+  Briefcase,
   Building2,
   ClipboardList,
   Cpu,
   Database,
   FileSearch,
+  FlaskConical,
   FolderKanban,
   LayoutDashboard,
   Lock,
   LogOut,
   Menu,
+  MessagesSquare,
   Moon,
   Newspaper,
   Server,
@@ -18,6 +21,7 @@ import {
   ShieldAlert,
   Sliders,
   Sun,
+  ToggleRight,
   Users,
   X,
 } from 'lucide-react';
@@ -39,6 +43,10 @@ import { CapabilitiesSection } from './components/CapabilitiesSection';
 import { ApprovalsSection, RecordsSection } from './components/RecordsApprovalsSection';
 import { AuditLogsSection, DataAssetsSection, SystemSection } from './components/DataSystemAuditSection';
 import { CmsSection } from './components/CmsSection';
+import { PlatformSwitchesSection } from './components/PlatformSwitchesSection';
+import { ImOpsSection } from './components/ImOpsSection';
+import { IndustryToolsSection } from './components/IndustryToolsSection';
+import { EvolutionLabSection } from './components/EvolutionLabSection';
 
 type NavKey =
   | 'dashboard'
@@ -46,8 +54,12 @@ type NavKey =
   | 'users'
   | 'roles'
   | 'features'
+  | 'platform'
   | 'capabilities'
   | 'cms'
+  | 'im_ops'
+  | 'industry'
+  | 'evolution'
   | 'records'
   | 'approvals'
   | 'data'
@@ -75,9 +87,18 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: '能力开关与引擎运维',
     items: [
-      { id: 'features', label: '能力开关与安全', icon: Sliders, perm: 'tenant.read' },
+      { id: 'features', label: '20 项能力开关与安全', icon: Sliders, perm: 'tenant.read' },
+      { id: 'platform', label: '注册 / OSS / 沙箱开关', icon: ToggleRight, perm: 'admin.access' },
       { id: 'capabilities', label: '模型 / Skill / MCP', icon: Cpu, perm: 'capability.read' },
       { id: 'cms', label: '社区内容 CMS', icon: Newspaper, perm: 'admin.access' },
+    ],
+  },
+  {
+    title: '协作、行业与进化',
+    items: [
+      { id: 'im_ops', label: 'IM 群聊与定时推送', icon: MessagesSquare, perm: 'admin.access' },
+      { id: 'industry', label: '知识库 / 邮件 / Odoo', icon: Briefcase, perm: 'admin.access' },
+      { id: 'evolution', label: '轻量进化实验室', icon: FlaskConical, perm: 'admin.access' },
     ],
   },
   {
@@ -331,12 +352,12 @@ export const App: React.FC = () => {
 
             {/* Tenant Isolation Scope Switcher */}
             {me.is_super_admin ? (
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-brand shrink-0" />
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2 className="w-4 h-4 text-brand shrink-0 hidden sm:block" />
                 <select
                   value={scopeTenant}
                   onChange={(e) => handleChangeScope(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs font-medium bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
+                  className="max-w-[180px] sm:max-w-[260px] truncate px-2.5 py-1.5 text-xs font-medium bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
                 >
                   <option value="*">全平台视角（所有租户）</option>
                   {tenants.map((t) => (
@@ -412,11 +433,23 @@ export const App: React.FC = () => {
             {activeNav === 'features' && (
               <FeaturesPolicySection me={me} scopeTenant={scopeTenant} tenants={tenants} onToast={showToast} />
             )}
+            {activeNav === 'platform' && (
+              <PlatformSwitchesSection me={me} scopeTenant={scopeTenant} tenants={tenants} onToast={showToast} />
+            )}
             {activeNav === 'capabilities' && (
               <CapabilitiesSection me={me} onToast={showToast} />
             )}
             {activeNav === 'cms' && (
               <CmsSection me={me} onToast={showToast} />
+            )}
+            {activeNav === 'im_ops' && (
+              <ImOpsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'industry' && (
+              <IndustryToolsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'evolution' && (
+              <EvolutionLabSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
             )}
             {activeNav === 'records' && (
               <RecordsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />

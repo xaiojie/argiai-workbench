@@ -6,7 +6,7 @@ from typing import Any
 
 DEFAULT_TENANT_ID = "default"
 
-# 10 项全链路能力开关（支持平台全局默认 + 单租户独立覆盖）
+# 20 项全链路能力开关（支持平台全局默认 + 单租户独立覆盖，含一期 + P1 可配置基础设施 + 二期 IM/定时 + 三期行业/进化）
 FEATURE_CATALOG: list[dict[str, Any]] = [
     {
         "key": "chat",
@@ -54,7 +54,7 @@ FEATURE_CATALOG: list[dict[str, Any]] = [
         "key": "approval_gate",
         "label": "高危安全确认门",
         "category": "安全治理",
-        "description": "涉及文件删除/覆写、终端命令或外发写操作时强制挂起等待人工审批",
+        "description": "涉及文件删除/覆写、终端命令、邮件发送或 ERP 写回时强制挂起等待人工审批",
         "default": True,
     },
     {
@@ -76,6 +76,79 @@ FEATURE_CATALOG: list[dict[str, Any]] = [
         "label": "自定义模型与中转站",
         "category": "能力扩展",
         "description": "允许租户配置专属大模型供应商与中转站参数",
+        "default": True,
+    },
+    # --- P1 可配置平台基础设施开关（默认关闭，后台随时一键开启） ---
+    {
+        "key": "self_register",
+        "label": "C 端自助注册与邀请码",
+        "category": "身份与接入",
+        "description": "开启后前台登录页展示注册入口（可细配是否必须填写邀请码及默认落入租户）",
+        "default": False,
+    },
+    {
+        "key": "phone_sms_login",
+        "label": "手机号验证码登录",
+        "category": "身份与接入",
+        "description": "开启后前台支持手机号 + 短信验证码一键登录/绑定（支持调试/阿里云/腾讯云/Webhook 通道）",
+        "default": False,
+    },
+    {
+        "key": "object_storage",
+        "label": "对象存储（OSS / R2 / S3）",
+        "category": "基础设施",
+        "description": "开启后头像与 CMS 富文本图片自动上传至阿里云 OSS / Cloudflare R2 / S3，关闭自动回落本地磁盘",
+        "default": False,
+    },
+    {
+        "key": "ephemeral_sandbox",
+        "label": "方案 B · 每用户独立短生命周期沙箱容器",
+        "category": "安全治理",
+        "description": "开启后按配额为 C 端普通用户动态创建隔离 Docker 沙箱容器并自动到期回收，关闭则走无 Shell 租户沙箱",
+        "default": False,
+    },
+    # --- 二期：IM 多机器人协作与定时推送 ---
+    {
+        "key": "im_group_chat",
+        "label": "IM 多机器人群聊 @ 协作",
+        "category": "二期协作",
+        "description": "允许在工作台与社区消息中心开展多机器人群聊 @ 协作、并行问答及群消息一键转正式任务",
+        "default": True,
+    },
+    {
+        "key": "scheduled_push",
+        "label": "定时任务与自动推送",
+        "category": "二期协作",
+        "description": "允许创建 Cron 定时汇报/巡检任务并自动推送至 IM 群聊、消息中心或外部 Webhook",
+        "default": True,
+    },
+    # --- 三期：行业工具包与轻量进化实验室 ---
+    {
+        "key": "knowledge_base",
+        "label": "知识库与飞书文档联动",
+        "category": "三期行业应用",
+        "description": "启用企业知识库资料管理、全文检索及飞书知识库/云文档同步",
+        "default": True,
+    },
+    {
+        "key": "mail_butler",
+        "label": "邮件管家（收信 / AI 起草 / 审批发信）",
+        "category": "三期行业应用",
+        "description": "支持 IMAP 邮箱同步、AI 智能摘要与草拟回复、SMTP 外发邮件强制审批门",
+        "default": True,
+    },
+    {
+        "key": "odoo_erp",
+        "label": "Odoo ERP 查数与审批写回",
+        "category": "三期行业应用",
+        "description": "通过标准 Odoo JSON-RPC/MCP 查询订单/客户/库存数据，所有写回操作强制人工审批",
+        "default": True,
+    },
+    {
+        "key": "evolution_lab",
+        "label": "轻量进化实验室（沙箱对比与人工发布）",
+        "category": "三期行业应用",
+        "description": "对执行记录自动复盘生成提示词/技能优化建议，经沙箱 A/B 对比后由人工一键发布或回滚（禁无审核改源码）",
         "default": True,
     },
 ]

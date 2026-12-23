@@ -41,6 +41,30 @@
 html, body, #root {
   height: 100%;
   margin: 0;
+  color-scheme: light;
+}
+
+.dark, .dark body, .dark #root {
+  color-scheme: dark;
+}
+
+/* 窄屏移动端与深色模式原生控件对比度精细优化 */
+.dark select,
+.dark input,
+.dark textarea {
+  color: var(--text-ink);
+  background-color: var(--bg-panel);
+}
+
+.dark select option {
+  background-color: #141722;
+  color: #f1f5f9;
+}
+
+@media (max-width: 640px) {
+  .overflow-x-auto table {
+    min-width: 560px;
+  }
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }

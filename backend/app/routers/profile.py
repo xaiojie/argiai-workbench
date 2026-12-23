@@ -169,23 +169,23 @@ async def upload_avatar(
 
     safe_uid = re.sub(r"[^a-zA-Z0-9_-]", "_", principal.user_id or principal.username)[:36] or "user"
     fname = f"{safe_uid}_{int(time.time() * 1000)}.{ext}"
-    ctn.avatars_dir.mkdir(parents=True, exist_ok=True)
-
-    # 清理该用户此前上传的旧头像文件，避免磁盘堆积
-    for old in ctn.avatars_dir.glob(f"{safe_uid}_*.*"):
-        try:
-            old.unlink()
-        except Exception:
-            pass
-
-    target = (ctn.avatars_dir / fname).resolve()
-    target.write_bytes(raw)
-    avatar_url = f"/api/avatars/{fname}"
+    media_map = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+    try:
+        saved = ctn.storage.upload_media(
+            category="avatars",
+            filename=fname,
+            raw=raw,
+            content_type=media_map.get(ext, "application/octet-stream"),
+            cleanup_prefix=f"{safe_uid}_",
+        )
+    except Exception as exc:
+        raise err("INTERNAL_ERROR", f"头像上传失败：{exc}")
+    avatar_url = saved["url"]
 
     ctn.store.update_user(principal.user_id, {"avatar_url": avatar_url})
     if principal.username == ctn.auth.username:
         ctn.store.set_setting("user_profile", "avatar_url", avatar_url)
-    return {"avatar_url": avatar_url, "profile": ctn.user_profile(principal.username)}
+    return {"avatar_url": avatar_url, "storage": saved.get("storage", "local"), "profile": ctn.user_profile(principal.username)}
 
 
 @avatars_router.get("/{filename}")

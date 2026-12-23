@@ -33,6 +33,8 @@ ERROR_TABLE: dict[str, tuple[str, int]] = {
     "ROLE_CONFLICT": ("角色标识已存在或系统内置角色不可删除", 409),
     "FEATURE_DISABLED": ("当前租户未开启此能力开关，请联系管理员在后台开启", 403),
     "QUOTA_EXCEEDED": ("已达到当前租户配额上限", 429),
+    "RATE_LIMITED": ("请求过于频繁，请稍后再试", 429),
+    "INTERNAL_ERROR": ("操作执行失败，请检查配置或稍后重试", 500),
     "NOT_FOUND": ("请求的资源不存在", 404),
     "SESSION_NOT_FOUND": ("会话不存在", 404),
     "TASK_NOT_FOUND": ("任务不存在", 404),

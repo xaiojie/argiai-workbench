@@ -107,7 +107,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
   }
   if (!resp.ok) {
-    if (resp.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/me') {
+    const publicAuthPaths = [
+      '/api/auth/login',
+      '/api/auth/me',
+      '/api/auth/public-config',
+      '/api/auth/register',
+      '/api/auth/sms/send',
+      '/api/auth/login-phone',
+    ];
+    if (resp.status === 401 && !publicAuthPaths.includes(path)) {
       setToken('');
       unauthorizedListener?.();
     }
@@ -188,6 +196,13 @@ export const api = {
   // Health & Auth
   health: () => request<HealthSummary>('/health'),
   me: () => request<AuthMe>('/api/auth/me'),
+  publicAuthConfig: () =>
+    request<{
+      self_register: boolean;
+      require_invite_code: boolean;
+      phone_sms_login: boolean;
+      sms_provider: string;
+    }>('/api/auth/public-config'),
   login: (account: string, password: string, remember = true) =>
     request<{
       token: string;
@@ -202,6 +217,39 @@ export const api = {
     }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ account, password, remember }),
+    }),
+  register: (body: {
+    username: string;
+    password: string;
+    display_name?: string;
+    phone?: string;
+    invite_code?: string;
+    remember?: boolean;
+  }) =>
+    request<{
+      token: string;
+      subject: string;
+      display_name?: string;
+      avatar_color?: string;
+    }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  sendSmsCode: (phone: string, purpose: 'login' | 'register' = 'login') =>
+    request<{ ok: boolean; expires_in: number; provider: string; debug_code?: string }>('/api/auth/sms/send', {
+      method: 'POST',
+      body: JSON.stringify({ phone, purpose }),
+    }),
+  loginPhone: (phone: string, code: string, remember = true) =>
+    request<{
+      token: string;
+      subject: string;
+      display_name?: string;
+      avatar_color?: string;
+      auto_created?: boolean;
+    }>('/api/auth/login-phone', {
+      method: 'POST',
+      body: JSON.stringify({ phone, code, remember }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   changePassword: (old_password: string, new_password: string) =>
@@ -421,4 +469,141 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ values }),
     }),
+
+  // Phase 2: IM Multi-Bot Group Chat, Cron Scheduled Push & Notifications
+  listImBots: () => request<{ items: any[]; total: number }>('/api/im/bots'),
+  listImChannels: () => request<{ items: any[]; total: number }>('/api/im/channels'),
+  createImChannel: (body: { name: string; description?: string; bot_handles?: string[] }) =>
+    request<{ item: any }>('/api/im/channels', { method: 'POST', body: JSON.stringify(body) }),
+  listImMessages: (channelId: string, limit = 120) =>
+    request<{ channel: any; items: any[]; total: number }>(
+      `/api/im/channels/${encodeURIComponent(channelId)}/messages?limit=${limit}`,
+    ),
+  sendImMessage: (channelId: string, content: string) =>
+    request<{ user_message: any; bot_replies: any[]; mentions: string[] }>(
+      `/api/im/channels/${encodeURIComponent(channelId)}/messages`,
+      { method: 'POST', body: JSON.stringify({ content }) },
+    ),
+  promoteImMessageToTask: (messageId: string, title?: string, run_immediately = false) =>
+    request<{ task: TaskItem; run: RunRecord | null }>(
+      `/api/im/messages/${encodeURIComponent(messageId)}/promote-task`,
+      { method: 'POST', body: JSON.stringify({ title: title || '', run_immediately }) },
+    ),
+
+  listScheduledJobs: () => request<{ items: any[]; total: number }>('/api/im/scheduled-jobs'),
+  createScheduledJob: (body: {
+    name: string;
+    cron_expr: string;
+    channel_id?: string;
+    bot_handle?: string;
+    prompt: string;
+    target_webhook?: string;
+    enabled?: boolean;
+  }) => request<{ item: any }>('/api/im/scheduled-jobs', { method: 'POST', body: JSON.stringify(body) }),
+  updateScheduledJob: (jid: string, patch: Record<string, any>) =>
+    request<{ item: any }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteScheduledJob: (jid: string) =>
+    request<{ ok: boolean }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}`, { method: 'DELETE' }),
+  runScheduledJobNow: (jid: string) =>
+    request<{ ok: boolean; output: string; message?: any }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}/run-now`, {
+      method: 'POST',
+    }),
+
+  listNotifications: (unreadOnly = false) =>
+    request<{ items: any[]; total: number; unread: number }>(
+      `/api/notifications${unreadOnly ? '?unread_only=1' : ''}`,
+    ),
+  markNotificationsRead: (ids?: string[]) =>
+    request<{ ok: boolean; unread: number }>('/api/notifications/read', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ids || [] }),
+    }),
+
+  // Phase 3: Knowledge Base + Feishu Sync
+  listKbSpaces: () => request<{ items: any[]; total: number }>('/api/kb/spaces'),
+  createKbSpace: (body: { name: string; description?: string; source_type?: string }) =>
+    request<{ item: any }>('/api/kb/spaces', { method: 'POST', body: JSON.stringify(body) }),
+  listKbDocuments: (spaceId = '', q = '') => {
+    const qs = new URLSearchParams();
+    if (spaceId) qs.set('space_id', spaceId);
+    if (q) qs.set('q', q);
+    const s = qs.toString();
+    return request<{ items: any[]; total: number }>(`/api/kb/documents${s ? `?${s}` : ''}`);
+  },
+  createKbDocument: (body: { space_id: string; title: string; content: string; tags?: string[] }) =>
+    request<{ item: any }>('/api/kb/documents', { method: 'POST', body: JSON.stringify(body) }),
+  updateKbDocument: (docId: string, patch: { title?: string; content?: string; tags?: string[] }) =>
+    request<{ item: any }>(`/api/kb/documents/${encodeURIComponent(docId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteKbDocument: (docId: string) =>
+    request<{ ok: boolean }>(`/api/kb/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' }),
+  uploadKbDocument: (spaceId: string, file: File, tags = '') => {
+    const fd = new FormData();
+    fd.append('space_id', spaceId);
+    fd.append('file', file);
+    if (tags) fd.append('tags', tags);
+    return request<{ item: any }>('/api/kb/documents/upload', { method: 'POST', body: fd });
+  },
+  syncFeishuKb: (spaceId: string, folderToken = '') =>
+    request<{ ok: boolean; synced: number; detail?: string }>('/api/kb/feishu/sync', {
+      method: 'POST',
+      body: JSON.stringify({ space_id: spaceId, folder_token: folderToken }),
+    }),
+
+  // Phase 3: Mail Butler
+  listMailAccounts: () => request<{ items: any[]; total: number }>('/api/mail/accounts'),
+  listMailMessages: (accountId = '', folder = '', q = '') => {
+    const qs = new URLSearchParams();
+    if (accountId) qs.set('account_id', accountId);
+    if (folder) qs.set('folder', folder);
+    if (q) qs.set('q', q);
+    const s = qs.toString();
+    return request<{ items: any[]; total: number }>(`/api/mail/messages${s ? `?${s}` : ''}`);
+  },
+  createMailDraft: (body: { account_id: string; to_addrs: string; subject: string; body: string }) =>
+    request<{ item: any }>('/api/mail/messages', { method: 'POST', body: JSON.stringify(body) }),
+  syncMailAccount: (accountId: string, limit = 20) =>
+    request<{ ok: boolean; imported: number }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/sync?limit=${limit}`, {
+      method: 'POST',
+    }),
+  aiAssistMail: (mid: string, instruction = '请总结核心要点并起草专业礼貌的中文回复') =>
+    request<{ item: any }>(`/api/mail/messages/${encodeURIComponent(mid)}/ai-assist`, {
+      method: 'POST',
+      body: JSON.stringify({ instruction }),
+    }),
+  requestSendMail: (mid: string) =>
+    request<{ item: any; approval: any }>(`/api/mail/messages/${encodeURIComponent(mid)}/request-send`, {
+      method: 'POST',
+    }),
+  approveSendMail: (mid: string, decision: 'approve' | 'reject', note = '') =>
+    request<{ ok: boolean; sent: boolean; item: any }>(`/api/mail/messages/${encodeURIComponent(mid)}/approve-send`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note }),
+    }),
+
+  // Phase 3: Odoo ERP
+  getOdooConfig: () => request<{ config: any }>('/api/odoo/config'),
+  queryOdoo: (body: { model: string; domain?: any[]; fields?: string[]; limit?: number }) =>
+    request<{ ok: boolean; model: string; count: number; records: any[] }>('/api/odoo/query', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listOdooWriteApprovals: () => request<{ items: any[]; total: number }>('/api/odoo/write-approvals'),
+  requestOdooWrite: (body: {
+    model: string;
+    action: 'create' | 'write';
+    record_ids?: number[];
+    values: Record<string, any>;
+    reason?: string;
+  }) => request<{ approval: any; status: string }>('/api/odoo/write-request', { method: 'POST', body: JSON.stringify(body) }),
+  approveOdooWrite: (approvalId: string, decision: 'approve' | 'reject', note = '') =>
+    request<{ ok: boolean; executed?: boolean; result?: any }>(
+      `/api/odoo/write-approve/${encodeURIComponent(approvalId)}`,
+      { method: 'POST', body: JSON.stringify({ decision, note }) },
+    ),
 };

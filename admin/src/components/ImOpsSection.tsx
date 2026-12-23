@@ -1,0 +1,472 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Bell,
+  Bot,
+  Clock,
+  MessageSquare,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  Trash2,
+} from 'lucide-react';
+import { adminApi, type AuthMe } from '../lib/adminApi';
+import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader, ToggleSwitch } from './UiKit';
+
+const CRON_PRESETS = [
+  { label: '工作日早 9:00', expr: '0 9 * * 1-5' },
+  { label: '每日 18:00 晚报', expr: '0 18 * * *' },
+  { label: '每周一 10:00 周报', expr: '0 10 * * 1' },
+  { label: '每小时整点巡检', expr: '0 * * * *' },
+];
+
+export const ImOpsSection: React.FC<{
+  me: AuthMe;
+  scopeTenant: string;
+  onToast: (msg: string, ok?: boolean) => void;
+}> = ({ me, scopeTenant, onToast }) => {
+  const [tab, setTab] = useState<'bots' | 'cron' | 'channels'>('bots');
+  const [bots, setBots] = useState<any[]>([]);
+  const [channels, setChannels] = useState<any[]>([]);
+  const [jobs, setJobs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [runningJobId, setRunningJobId] = useState('');
+
+  // Create Bot modal
+  const [botModal, setBotModal] = useState(false);
+  const [botHandle, setBotHandle] = useState('');
+  const [botName, setBotName] = useState('');
+  const [botRole, setBotRole] = useState('');
+  const [botColor, setBotColor] = useState('#7C3AED');
+  const [botPrompt, setBotPrompt] = useState('');
+
+  // Create Cron Job modal
+  const [jobModal, setJobModal] = useState(false);
+  const [jobName, setJobName] = useState('');
+  const [jobCron, setJobCron] = useState('0 9 * * 1-5');
+  const [jobPrompt, setJobPrompt] = useState('');
+  const [jobCh, setJobCh] = useState('');
+  const [jobBot, setJobBot] = useState('argi');
+  const [jobWebhook, setJobWebhook] = useState('');
+
+  // Broadcast form
+  const [bcTitle, setBcTitle] = useState('');
+  const [bcBody, setBcBody] = useState('');
+  const [newChName, setNewChName] = useState('');
+
+  const canWrite = me.is_super_admin || me.permissions.includes('capability.manage') || me.permissions.includes('tenant.settings');
+
+  const load = async () => {
+    setLoading(true);
+    const tid = scopeTenant !== '*' ? scopeTenant : undefined;
+    try {
+      const [bRes, cRes, jRes] = await Promise.all([
+        adminApi.listImBots(tid),
+        adminApi.listImChannels(tid),
+        adminApi.listScheduledJobs(tid),
+      ]);
+      setBots(bRes.items || []);
+      setChannels(cRes.items || []);
+      setJobs(jRes.items || []);
+      if (!jobCh && cRes.items?.length) setJobCh(cRes.items[0].id);
+    } catch (err: any) {
+      onToast(err?.message || '加载 IM 与定时推送运维数据失败', false);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, [scopeTenant]);
+
+  const submitBot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await adminApi.createImBot({
+        handle: botHandle,
+        name: botName,
+        role_title: botRole || '协作机器人',
+        avatar_color: botColor,
+        system_prompt: botPrompt,
+      });
+      setBotModal(false);
+      setBotHandle('');
+      setBotName('');
+      setBotRole('');
+      setBotPrompt('');
+      onToast('已创建群聊 AI 机器人');
+      await load();
+    } catch (err: any) {
+      onToast(err?.message || '创建失败', false);
+    }
+  };
+
+  const submitJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await adminApi.createScheduledJob({
+        name: jobName,
+        cron_expr: jobCron,
+        prompt: jobPrompt,
+        target_channel_id: jobCh,
+        target_bot_handle: jobBot,
+        webhook_url: jobWebhook,
+      });
+      setJobModal(false);
+      setJobName('');
+      setJobPrompt('');
+      setJobWebhook('');
+      onToast('定时推送任务已创建并进入 Cron 调度队列');
+      await load();
+    } catch (err: any) {
+      onToast(err?.message || '创建定时任务失败', false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <SectionHeader
+        title="二期 · IM 多机器人群聊、定时推送与消息中心"
+        subtitle="集中管理群聊 @ 机器人人设与模型绑定、Cron 自动汇报推送、群聊频道及工作台/社区全员消息通知"
+        actions={
+          <button type="button" onClick={load} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> 刷新
+          </button>
+        }
+      />
+
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'bots' as const, label: `群聊机器人 (${bots.length})`, icon: Bot },
+          { id: 'cron' as const, label: `Cron 定时推送 (${jobs.length})`, icon: Clock },
+          { id: 'channels' as const, label: `群聊频道与广播 (${channels.length})`, icon: Bell },
+        ].map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                tab === t.id ? 'bg-brand text-white border-brand' : 'bg-surface text-ink border-line hover:border-brand/40'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Bots */}
+      {tab === 'bots' && (
+        <Card
+          title="多机器人角色库（支持群内 @handle 并行协同）"
+          subtitle="内置 4 个专业角色机器人，可按企业业务随时新增自定义机器人并启停"
+          right={
+            canWrite && (
+              <button type="button" onClick={() => setBotModal(true)} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer">
+                <Plus className="w-3.5 h-3.5" /> 新增机器人
+              </button>
+            )
+          }
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {bots.map((b) => (
+              <div key={b.id} className="p-4 rounded-2xl bg-panel border border-line space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-9 h-9 rounded-xl text-white font-bold text-xs flex items-center justify-center shrink-0" style={{ background: b.avatar_color || '#7C3AED' }}>
+                      {b.name.slice(0, 1)}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-bold text-ink">{b.name}</span>
+                        <span className="text-[11px] font-mono text-brand">@{b.handle}</span>
+                        {b.is_system && <Badge tone="brand">内置</Badge>}
+                      </div>
+                      <div className="text-[11px] text-muted truncate">{b.role_title}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <ToggleSwitch
+                      checked={Boolean(b.enabled)}
+                      disabled={!canWrite}
+                      onChange={async (v) => {
+                        await adminApi.updateImBot(b.id, { enabled: v });
+                        onToast(`机器人 @${b.handle} 已${v ? '启用' : '停用'}`);
+                        await load();
+                      }}
+                    />
+                    {!b.is_system && canWrite && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await adminApi.deleteImBot(b.id);
+                          onToast(`已删除 @${b.handle}`);
+                          await load();
+                        }}
+                        className="p-1 rounded-lg text-muted hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p className="text-xs text-muted line-clamp-2 leading-relaxed">{b.system_prompt}</p>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Scheduled Cron Push */}
+      {tab === 'cron' && (
+        <Card
+          title="Cron 定时推送与自动巡检任务"
+          subtitle="按 5 段 Cron 自动唤醒 AI 机器人生成报告，同步推送至 IM 群聊、站内消息中心与外部 Webhook（飞书/企微/钉钉）"
+          right={
+            canWrite && (
+              <button type="button" onClick={() => setJobModal(true)} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer">
+                <Plus className="w-3.5 h-3.5" /> 新建定时推送
+              </button>
+            )
+          }
+        >
+          {jobs.length === 0 ? (
+            <EmptyState text="尚未创建定时推送任务，点击右上角可配置每日早报/巡检推送" />
+          ) : (
+            <div className="space-y-3">
+              {jobs.map((j) => (
+                <div key={j.id} className="p-4 rounded-2xl bg-panel border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-ink">{j.name}</span>
+                      <Badge tone="brand">{j.cron_expr}</Badge>
+                      <Badge tone={j.last_status === 'succeeded' ? 'green' : j.last_status === 'failed' ? 'red' : 'default'}>
+                        {j.last_status || 'idle'} · 已运行 {j.run_count || 0} 次
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted line-clamp-2">{j.prompt}</p>
+                    <div className="text-[11px] text-muted flex flex-wrap gap-3">
+                      <span>机器人：@{j.target_bot_handle}</span>
+                      {j.target_channel_id && <span>目标群：{j.target_channel_id}</span>}
+                      {j.last_run_at && <span>上次执行：{formatTime(j.last_run_at)}</span>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <ToggleSwitch
+                      checked={Boolean(j.enabled)}
+                      disabled={!canWrite}
+                      onChange={async (v) => {
+                        await adminApi.updateScheduledJob(j.id, { enabled: v });
+                        onToast(`定时任务「${j.name}」已${v ? '启用' : '暂停'}`);
+                        await load();
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={runningJobId === j.id}
+                      onClick={async () => {
+                        setRunningJobId(j.id);
+                        try {
+                          await adminApi.runScheduledJobNow(j.id);
+                          onToast(`定时任务「${j.name}」试跑成功并已推送到群聊与消息中心`);
+                          await load();
+                        } catch (err: any) {
+                          onToast(err?.message || '试跑失败', false);
+                        } finally {
+                          setRunningJobId('');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-surface border border-line text-ink hover:border-brand hover:text-brand cursor-pointer disabled:opacity-50"
+                    >
+                      <Play className="w-3 h-3" />
+                      {runningJobId === j.id ? '推送中...' : '立即试跑'}
+                    </button>
+                    {canWrite && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await adminApi.deleteScheduledJob(j.id);
+                          onToast(`已删除定时任务「${j.name}」`);
+                          await load();
+                        }}
+                        className="p-1.5 rounded-lg text-muted hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* Channels & Notification Broadcast */}
+      {tab === 'channels' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <Card title="IM 群聊频道管理" subtitle="工作台与社区消息中心共享同一套群聊数据">
+            <div className="flex gap-2 mb-4">
+              <input value={newChName} onChange={(e) => setNewChName(e.target.value)} placeholder="新群聊名称，如：产品增长作战室" className="flex-1 px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink" />
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!newChName.trim()) return;
+                  await adminApi.createImChannel({ name: newChName.trim() });
+                  setNewChName('');
+                  onToast('已创建新群聊频道');
+                  await load();
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer"
+              >
+                创建群聊
+              </button>
+            </div>
+            <div className="space-y-2">
+              {channels.map((c) => (
+                <div key={c.id} className="p-3 rounded-xl bg-panel border border-line flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-ink flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-brand" />
+                      {c.name}
+                    </div>
+                    <div className="text-[11px] text-muted truncate mt-0.5">{c.description || c.id}</div>
+                  </div>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`确认删除群聊「${c.name}」及其消息？`)) return;
+                        await adminApi.deleteImChannel(c.id);
+                        await load();
+                      }}
+                      className="p-1.5 rounded-lg text-muted hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card title="全员消息中心广播" subtitle="即时推送通知至工作台通知铃铛与阿吉社区消息中心（/community/messages）">
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-medium text-muted mb-1">通知标题 *</label>
+                <input value={bcTitle} onChange={(e) => setBcTitle(e.target.value)} placeholder="例如：本周五下午 3 点举办 AI 工作流实战答疑" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-muted mb-1">通知正文</label>
+                <textarea rows={4} value={bcBody} onChange={(e) => setBcBody(e.target.value)} placeholder="填写通知详细内容..." className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!bcTitle.trim()) return onToast('请输入通知标题', false);
+                  await adminApi.broadcastNotification({
+                    title: bcTitle.trim(),
+                    body: bcBody.trim(),
+                    tenant_id: scopeTenant !== '*' ? scopeTenant : undefined,
+                  });
+                  setBcTitle('');
+                  setBcBody('');
+                  onToast('全员通知已推送至工作台与社区消息中心');
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" /> 立即广播通知
+              </button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* Modal: New Bot */}
+      <Modal open={botModal} title="新增群聊 AI 机器人" onClose={() => setBotModal(false)}>
+        <form onSubmit={submitBot} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1">@标识 (英文/数字) *</label>
+              <input required value={botHandle} onChange={(e) => setBotHandle(e.target.value)} placeholder="finance" className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1">展示名称 *</label>
+              <input required value={botName} onChange={(e) => setBotName(e.target.value)} placeholder="财务核算助手" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1">职责头衔</label>
+              <input value={botRole} onChange={(e) => setBotRole(e.target.value)} placeholder="报表对账与回款提醒" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1">头像主题色</label>
+              <input type="color" value={botColor} onChange={(e) => setBotColor(e.target.value)} className="w-full h-9 p-1 bg-panel border border-line rounded-xl cursor-pointer" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-muted mb-1">角色系统提示词</label>
+            <textarea rows={4} value={botPrompt} onChange={(e) => setBotPrompt(e.target.value)} placeholder="描述该机器人在群聊中如何思考和回答..." className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setBotModal(false)} className="px-4 py-2 rounded-xl text-xs border border-line text-muted cursor-pointer">取消</button>
+            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer">保存创建</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: New Scheduled Push Job */}
+      <Modal open={jobModal} title="新建 Cron 定时推送任务" onClose={() => setJobModal(false)} wide>
+        <form onSubmit={submitJob} className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-muted mb-1">任务名称 *</label>
+            <input required value={jobName} onChange={(e) => setJobName(e.target.value)} placeholder="例如：每日经营数据早报" className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-muted mb-1">Cron 表达式（5 段：分 时 日 月 周）*</label>
+            <input required value={jobCron} onChange={(e) => setJobCron(e.target.value)} className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {CRON_PRESETS.map((p) => (
+                <button key={p.expr} type="button" onClick={() => setJobCron(p.expr)} className="px-2 py-0.5 rounded-md text-[11px] bg-panel border border-line text-muted hover:text-brand cursor-pointer">
+                  {p.label} ({p.expr})
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1">推送目标群聊</label>
+              <select value={jobCh} onChange={(e) => setJobCh(e.target.value)} className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink">
+                <option value="">仅发消息中心</option>
+                {channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1">执行机器人</label>
+              <select value={jobBot} onChange={(e) => setJobBot(e.target.value)} className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink">
+                {bots.map((b) => <option key={b.id} value={b.handle}>@{b.handle} ({b.name})</option>)}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-muted mb-1">AI 生成指令 *</label>
+            <textarea required rows={3} value={jobPrompt} onChange={(e) => setJobPrompt(e.target.value)} placeholder="请汇总昨日核心进展、待办风险与今日 3 项优先行动..." className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-muted mb-1">外部 Webhook（可选，兼容飞书/企微/钉钉群机器人）</label>
+            <input value={jobWebhook} onChange={(e) => setJobWebhook(e.target.value)} placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setJobModal(false)} className="px-4 py-2 rounded-xl text-xs border border-line text-muted cursor-pointer">取消</button>
+            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer">保存并启用</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

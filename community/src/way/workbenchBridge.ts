@@ -206,6 +206,25 @@ export async function checkBackendAuth(): Promise<AuthState> {
   }
 }
 
+export interface PublicAuthConfig {
+  self_register: boolean;
+  require_invite_code: boolean;
+  phone_sms_login: boolean;
+  sms_provider: string;
+}
+
+export async function fetchPublicAuthConfig(): Promise<PublicAuthConfig> {
+  try {
+    const resp = await fetch("/api/auth/public-config");
+    if (!resp.ok) {
+      return { self_register: false, require_invite_code: true, phone_sms_login: false, sms_provider: "debug" };
+    }
+    return (await resp.json()) as PublicAuthConfig;
+  } catch {
+    return { self_register: false, require_invite_code: true, phone_sms_login: false, sms_provider: "debug" };
+  }
+}
+
 export async function loginBackend(account: string, password: string, remember = true): Promise<AuthState> {
   const acc = account.trim() || "owner";
   const resp = await fetch("/api/auth/login", {
@@ -231,6 +250,62 @@ export async function loginBackend(account: string, password: string, remember =
     features: data.features && typeof data.features === "object" ? data.features : undefined,
     permissions: Array.isArray(data.permissions) ? data.permissions : [],
   };
+}
+
+export async function registerBackend(body: {
+  username: string;
+  password: string;
+  display_name?: string;
+  phone?: string;
+  invite_code?: string;
+  remember?: boolean;
+}): Promise<AuthState> {
+  const remember = body.remember ?? true;
+  const resp = await fetch("/api/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.message || "注册失败，请检查输入信息");
+  }
+  setAuthToken(String(data.token || ""), remember);
+  setSavedAccount(remember ? String(data.subject || body.username) : "");
+  return checkBackendAuth();
+}
+
+export async function sendSmsCodeBackend(phone: string, purpose: "login" | "register" = "login"): Promise<{
+  ok: boolean;
+  expires_in: number;
+  provider: string;
+  debug_code?: string;
+}> {
+  const resp = await fetch("/api/auth/sms/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phone, purpose }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.message || "短信验证码发送失败");
+  }
+  return data;
+}
+
+export async function loginPhoneBackend(phone: string, code: string, remember = true): Promise<AuthState> {
+  const resp = await fetch("/api/auth/login-phone", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phone, code, remember }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data?.message || "手机号登录失败");
+  }
+  setAuthToken(String(data.token || ""), remember);
+  setSavedAccount(remember ? String(data.subject || "") : "");
+  return checkBackendAuth();
 }
 
 export async function logoutBackend(): Promise<void> {
@@ -336,18 +411,66 @@ export async function removeBackendEnrollment(route: string): Promise<void> {
   });
 }
 
-export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string }): string {
+export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string; channel?: string }): string {
   const params = new URLSearchParams();
   if (opts?.sessionId) params.set("session", opts.sessionId);
   if (opts?.ask) params.set("ask", opts.ask);
   if (opts?.next) params.set("next", opts.next);
   if (opts?.tab) params.set("tab", opts.tab);
+  if (opts?.channel) params.set("channel", opts.channel);
   const qs = params.toString();
   return qs ? `/workbench/?${qs}` : "/workbench/";
 }
 
-export function openWorkbench(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string }): void {
+export function openWorkbench(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string; channel?: string }): void {
   window.location.href = workbenchUrl(opts);
+}
+
+// ---------------- Phase 2: Live IM & Unified Notifications Bridge ----------------
+export async function fetchImChannels(): Promise<any[]> {
+  try {
+    const res = await apiJson<{ items: any[] }>("/api/im/channels");
+    return Array.isArray(res?.items) ? res.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchImBots(): Promise<any[]> {
+  try {
+    const res = await apiJson<{ items: any[] }>("/api/im/bots");
+    return Array.isArray(res?.items) ? res.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchImMessages(channelId: string, limit = 80): Promise<any[]> {
+  const res = await apiJson<{ items: any[] }>(`/api/im/channels/${encodeURIComponent(channelId)}/messages?limit=${limit}`);
+  return Array.isArray(res?.items) ? res.items : [];
+}
+
+export async function sendImChannelMessage(channelId: string, content: string): Promise<{ user_message: any; bot_replies: any[] }> {
+  return apiJson(`/api/im/channels/${encodeURIComponent(channelId)}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function fetchNotifications(): Promise<{ items: any[]; unread: number }> {
+  try {
+    const res = await apiJson<{ items: any[]; unread: number }>("/api/notifications");
+    return { items: Array.isArray(res?.items) ? res.items : [], unread: Number(res?.unread || 0) };
+  } catch {
+    return { items: [], unread: 0 };
+  }
+}
+
+export async function markNotificationsRead(ids?: string[]): Promise<void> {
+  await apiJson("/api/notifications/read", {
+    method: "POST",
+    body: JSON.stringify({ ids: ids || [] }),
+  });
 }
 
 export async function ensureCommunitySession(): Promise<string> {

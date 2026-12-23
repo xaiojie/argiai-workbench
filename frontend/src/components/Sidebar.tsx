@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Brain,
+  Briefcase,
   Check,
   CheckSquare,
   Compass,
   KeyRound,
   LogOut,
   MessageSquare,
+  MessagesSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,7 +27,7 @@ import { BrandMark } from './BrandMark';
 import { UserAvatar } from './UserAvatar';
 import type { ProfileSubTab } from './ProfileView';
 
-export type NavTab = 'chat' | 'tasks' | 'brain' | 'settings' | 'profile';
+export type NavTab = 'chat' | 'im' | 'tasks' | 'brain' | 'apps' | 'settings' | 'profile';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -41,6 +43,7 @@ interface SidebarProps {
   onDeleteSession: (id: string) => void;
   health: HealthSummary | null;
   pendingApprovals: number;
+  unreadNotifications?: number;
   subject: string;
   displayName: string;
   avatarColor: string;
@@ -55,8 +58,10 @@ interface SidebarProps {
 
 const NAV_ITEMS: Array<{ id: Exclude<NavTab, 'profile'>; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'chat', label: '我的助理', icon: MessageSquare },
+  { id: 'im', label: '群聊协作', icon: MessagesSquare },
   { id: 'tasks', label: '任务中心', icon: CheckSquare },
   { id: 'brain', label: '第二大脑', icon: Brain },
+  { id: 'apps', label: '企业应用', icon: Briefcase },
   { id: 'settings', label: '能力与配置', icon: Settings },
 ];
 
@@ -78,6 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteSession,
   health,
   pendingApprovals,
+  unreadNotifications = 0,
   subject,
   displayName,
   avatarColor,
@@ -301,6 +307,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {pendingApprovals}
                 </span>
               )}
+              {item.id === 'im' && unreadNotifications > 0 && (
+                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-brand text-white shrink-0">
+                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                </span>
+              )}
             </button>
           );
         })}
@@ -494,6 +505,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Icon className="w-4 h-4" />
               {item.id === 'chat' && pendingApprovals > 0 && (
                 <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" />
+              )}
+              {item.id === 'im' && unreadNotifications > 0 && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-brand" />
               )}
             </button>
           );

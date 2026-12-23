@@ -19,8 +19,9 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_QUOTAS, DEFAULT_TENANT_ID, SYSTEM_ROLES
+from app.store.platform_ext import PlatformStoreMixin
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_color TEXT DEFAULT '#7C3AED',
   avatar_url TEXT DEFAULT '',
   email TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
   preferences_json TEXT DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'active',
   last_login_at TEXT DEFAULT '',
@@ -316,6 +318,221 @@ CREATE TABLE IF NOT EXISTS provider_models (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS invite_codes (
+  id TEXT PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  role_id TEXT NOT NULL DEFAULT 'member',
+  max_uses INTEGER NOT NULL DEFAULT 10,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  note TEXT DEFAULT '',
+  created_by TEXT DEFAULT 'owner',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sms_codes (
+  id TEXT PRIMARY KEY,
+  phone TEXT NOT NULL,
+  code TEXT NOT NULL,
+  purpose TEXT NOT NULL DEFAULT 'login',
+  expires_at TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  ip TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sandbox_instances (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL DEFAULT '',
+  username TEXT NOT NULL DEFAULT '',
+  container_name TEXT NOT NULL DEFAULT '',
+  image TEXT NOT NULL DEFAULT 'python:3.12-slim',
+  status TEXT NOT NULL DEFAULT 'running',
+  cpu_limit TEXT NOT NULL DEFAULT '0.5',
+  mem_limit TEXT NOT NULL DEFAULT '256m',
+  ttl_minutes INTEGER NOT NULL DEFAULT 30,
+  last_active_at TEXT NOT NULL,
+  expires_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  stopped_at TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS im_bots (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  handle TEXT NOT NULL,
+  name TEXT NOT NULL,
+  avatar_color TEXT NOT NULL DEFAULT '#7C3AED',
+  role_title TEXT DEFAULT '',
+  model_key TEXT DEFAULT '',
+  system_prompt TEXT DEFAULT '',
+  skills_json TEXT DEFAULT '[]',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  is_system INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS im_channels (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  kind TEXT NOT NULL DEFAULT 'group',
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  bot_ids_json TEXT DEFAULT '[]',
+  member_ids_json TEXT DEFAULT '[]',
+  created_by TEXT DEFAULT 'owner',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS im_messages (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  channel_id TEXT NOT NULL,
+  sender_type TEXT NOT NULL DEFAULT 'user',
+  sender_id TEXT NOT NULL DEFAULT '',
+  sender_name TEXT NOT NULL DEFAULT '',
+  sender_avatar TEXT DEFAULT '#7C3AED',
+  content TEXT NOT NULL DEFAULT '',
+  mentions_json TEXT DEFAULT '[]',
+  task_id TEXT DEFAULT '',
+  run_id TEXT DEFAULT '',
+  meta_json TEXT DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  cron_expr TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  target_channel_id TEXT DEFAULT '',
+  target_bot_handle TEXT DEFAULT 'argi',
+  webhook_url TEXT DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT DEFAULT '',
+  next_run_at TEXT DEFAULT '',
+  last_status TEXT DEFAULT 'idle',
+  last_summary TEXT DEFAULT '',
+  run_count INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT DEFAULT 'owner',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL DEFAULT '*',
+  kind TEXT NOT NULL DEFAULT 'system',
+  title TEXT NOT NULL,
+  body TEXT DEFAULT '',
+  link TEXT DEFAULT '',
+  read_flag INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kb_spaces (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  source_type TEXT NOT NULL DEFAULT 'local',
+  feishu_space_id TEXT DEFAULT '',
+  feishu_node_token TEXT DEFAULT '',
+  auto_sync INTEGER NOT NULL DEFAULT 0,
+  last_sync_at TEXT DEFAULT '',
+  created_by TEXT DEFAULT 'owner',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kb_documents (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  space_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT DEFAULT '',
+  summary TEXT DEFAULT '',
+  source_type TEXT NOT NULL DEFAULT 'local',
+  external_id TEXT DEFAULT '',
+  external_url TEXT DEFAULT '',
+  tags_json TEXT DEFAULT '[]',
+  chunks_count INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'active',
+  updated_by TEXT DEFAULT 'owner',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_accounts (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  owner_id TEXT NOT NULL DEFAULT 'owner',
+  label TEXT NOT NULL,
+  email TEXT NOT NULL,
+  imap_host TEXT DEFAULT '',
+  imap_port INTEGER NOT NULL DEFAULT 993,
+  smtp_host TEXT DEFAULT '',
+  smtp_port INTEGER NOT NULL DEFAULT 465,
+  username TEXT DEFAULT '',
+  password TEXT DEFAULT '',
+  use_ssl INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_sync_at TEXT DEFAULT '',
+  last_error TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_messages (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  account_id TEXT NOT NULL,
+  folder TEXT NOT NULL DEFAULT 'INBOX',
+  message_uid TEXT DEFAULT '',
+  from_addr TEXT DEFAULT '',
+  to_addrs TEXT DEFAULT '',
+  subject TEXT DEFAULT '',
+  snippet TEXT DEFAULT '',
+  body TEXT DEFAULT '',
+  ai_summary TEXT DEFAULT '',
+  ai_draft_reply TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'unread',
+  approval_id TEXT DEFAULT '',
+  received_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evolution_proposals (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  target_type TEXT NOT NULL DEFAULT 'system_prompt',
+  target_name TEXT DEFAULT '',
+  title TEXT NOT NULL,
+  diagnosis TEXT DEFAULT '',
+  current_content TEXT DEFAULT '',
+  proposed_content TEXT DEFAULT '',
+  sandbox_prompt TEXT DEFAULT '',
+  baseline_output TEXT DEFAULT '',
+  candidate_output TEXT DEFAULT '',
+  score_baseline INTEGER NOT NULL DEFAULT 0,
+  score_candidate INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'draft',
+  published_snapshot TEXT DEFAULT '',
+  created_by TEXT DEFAULT 'owner',
+  reviewed_by TEXT DEFAULT '',
+  reviewed_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_pmodels_provider ON provider_models(provider_id, enabled);
 """
 
@@ -364,6 +581,7 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       avatar_color VARCHAR(32) NOT NULL DEFAULT '#7C3AED',
       avatar_url VARCHAR(512) NOT NULL DEFAULT '',
       email VARCHAR(191) NOT NULL DEFAULT '',
+      phone VARCHAR(32) NOT NULL DEFAULT '',
       preferences_json LONGTEXT,
       status VARCHAR(32) NOT NULL DEFAULT 'active',
       last_login_at VARCHAR(40) NOT NULL DEFAULT '',
@@ -666,6 +884,248 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       KEY idx_pmodels_default (is_default)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS invite_codes (
+      id VARCHAR(64) PRIMARY KEY,
+      code VARCHAR(64) NOT NULL UNIQUE,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      role_id VARCHAR(64) NOT NULL DEFAULT 'member',
+      max_uses INT NOT NULL DEFAULT 10,
+      used_count INT NOT NULL DEFAULT 0,
+      expires_at VARCHAR(40) NOT NULL DEFAULT '',
+      status VARCHAR(24) NOT NULL DEFAULT 'active',
+      note VARCHAR(255) NOT NULL DEFAULT '',
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_invite_tenant (tenant_id, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sms_codes (
+      id VARCHAR(64) PRIMARY KEY,
+      phone VARCHAR(32) NOT NULL,
+      code VARCHAR(16) NOT NULL,
+      purpose VARCHAR(32) NOT NULL DEFAULT 'login',
+      expires_at VARCHAR(40) NOT NULL,
+      used TINYINT NOT NULL DEFAULT 0,
+      ip VARCHAR(64) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_sms_phone (phone, purpose, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sandbox_instances (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      user_id VARCHAR(64) NOT NULL DEFAULT '',
+      username VARCHAR(128) NOT NULL DEFAULT '',
+      container_name VARCHAR(128) NOT NULL DEFAULT '',
+      image VARCHAR(191) NOT NULL DEFAULT 'python:3.12-slim',
+      status VARCHAR(32) NOT NULL DEFAULT 'running',
+      cpu_limit VARCHAR(16) NOT NULL DEFAULT '0.5',
+      mem_limit VARCHAR(16) NOT NULL DEFAULT '256m',
+      ttl_minutes INT NOT NULL DEFAULT 30,
+      last_active_at VARCHAR(40) NOT NULL,
+      expires_at VARCHAR(40) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      stopped_at VARCHAR(40) NOT NULL DEFAULT '',
+      KEY idx_sbx_tenant_status (tenant_id, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_bots (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      handle VARCHAR(64) NOT NULL,
+      name VARCHAR(128) NOT NULL,
+      avatar_color VARCHAR(32) NOT NULL DEFAULT '#7C3AED',
+      role_title VARCHAR(128) NOT NULL DEFAULT '',
+      model_key VARCHAR(191) NOT NULL DEFAULT '',
+      system_prompt LONGTEXT,
+      skills_json TEXT,
+      enabled TINYINT NOT NULL DEFAULT 1,
+      is_system TINYINT NOT NULL DEFAULT 0,
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_im_bots_tenant (tenant_id, handle)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_channels (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      kind VARCHAR(32) NOT NULL DEFAULT 'group',
+      name VARCHAR(128) NOT NULL,
+      description VARCHAR(512) NOT NULL DEFAULT '',
+      bot_ids_json TEXT,
+      member_ids_json TEXT,
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      pinned TINYINT NOT NULL DEFAULT 0,
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_im_channels_tenant (tenant_id, updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_messages (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      channel_id VARCHAR(64) NOT NULL,
+      sender_type VARCHAR(24) NOT NULL DEFAULT 'user',
+      sender_id VARCHAR(128) NOT NULL DEFAULT '',
+      sender_name VARCHAR(128) NOT NULL DEFAULT '',
+      sender_avatar VARCHAR(128) NOT NULL DEFAULT '#7C3AED',
+      content LONGTEXT,
+      mentions_json TEXT,
+      task_id VARCHAR(64) NOT NULL DEFAULT '',
+      run_id VARCHAR(64) NOT NULL DEFAULT '',
+      meta_json TEXT,
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_im_msgs_channel (channel_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS scheduled_jobs (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      name VARCHAR(160) NOT NULL,
+      cron_expr VARCHAR(64) NOT NULL,
+      prompt LONGTEXT,
+      target_channel_id VARCHAR(64) NOT NULL DEFAULT '',
+      target_bot_handle VARCHAR(64) NOT NULL DEFAULT 'argi',
+      webhook_url VARCHAR(512) NOT NULL DEFAULT '',
+      enabled TINYINT NOT NULL DEFAULT 1,
+      last_run_at VARCHAR(40) NOT NULL DEFAULT '',
+      next_run_at VARCHAR(40) NOT NULL DEFAULT '',
+      last_status VARCHAR(32) NOT NULL DEFAULT 'idle',
+      last_summary TEXT,
+      run_count INT NOT NULL DEFAULT 0,
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_jobs_tenant_en (tenant_id, enabled)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS notifications (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      user_id VARCHAR(128) NOT NULL DEFAULT '*',
+      kind VARCHAR(32) NOT NULL DEFAULT 'system',
+      title VARCHAR(255) NOT NULL,
+      body TEXT,
+      link VARCHAR(512) NOT NULL DEFAULT '',
+      read_flag TINYINT NOT NULL DEFAULT 0,
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_ntf_user (tenant_id, user_id, read_flag, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS kb_spaces (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      name VARCHAR(128) NOT NULL,
+      description VARCHAR(512) NOT NULL DEFAULT '',
+      source_type VARCHAR(32) NOT NULL DEFAULT 'local',
+      feishu_space_id VARCHAR(128) NOT NULL DEFAULT '',
+      feishu_node_token VARCHAR(128) NOT NULL DEFAULT '',
+      auto_sync TINYINT NOT NULL DEFAULT 0,
+      last_sync_at VARCHAR(40) NOT NULL DEFAULT '',
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_kb_spaces_tenant (tenant_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS kb_documents (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      space_id VARCHAR(64) NOT NULL,
+      title VARCHAR(255) NOT NULL,
+      content LONGTEXT,
+      summary TEXT,
+      source_type VARCHAR(32) NOT NULL DEFAULT 'local',
+      external_id VARCHAR(191) NOT NULL DEFAULT '',
+      external_url VARCHAR(512) NOT NULL DEFAULT '',
+      tags_json TEXT,
+      chunks_count INT NOT NULL DEFAULT 1,
+      status VARCHAR(24) NOT NULL DEFAULT 'active',
+      updated_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_kb_docs_space (space_id, updated_at),
+      KEY idx_kb_docs_tenant (tenant_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS mail_accounts (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      owner_id VARCHAR(128) NOT NULL DEFAULT 'owner',
+      label VARCHAR(128) NOT NULL,
+      email VARCHAR(191) NOT NULL,
+      imap_host VARCHAR(191) NOT NULL DEFAULT '',
+      imap_port INT NOT NULL DEFAULT 993,
+      smtp_host VARCHAR(191) NOT NULL DEFAULT '',
+      smtp_port INT NOT NULL DEFAULT 465,
+      username VARCHAR(191) NOT NULL DEFAULT '',
+      password TEXT,
+      use_ssl TINYINT NOT NULL DEFAULT 1,
+      enabled TINYINT NOT NULL DEFAULT 1,
+      last_sync_at VARCHAR(40) NOT NULL DEFAULT '',
+      last_error TEXT,
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_mail_acc_tenant (tenant_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS mail_messages (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      account_id VARCHAR(64) NOT NULL,
+      folder VARCHAR(64) NOT NULL DEFAULT 'INBOX',
+      message_uid VARCHAR(191) NOT NULL DEFAULT '',
+      from_addr VARCHAR(255) NOT NULL DEFAULT '',
+      to_addrs TEXT,
+      subject VARCHAR(255) NOT NULL DEFAULT '',
+      snippet TEXT,
+      body LONGTEXT,
+      ai_summary TEXT,
+      ai_draft_reply LONGTEXT,
+      status VARCHAR(32) NOT NULL DEFAULT 'unread',
+      approval_id VARCHAR(64) NOT NULL DEFAULT '',
+      received_at VARCHAR(40) NOT NULL,
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_mail_msg_acc (account_id, received_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS evolution_proposals (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      target_type VARCHAR(32) NOT NULL DEFAULT 'system_prompt',
+      target_name VARCHAR(128) NOT NULL DEFAULT '',
+      title VARCHAR(255) NOT NULL,
+      diagnosis TEXT,
+      current_content LONGTEXT,
+      proposed_content LONGTEXT,
+      sandbox_prompt TEXT,
+      baseline_output LONGTEXT,
+      candidate_output LONGTEXT,
+      score_baseline INT NOT NULL DEFAULT 0,
+      score_candidate INT NOT NULL DEFAULT 0,
+      status VARCHAR(32) NOT NULL DEFAULT 'draft',
+      published_snapshot LONGTEXT,
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      reviewed_by VARCHAR(128) NOT NULL DEFAULT '',
+      reviewed_at VARCHAR(40) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_evo_tenant_st (tenant_id, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
 
 ALL_TABLES: tuple[str, ...] = (
@@ -685,6 +1145,19 @@ ALL_TABLES: tuple[str, ...] = (
     "token_usage",
     "model_providers",
     "provider_models",
+    "invite_codes",
+    "sms_codes",
+    "sandbox_instances",
+    "im_bots",
+    "im_channels",
+    "im_messages",
+    "scheduled_jobs",
+    "notifications",
+    "kb_spaces",
+    "kb_documents",
+    "mail_accounts",
+    "mail_messages",
+    "evolution_proposals",
     "settings",
     "idem",
     "revoked_tokens",
@@ -694,6 +1167,7 @@ ALL_TABLES: tuple[str, ...] = (
 # 旧 SQLite/MySQL 库升级补列清单
 _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("users", "avatar_url", "VARCHAR(512) NOT NULL DEFAULT ''"),
+    ("users", "phone", "VARCHAR(32) NOT NULL DEFAULT ''"),
     ("sessions", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
     ("sessions", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
     ("sessions", "model_key", "VARCHAR(191) NOT NULL DEFAULT ''"),
@@ -753,7 +1227,7 @@ def _scope_tenant(tenant_id: str | None) -> str | None:
     return val
 
 
-class SqliteStore:
+class SqliteStore(PlatformStoreMixin):
     """统一多引擎持久化存储（自动识别 mysql:// 使用 PyMySQL 8.0+，否则回落 SQLite WAL）。"""
 
     def __init__(self, target: str | Path):
@@ -774,6 +1248,7 @@ class SqliteStore:
 
         self._init_schema()
         self._seed_defaults()
+        self._seed_platform_defaults()
 
     # ---------------- Connection & Dialect Primitives ----------------
     @contextmanager
@@ -1260,6 +1735,7 @@ class SqliteStore:
         avatar_color: str = "#7C3AED",
         avatar_url: str = "",
         email: str = "",
+        phone: str = "",
         status: str = "active",
         user_id: str | None = None,
     ) -> dict[str, Any]:
@@ -1270,8 +1746,8 @@ class SqliteStore:
             cur = self._exec(
                 conn,
                 "INSERT INTO users(id, username, tenant_id, role_id, password_hash, display_name, role_title, bio, "
-                "avatar_color, avatar_url, email, preferences_json, status, last_login_at, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "avatar_color, avatar_url, email, phone, preferences_json, status, last_login_at, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     uid,
                     uname,
@@ -1284,6 +1760,7 @@ class SqliteStore:
                     avatar_color.strip() or "#7C3AED",
                     (avatar_url or "").strip(),
                     email.strip(),
+                    phone.strip(),
                     json.dumps({}, ensure_ascii=False),
                     status,
                     "",
@@ -1300,7 +1777,7 @@ class SqliteStore:
         if not existing:
             return None
         real_id = existing["id"]
-        allowed = {"tenant_id", "role_id", "password_hash", "display_name", "role_title", "bio", "avatar_color", "avatar_url", "email", "status", "last_login_at"}
+        allowed = {"tenant_id", "role_id", "password_hash", "display_name", "role_title", "bio", "avatar_color", "avatar_url", "email", "phone", "status", "last_login_at"}
         cols: dict[str, Any] = {k: v for k, v in patch.items() if k in allowed and v is not None}
         if "preferences" in patch and isinstance(patch["preferences"], dict):
             cols["preferences_json"] = json.dumps({**existing.get("preferences", {}), **patch["preferences"]}, ensure_ascii=False)

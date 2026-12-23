@@ -109,8 +109,8 @@ export const FeaturesPolicySection: React.FC<{
       />
 
       <Card
-        title="10 项核心能力开关矩阵"
-        subtitle={`当前配置租户：${tenantName}（${targetTenant}）`}
+        title={`${catalog.length || 20} 项全链路能力开关矩阵`}
+        subtitle={`当前配置租户：${tenantName}（${targetTenant}） · 含核心工作台、P1 基础设施、二期 IM/定时、三期行业/进化`}
         right={
           <div className="flex items-center gap-2 flex-wrap">
             {me.is_super_admin && (

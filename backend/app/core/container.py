@@ -15,6 +15,9 @@ from app.adapters.skill_adapter import SkillAdapter
 from app.adapters.sqlite_memory import MemoryAdapter
 from app.core.cms_catalog import sync_community_catalog
 from app.core.config import Config
+from app.core.sandbox_b import EphemeralSandboxManager
+from app.core.scheduler import CronScheduler
+from app.core.storage import StorageService
 from app.core.model_catalog import (
     PROVIDER_PRESETS,
     infer_model_capabilities,
@@ -69,6 +72,12 @@ class Container:
         self.avatars_dir.mkdir(parents=True, exist_ok=True)
         self.cms_media_dir = (hermes_data.parent / "cms_media").resolve()
         self.cms_media_dir.mkdir(parents=True, exist_ok=True)
+        self.storage = StorageService(
+            self.store,
+            avatars_dir=self.avatars_dir,
+            cms_media_dir=self.cms_media_dir,
+        )
+        self.sandbox_b = EphemeralSandboxManager(self.store, self.files.root)
         self.hermes = HermesBridge(
             data_dir=hermes_data,
             endpoint=str(self.config.get("hermes.endpoint", "http://127.0.0.1:8642")),
@@ -89,6 +98,7 @@ class Container:
             default_timeout_s=int(self.config.get("executor.approval_timeout_s", 300) or 300),
         )
         self.runs = RunManager(self)
+        self.scheduler = CronScheduler(self)
         self._ensure_default_provider_seeded()
         self._ensure_community_catalog_seeded()
 
@@ -631,5 +641,6 @@ class Container:
         }
 
     def close(self) -> None:
+        self.scheduler.stop()
         self.runs.shutdown(wait=False)
         self.mcp.close_all()

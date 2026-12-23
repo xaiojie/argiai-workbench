@@ -5,15 +5,17 @@ import type { HealthSummary, Session } from './types/api';
 import { LoginView } from './components/LoginView';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { WorkspaceChat } from './components/WorkspaceChat';
+import { ImWorkspaceView } from './components/ImWorkspaceView';
 import { TasksView } from './components/TasksView';
 import { BrainView } from './components/BrainView';
+import { EnterpriseAppsView } from './components/EnterpriseAppsView';
 import { SettingsView } from './components/SettingsView';
 import { ProfileView, type ProfileSubTab } from './components/ProfileView';
 import { BrandMark } from './components/BrandMark';
 
 function readInitialTab(): NavTab {
   const t = new URLSearchParams(window.location.search).get('tab');
-  if (t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat' || t === 'profile') return t;
+  if (t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat' || t === 'profile' || t === 'im' || t === 'apps') return t;
   return 'chat';
 }
 
@@ -39,7 +41,9 @@ export const App: React.FC = () => {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSessionId, setActiveSessionId] = useState('');
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [focusedTaskId, setFocusedTaskId] = useState('');
+  const [initialChannelId] = useState(() => new URLSearchParams(window.location.search).get('channel') || '');
   const [initialAsk, setInitialAsk] = useState(() => {
     const q = new URLSearchParams(window.location.search).get('ask');
     return q ? q.trim() : '';
@@ -116,6 +120,15 @@ export const App: React.FC = () => {
     }
   };
 
+  const refreshUnreadNotifications = async () => {
+    try {
+      const res = await api.listNotifications(true);
+      setUnreadNotifications(res.unread || 0);
+    } catch {
+      // ignore
+    }
+  };
+
   const bootstrapAuthed = async (sub: string, fromFreshLogin = false) => {
     const params = new URLSearchParams(window.location.search);
     const nextPath = params.get('next') || '';
@@ -132,8 +145,9 @@ export const App: React.FC = () => {
       refreshHealth(),
       refreshSessions(true, requestedSession),
       refreshApprovalsCount(),
+      refreshUnreadNotifications(),
     ]);
-    if (requestedSession || params.has('ask') || params.has('next') || params.has('tab')) {
+    if (requestedSession || params.has('ask') || params.has('next') || params.has('tab') || params.has('channel')) {
       try {
         window.history.replaceState({}, '', window.location.pathname);
       } catch {
@@ -168,6 +182,7 @@ export const App: React.FC = () => {
     if (!subject) return;
     const timer = window.setInterval(() => {
       refreshHealth();
+      refreshUnreadNotifications();
     }, 15000);
     return () => window.clearInterval(timer);
   }, [subject]);
@@ -216,10 +231,12 @@ export const App: React.FC = () => {
   const hasPerm = (p: string) => permissions.length === 0 || permissions.includes('*') || permissions.includes(p);
   const readOnlyChat = !hasPerm('session.write');
 
-  const visibleTabs: NavTab[] = (['chat', 'tasks', 'brain', 'settings'] as NavTab[]).filter((t) => {
+  const visibleTabs: NavTab[] = (['chat', 'im', 'tasks', 'brain', 'apps', 'settings'] as NavTab[]).filter((t) => {
     if (t === 'chat') return isFeatOn('chat');
+    if (t === 'im') return isFeatOn('im_group_chat');
     if (t === 'tasks') return isFeatOn('tasks');
-    if (t === 'brain') return isFeatOn('memory') || isFeatOn('files');
+    if (t === 'brain') return isFeatOn('memory') || isFeatOn('files') || isFeatOn('knowledge_base');
+    if (t === 'apps') return isFeatOn('mail_butler') || isFeatOn('odoo_erp');
     if (t === 'settings') return isFeatOn('skills') || isFeatOn('mcp') || hasPerm('capability.manage');
     return true;
   });
@@ -263,6 +280,7 @@ export const App: React.FC = () => {
         onDeleteSession={handleDeleteSession}
         health={health}
         pendingApprovals={pendingApprovals}
+        unreadNotifications={unreadNotifications}
         subject={subject}
         displayName={displayName || subject}
         avatarColor={avatarColor}
@@ -310,10 +328,30 @@ export const App: React.FC = () => {
               onOpenSettings={() => setActiveTab('settings')}
             />
           )}
+          {activeTab === 'im' && isFeatOn('im_group_chat') && (
+            <ImWorkspaceView
+              initialChannelId={initialChannelId}
+              scheduledPushEnabled={isFeatOn('scheduled_push')}
+              onPromotedToTask={(tid) => {
+                setFocusedTaskId(tid);
+                setActiveTab('tasks');
+              }}
+              onNotificationsChanged={refreshUnreadNotifications}
+            />
+          )}
           {activeTab === 'tasks' && isFeatOn('tasks') && (
             <TasksView initialTaskId={focusedTaskId} onApprovalsChanged={refreshApprovalsCount} />
           )}
-          {activeTab === 'brain' && (isFeatOn('memory') || isFeatOn('files')) && <BrainView />}
+          {activeTab === 'brain' && (isFeatOn('memory') || isFeatOn('files') || isFeatOn('knowledge_base')) && (
+            <BrainView kbEnabled={isFeatOn('knowledge_base')} />
+          )}
+          {activeTab === 'apps' && (isFeatOn('mail_butler') || isFeatOn('odoo_erp')) && (
+            <EnterpriseAppsView
+              mailEnabled={isFeatOn('mail_butler')}
+              odooEnabled={isFeatOn('odoo_erp')}
+              onApprovalsChanged={refreshApprovalsCount}
+            />
+          )}
           {activeTab === 'settings' && <SettingsView onConfigChanged={refreshHealth} />}
           {activeTab === 'profile' && (
             <ProfileView

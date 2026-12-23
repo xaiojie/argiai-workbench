@@ -519,4 +519,124 @@ export const adminApi = {
     req<{ id: string; deleted: boolean }>(`/api/admin/models/${encodeURI(mid)}`, {
       method: 'DELETE',
     }),
+
+  // ==================== P1: 平台基础设施开关（注册/手机/邀请码/OSS-R2/方案 B 沙箱） ====================
+  getPlatformAuthConfig: () => req<{ config: any }>('/api/admin/platform/auth-config'),
+  savePlatformAuthConfig: (body: any) =>
+    req<{ config: any }>('/api/admin/platform/auth-config', { method: 'PUT', body: JSON.stringify(body) }),
+  listInviteCodes: (params?: { tenant_id?: string; status?: string }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/platform/invite-codes${qs(params || {})}`),
+  createInviteCode: (body: any) =>
+    req<{ item: any }>('/api/admin/platform/invite-codes', { method: 'POST', body: JSON.stringify(body) }),
+  updateInviteCode: (iid: string, status: 'active' | 'revoked') =>
+    req<{ item: any }>(`/api/admin/platform/invite-codes/${encodeURIComponent(iid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  deleteInviteCode: (iid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/platform/invite-codes/${encodeURIComponent(iid)}`, {
+      method: 'DELETE',
+    }),
+
+  getStorageConfig: () => req<{ config: any }>('/api/admin/platform/storage-config'),
+  saveStorageConfig: (body: any) =>
+    req<{ config: any }>('/api/admin/platform/storage-config', { method: 'PUT', body: JSON.stringify(body) }),
+  testStorageConnection: (body?: any) =>
+    req<any>('/api/admin/platform/storage-test', { method: 'POST', body: JSON.stringify(body || {}) }),
+
+  getSandboxConfig: () => req<{ config: any; runtime: any }>('/api/admin/platform/sandbox-config'),
+  saveSandboxConfig: (body: any) =>
+    req<{ config: any; runtime: any }>('/api/admin/platform/sandbox-config', { method: 'PUT', body: JSON.stringify(body) }),
+  listSandboxInstances: (params?: { tenant_id?: string; status?: string }) =>
+    req<{ items: any[]; total: number; runtime: any }>(`/api/admin/platform/sandbox-instances${qs(params || {})}`),
+  provisionSandboxInstance: (body: { tenant_id?: string; username: string }) =>
+    req<{ item: any }>('/api/admin/platform/sandbox-instances/provision', { method: 'POST', body: JSON.stringify(body) }),
+  stopSandboxInstance: (sid: string) =>
+    req<{ item: any }>(`/api/admin/platform/sandbox-instances/${encodeURIComponent(sid)}/stop`, { method: 'POST' }),
+  reapSandboxInstances: () =>
+    req<{ ok: boolean; reaped: number }>('/api/admin/platform/sandbox-instances/reap', { method: 'POST' }),
+
+  // ==================== 二期：IM 多机器人、群聊、定时推送与消息广播 ====================
+  listImBots: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/im/bots${qs({ tenant_id })}`),
+  createImBot: (body: any) => req<{ item: any }>('/api/im/bots', { method: 'POST', body: JSON.stringify(body) }),
+  updateImBot: (bid: string, body: any) =>
+    req<{ item: any }>(`/api/im/bots/${encodeURIComponent(bid)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteImBot: (bid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/im/bots/${encodeURIComponent(bid)}`, { method: 'DELETE' }),
+
+  listImChannels: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/im/channels${qs({ tenant_id })}`),
+  createImChannel: (body: any) => req<{ item: any }>('/api/im/channels', { method: 'POST', body: JSON.stringify(body) }),
+  deleteImChannel: (cid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/im/channels/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
+
+  listScheduledJobs: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/im/scheduled-jobs${qs({ tenant_id })}`),
+  createScheduledJob: (body: any) => req<{ item: any }>('/api/im/scheduled-jobs', { method: 'POST', body: JSON.stringify(body) }),
+  updateScheduledJob: (jid: string, body: any) =>
+    req<{ item: any }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteScheduledJob: (jid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}`, { method: 'DELETE' }),
+  runScheduledJobNow: (jid: string) =>
+    req<any>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}/run-now`, { method: 'POST' }),
+
+  broadcastNotification: (body: { title: string; body: string; kind?: string; link?: string; tenant_id?: string }) =>
+    req<{ item: any }>('/api/notifications/broadcast', { method: 'POST', body: JSON.stringify(body) }),
+
+  // ==================== 三期：知识库/飞书、邮件管家、Odoo ERP、进化实验室 ====================
+  getFeishuConfig: () => req<{ config: any }>('/api/kb/feishu-config'),
+  saveFeishuConfig: (body: any) => req<{ config: any }>('/api/kb/feishu-config', { method: 'PUT', body: JSON.stringify(body) }),
+  testFeishuConnection: (body?: any) => req<any>('/api/kb/feishu-test', { method: 'POST', body: JSON.stringify(body || {}) }),
+  listKbSpaces: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/kb/spaces${qs({ tenant_id })}`),
+  createKbSpace: (body: any) => req<{ item: any }>('/api/kb/spaces', { method: 'POST', body: JSON.stringify(body) }),
+  deleteKbSpace: (sid: string) => req<{ id: string; deleted: boolean }>(`/api/kb/spaces/${encodeURIComponent(sid)}`, { method: 'DELETE' }),
+  syncKbSpaceFeishu: (sid: string) => req<any>(`/api/kb/spaces/${encodeURIComponent(sid)}/sync-feishu`, { method: 'POST' }),
+  listKbDocuments: (params?: { space_id?: string; q?: string; tenant_id?: string }) =>
+    req<{ items: any[]; total: number }>(`/api/kb/documents${qs(params || {})}`),
+  saveKbDocument: (body: any) => req<{ item: any }>('/api/kb/documents', { method: 'POST', body: JSON.stringify(body) }),
+  deleteKbDocument: (did: string) => req<{ id: string; deleted: boolean }>(`/api/kb/documents/${encodeURIComponent(did)}`, { method: 'DELETE' }),
+
+  listMailAccounts: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/mail/accounts${qs({ tenant_id })}`),
+  createMailAccount: (body: any) => req<{ item: any }>('/api/mail/accounts', { method: 'POST', body: JSON.stringify(body) }),
+  deleteMailAccount: (aid: string) => req<{ id: string; deleted: boolean }>(`/api/mail/accounts/${encodeURIComponent(aid)}`, { method: 'DELETE' }),
+  testMailAccount: (aid: string) => req<any>(`/api/mail/accounts/${encodeURIComponent(aid)}/test`, { method: 'POST' }),
+  syncMailAccount: (aid: string) => req<any>(`/api/mail/accounts/${encodeURIComponent(aid)}/sync`, { method: 'POST' }),
+  listMailMessages: (params?: { account_id?: string; folder?: string; tenant_id?: string }) =>
+    req<{ items: any[]; total: number }>(`/api/mail/messages${qs(params || {})}`),
+  approveSendMail: (mid: string, decision: 'approve' | 'reject', note = '') =>
+    req<any>(`/api/mail/messages/${encodeURIComponent(mid)}/approve-send`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note }),
+    }),
+
+  getOdooConfig: () => req<{ config: any }>('/api/odoo/config'),
+  saveOdooConfig: (body: any) => req<{ config: any }>('/api/odoo/config', { method: 'PUT', body: JSON.stringify(body) }),
+  testOdooConnection: (body?: any) => req<any>('/api/odoo/test', { method: 'POST', body: JSON.stringify(body || {}) }),
+  queryOdoo: (body: { model: string; domain?: any[]; fields?: string[]; limit?: number }) =>
+    req<any>('/api/odoo/query', { method: 'POST', body: JSON.stringify(body) }),
+  listOdooWriteApprovals: () => req<{ items: any[]; total: number }>('/api/odoo/write-approvals'),
+  decideOdooWrite: (aprId: string, decision: 'approve' | 'reject', note = '') =>
+    req<any>(`/api/odoo/write-approve/${encodeURIComponent(aprId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note }),
+    }),
+
+  listEvolutionProposals: (params?: { status?: string; tenant_id?: string }) =>
+    req<{ items: any[]; total: number; guardrail: string }>(`/api/evolution/proposals${qs(params || {})}`),
+  createEvolutionProposal: (body: any) =>
+    req<{ item: any }>('/api/evolution/proposals', { method: 'POST', body: JSON.stringify(body) }),
+  runEvolutionRetrospective: (focus?: string) =>
+    req<{ item: any; analyzed_runs: number }>('/api/evolution/retrospective', {
+      method: 'POST',
+      body: JSON.stringify({ focus: focus || '' }),
+    }),
+  sandboxCompareProposal: (pid: string, sandbox_prompt?: string) =>
+    req<{ item: any }>(`/api/evolution/proposals/${encodeURIComponent(pid)}/sandbox-compare`, {
+      method: 'POST',
+      body: JSON.stringify({ sandbox_prompt: sandbox_prompt || '' }),
+    }),
+  publishEvolutionProposal: (pid: string) =>
+    req<{ item: any }>(`/api/evolution/proposals/${encodeURIComponent(pid)}/publish`, { method: 'POST' }),
+  rollbackEvolutionProposal: (pid: string) =>
+    req<{ item: any }>(`/api/evolution/proposals/${encodeURIComponent(pid)}/rollback`, { method: 'POST' }),
+  deleteEvolutionProposal: (pid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/evolution/proposals/${encodeURIComponent(pid)}`, { method: 'DELETE' }),
 };

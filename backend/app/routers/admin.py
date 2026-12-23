@@ -1859,11 +1859,17 @@ async def admin_upload_cms_media(
     if not ext:
         raise err("CONFIG_INVALID", "仅支持 PNG、JPG、WebP、GIF 格式图片")
     fname = f"cms_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}.{ext}"
-    ctn.cms_media_dir.mkdir(parents=True, exist_ok=True)
-    target = (ctn.cms_media_dir / fname).resolve()
-    target.write_bytes(raw)
-    url = f"/api/cms-media/{fname}"
-    return {"url": url, "filename": fname, "size": len(raw)}
+    media_map = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+    try:
+        saved = ctn.storage.upload_media(
+            category="cms_media",
+            filename=fname,
+            raw=raw,
+            content_type=media_map.get(ext, "application/octet-stream"),
+        )
+    except Exception as exc:
+        raise err("INTERNAL_ERROR", f"图片上传失败：{exc}")
+    return {"url": saved["url"], "filename": fname, "size": len(raw), "storage": saved.get("storage", "local")}
 
 
 # ==============================================================================

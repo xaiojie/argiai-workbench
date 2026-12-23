@@ -105,6 +105,47 @@ class OpenAICompatClient:
             "usage": data.get("usage") or {},
         }
 
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+        max_tokens: int | None = None,
+        temperature: float = 0.3,
+    ) -> dict[str, Any]:
+        """简明非流式补全调用，供群聊机器人、定时汇报、邮件管家与进化实验室使用。"""
+        if not self.base_url:
+            raise err("MODEL_UNAVAILABLE", "尚未配置模型接口地址（Base URL）")
+        mdl = model or self.default_model
+        body: dict[str, Any] = {
+            "model": mdl,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": False,
+        }
+        if max_tokens is not None:
+            body["max_tokens"] = int(max_tokens)
+        t0 = time.time()
+        try:
+            with self._client(self.timeout_s) as client:
+                resp = client.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers())
+            if resp.status_code >= 400:
+                raise err("MODEL_UNAVAILABLE", f"模型接口返回 HTTP {resp.status_code}：{resp.text[:200]}")
+            data = resp.json()
+        except ArgiError:
+            raise
+        except Exception as exc:
+            raise err("MODEL_UNAVAILABLE", f"模型调用失败：{type(exc).__name__}: {exc}") from exc
+        choice = (data.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        return {
+            "model": data.get("model") or mdl,
+            "content": msg.get("content") or "",
+            "reasoning": msg.get("reasoning_content") or "",
+            "ms": int((time.time() - t0) * 1000),
+            "usage": data.get("usage") or {},
+        }
+
     def stream_chat(
         self,
         messages: list[dict[str, Any]],

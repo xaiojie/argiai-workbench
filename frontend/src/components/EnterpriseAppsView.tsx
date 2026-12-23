@@ -1,0 +1,718 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  Database,
+  Loader2,
+  Mail,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { api } from '../lib/api';
+
+interface EnterpriseAppsViewProps {
+  mailEnabled: boolean;
+  odooEnabled: boolean;
+  onApprovalsChanged?: () => void;
+}
+
+export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
+  mailEnabled,
+  odooEnabled,
+  onApprovalsChanged,
+}) => {
+  const [subTab, setSubTab] = useState<'mail' | 'odoo'>(() => (mailEnabled ? 'mail' : 'odoo'));
+  const [notice, setNotice] = useState('');
+
+  // ---------------- Mail Butler ----------------
+  const [mailAccounts, setMailAccounts] = useState<any[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [folder, setFolder] = useState('');
+  const [mails, setMails] = useState<any[]>([]);
+  const [activeMail, setActiveMail] = useState<any | null>(null);
+  const [syncingMail, setSyncingMail] = useState(false);
+  const [assistingMail, setAssistingMail] = useState(false);
+  const [showCompose, setShowCompose] = useState(false);
+  const [draftTo, setDraftTo] = useState('');
+  const [draftSubject, setDraftSubject] = useState('');
+  const [draftBody, setDraftBody] = useState('');
+
+  // ---------------- Odoo ERP ----------------
+  const [odooCfg, setOdooCfg] = useState<any>(null);
+  const [odooModel, setOdooModel] = useState('res.partner');
+  const [odooDomain, setOdooDomain] = useState('[]');
+  const [odooFields, setOdooFields] = useState('id,name');
+  const [odooLimit, setOdooLimit] = useState(20);
+  const [odooRows, setOdooRows] = useState<any[] | null>(null);
+  const [queryingOdoo, setQueryingOdoo] = useState(false);
+
+  const [writeModel, setWriteModel] = useState('res.partner');
+  const [writeAction, setWriteAction] = useState<'create' | 'write'>('create');
+  const [writeIds, setWriteIds] = useState('');
+  const [writeValues, setWriteValues] = useState('{"name": "示例客户"}');
+  const [writeReason, setWriteReason] = useState('');
+  const [odooApprovals, setOdooApprovals] = useState<any[]>([]);
+
+  const loadMail = async (accId = selectedAccountId, fld = folder) => {
+    if (!mailEnabled) return;
+    try {
+      const [aRes, mRes] = await Promise.all([
+        api.listMailAccounts(),
+        api.listMailMessages(accId, fld),
+      ]);
+      const accs = aRes.items || [];
+      setMailAccounts(accs);
+      if (!accId && accs.length > 0) setSelectedAccountId(accs[0].id);
+      const list = mRes.items || [];
+      setMails(list);
+      if (activeMail) {
+        const refreshed = list.find((x: any) => x.id === activeMail.id);
+        if (refreshed) setActiveMail(refreshed);
+      } else if (list.length > 0) {
+        setActiveMail(list[0]);
+      }
+    } catch (err: any) {
+      setNotice(err?.message || '加载邮件数据失败');
+    }
+  };
+
+  const loadOdoo = async () => {
+    if (!odooEnabled) return;
+    try {
+      const [cRes, aRes] = await Promise.all([api.getOdooConfig(), api.listOdooWriteApprovals()]);
+      setOdooCfg(cRes.config || null);
+      const allowed = cRes.config?.allowed_models || [];
+      if (allowed.length > 0 && !allowed.includes(odooModel)) {
+        setOdooModel(allowed[0]);
+        setWriteModel(allowed[0]);
+      }
+      setOdooApprovals(aRes.items || []);
+    } catch (err: any) {
+      setNotice(err?.message || '加载 Odoo ERP 配置失败');
+    }
+  };
+
+  useEffect(() => {
+    if (subTab === 'mail') loadMail();
+    if (subTab === 'odoo') loadOdoo();
+  }, [subTab]);
+
+  useEffect(() => {
+    if (subTab === 'mail' && mailEnabled) loadMail(selectedAccountId, folder);
+  }, [selectedAccountId, folder]);
+
+  const handleSyncMail = async () => {
+    if (!selectedAccountId) {
+      setNotice('请先由管理员在后台绑定企业 IMAP/SMTP 邮箱账号');
+      return;
+    }
+    setSyncingMail(true);
+    try {
+      const res = await api.syncMailAccount(selectedAccountId, 20);
+      setNotice(`IMAP 同步完成，拉取 ${res.imported} 封新邮件`);
+      await loadMail(selectedAccountId, folder);
+    } catch (err: any) {
+      setNotice(err?.message || 'IMAP 同步失败');
+    } finally {
+      setSyncingMail(false);
+    }
+  };
+
+  const handleCreateDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const accId = selectedAccountId || mailAccounts[0]?.id;
+    if (!accId) {
+      setNotice('暂无已绑定邮箱账号，请先在后台添加邮箱账号');
+      return;
+    }
+    try {
+      const res = await api.createMailDraft({
+        account_id: accId,
+        to_addrs: draftTo.trim(),
+        subject: draftSubject.trim(),
+        body: draftBody.trim(),
+      });
+      setDraftTo('');
+      setDraftSubject('');
+      setDraftBody('');
+      setShowCompose(false);
+      setActiveMail(res.item);
+      setNotice('邮件草稿已保存，可点击 AI 优化或提交外发审批');
+      await loadMail(selectedAccountId, folder);
+    } catch (err: any) {
+      setNotice(err?.message || '创建草稿失败');
+    }
+  };
+
+  const handleAiAssist = async () => {
+    if (!activeMail) return;
+    setAssistingMail(true);
+    try {
+      const res = await api.aiAssistMail(activeMail.id);
+      setActiveMail(res.item);
+      setNotice('AI 已生成邮件要点摘要与专业回复草稿');
+      await loadMail(selectedAccountId, folder);
+    } catch (err: any) {
+      setNotice(err?.message || 'AI 辅助起草失败');
+    } finally {
+      setAssistingMail(false);
+    }
+  };
+
+  const handleRequestMailSend = async () => {
+    if (!activeMail) return;
+    try {
+      const res = await api.requestSendMail(activeMail.id);
+      setActiveMail(res.item);
+      setNotice(`已提交外发审批单 ${res.approval?.id}，请人工复核确认后执行 SMTP 外发`);
+      onApprovalsChanged?.();
+      await loadMail(selectedAccountId, folder);
+    } catch (err: any) {
+      setNotice(err?.message || '提交外发审批失败');
+    }
+  };
+
+  const handleApproveMailSend = async (decision: 'approve' | 'reject') => {
+    if (!activeMail) return;
+    try {
+      const res = await api.approveSendMail(activeMail.id, decision);
+      setActiveMail(res.item);
+      setNotice(decision === 'approve' ? '审批通过，邮件已外发完成' : '已拒绝该邮件外发');
+      onApprovalsChanged?.();
+      await loadMail(selectedAccountId, folder);
+    } catch (err: any) {
+      setNotice(err?.message || '审批执行失败');
+    }
+  };
+
+  const handleQueryOdoo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setQueryingOdoo(true);
+    try {
+      const domain = JSON.parse(odooDomain || '[]');
+      const fields = odooFields
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await api.queryOdoo({ model: odooModel, domain, fields, limit: odooLimit });
+      setOdooRows(res.records || []);
+      setNotice(`只读查询成功：${res.model} 返回 ${res.count} 条记录`);
+    } catch (err: any) {
+      setNotice(err?.message || 'Odoo 查询失败（请检查 JSON 过滤条件或后台 Odoo 连接配置）');
+    } finally {
+      setQueryingOdoo(false);
+    }
+  };
+
+  const handleOdooWriteRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const values = JSON.parse(writeValues || '{}');
+      const record_ids = writeIds
+        .split(',')
+        .map((x) => Number(x.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const res = await api.requestOdooWrite({
+        model: writeModel,
+        action: writeAction,
+        record_ids,
+        values,
+        reason: writeReason.trim(),
+      });
+      setWriteReason('');
+      setNotice(`已提交 Odoo 写回高危审批单 ${res.approval?.id}，人工批准后才会调用 JSON-RPC 写回`);
+      onApprovalsChanged?.();
+      await loadOdoo();
+    } catch (err: any) {
+      setNotice(err?.message || '提交写回审批失败（请检查 JSON 格式）');
+    }
+  };
+
+  const handleApproveOdoo = async (approvalId: string, decision: 'approve' | 'reject') => {
+    try {
+      await api.approveOdooWrite(approvalId, decision);
+      setNotice(decision === 'approve' ? `审批单 ${approvalId} 已批准并写回 Odoo` : `已拒绝写回单 ${approvalId}`);
+      onApprovalsChanged?.();
+      await loadOdoo();
+    } catch (err: any) {
+      setNotice(err?.message || 'Odoo 审批处理失败');
+    }
+  };
+
+  return (
+    <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
+      <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-3">
+          <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
+          <h2 className="text-sm font-semibold text-ink">企业应用</h2>
+          <div className="flex items-center bg-panel border border-line rounded-full p-0.5 text-xs">
+            {mailEnabled && (
+              <button
+                onClick={() => setSubTab('mail')}
+                className={`px-3.5 py-1 rounded-full transition cursor-pointer inline-flex items-center gap-1.5 ${
+                  subTab === 'mail' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" />
+                邮件管家
+              </button>
+            )}
+            {odooEnabled && (
+              <button
+                onClick={() => setSubTab('odoo')}
+                className={`px-3.5 py-1 rounded-full transition cursor-pointer inline-flex items-center gap-1.5 ${
+                  subTab === 'odoo' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Database className="w-3.5 h-3.5" />
+                Odoo ERP
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {notice && (
+        <div className="px-6 py-2 bg-brand-soft/60 border-b border-brand/15 flex items-center justify-between text-xs text-ink shrink-0">
+          <span>{notice}</span>
+          <button onClick={() => setNotice('')} className="text-muted hover:text-ink cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {subTab === 'mail' && mailEnabled && (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* Left Mail List */}
+          <aside className="w-80 border-r border-line bg-panel/40 flex flex-col shrink-0">
+            <div className="p-3 border-b border-line space-y-2">
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={selectedAccountId}
+                  onChange={(e) => setSelectedAccountId(e.target.value)}
+                  className="flex-1 px-2.5 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink"
+                >
+                  <option value="">全部邮箱账号</option>
+                  {mailAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({a.email})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={handleSyncMail}
+                  disabled={syncingMail}
+                  className="p-1.5 rounded-xl border border-line bg-surface text-muted hover:text-brand cursor-pointer"
+                  title="IMAP 拉取新邮件"
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncingMail ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  onClick={() => setShowCompose((v) => !v)}
+                  className="p-1.5 rounded-xl bg-accent text-surface cursor-pointer"
+                  title="写新邮件 / 草稿"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1 text-[11px]">
+                {[
+                  { id: '', label: '全部' },
+                  { id: 'INBOX', label: '收件箱' },
+                  { id: 'DRAFT', label: '草稿' },
+                  { id: 'SENT', label: '已发送' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setFolder(f.id)}
+                    className={`px-2.5 py-0.5 rounded-full cursor-pointer ${
+                      folder === f.id ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {showCompose && (
+              <form onSubmit={handleCreateDraft} className="p-3 border-b border-line bg-surface space-y-2">
+                <div className="text-xs font-semibold text-ink">起草新邮件</div>
+                <input
+                  value={draftTo}
+                  onChange={(e) => setDraftTo(e.target.value)}
+                  placeholder="收件人邮箱"
+                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                  required
+                />
+                <input
+                  value={draftSubject}
+                  onChange={(e) => setDraftSubject(e.target.value)}
+                  placeholder="邮件主题"
+                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                  required
+                />
+                <textarea
+                  rows={3}
+                  value={draftBody}
+                  onChange={(e) => setDraftBody(e.target.value)}
+                  placeholder="邮件正文..."
+                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                  required
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button type="button" onClick={() => setShowCompose(false)} className="px-2 py-1 text-xs text-muted cursor-pointer">
+                    取消
+                  </button>
+                  <button type="submit" className="px-3 py-1 rounded-full bg-accent text-surface text-xs cursor-pointer">
+                    保存草稿
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+              {mails.length === 0 ? (
+                <div className="py-10 text-center text-xs text-muted px-4">
+                  暂无邮件记录。点击右上角 + 起草邮件，或请管理员在后台绑定企业邮箱后同步收件。
+                </div>
+              ) : (
+                mails.map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setActiveMail(m)}
+                    className={`w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1 ${
+                      activeMail?.id === m.id
+                        ? 'bg-brand-soft/60 border-brand/30'
+                        : 'bg-surface border-line hover:border-brand/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-ink truncate">{m.subject || '(无主题)'}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] shrink-0 ${
+                          m.status === 'pending_approval'
+                            ? 'bg-amber-500/15 text-amber-600'
+                            : m.status === 'sent'
+                              ? 'bg-emerald-500/15 text-emerald-600'
+                              : m.status === 'rejected'
+                                ? 'bg-red-500/15 text-red-600'
+                                : 'bg-panel text-muted'
+                        }`}
+                      >
+                        {m.status === 'pending_approval'
+                          ? '待审批'
+                          : m.status === 'sent'
+                            ? '已外发'
+                            : m.status === 'rejected'
+                              ? '已拒绝'
+                              : m.folder}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-muted truncate">
+                      {m.from_addr || m.to_addrs}
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </aside>
+
+          {/* Right Mail Detail & AI Assist & Approval Gate */}
+          <section className="flex-1 overflow-y-auto p-5 md:p-7">
+            {!activeMail ? (
+              <div className="h-full flex items-center justify-center text-xs text-muted">
+                选择左侧邮件查看正文，使用 AI 摘要与草拟回复，外发前必须经人工安全审批门确认
+              </div>
+            ) : (
+              <div className="max-w-3xl mx-auto space-y-5">
+                <div className="space-y-1.5 pb-4 border-b border-line">
+                  <h3 className="text-base font-semibold text-ink">{activeMail.subject}</h3>
+                  <div className="text-xs text-muted flex flex-wrap gap-4">
+                    {activeMail.from_addr && <span>发件人：{activeMail.from_addr}</span>}
+                    {activeMail.to_addrs && <span>收件人：{activeMail.to_addrs}</span>}
+                    <span>时间：{activeMail.created_at}</span>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-panel border border-line text-sm text-ink whitespace-pre-wrap leading-relaxed">
+                  {activeMail.body || '(空正文)'}
+                </div>
+
+                {/* AI Summary & Draft */}
+                <div className="p-4 rounded-2xl bg-brand-soft/40 border border-brand/20 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-brand">
+                      <Sparkles className="w-4 h-4" />
+                      AI 邮件管家摘要与回复草稿
+                    </div>
+                    <button
+                      onClick={handleAiAssist}
+                      disabled={assistingMail}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+                    >
+                      {assistingMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      AI 一键摘要并草拟回复
+                    </button>
+                  </div>
+                  {activeMail.ai_summary && (
+                    <div className="text-xs text-ink bg-surface border border-line rounded-xl px-3 py-2">
+                      <b>要点摘要：</b>
+                      {activeMail.ai_summary}
+                    </div>
+                  )}
+                  {activeMail.ai_draft_reply && (
+                    <div className="text-xs text-ink bg-surface border border-line rounded-xl px-3 py-2.5 whitespace-pre-wrap leading-relaxed">
+                      {activeMail.ai_draft_reply}
+                    </div>
+                  )}
+                </div>
+
+                {/* Safety Gate Actions */}
+                {activeMail.status === 'pending_approval' ? (
+                  <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                      <ShieldAlert className="w-4 h-4" />
+                      外发邮件高危确认门（审批单 {activeMail.approval_id}）
+                    </div>
+                    <p className="text-xs text-ink">
+                      外发邮件属于不可撤回外部动作，请确认收件人 <b>{activeMail.to_addrs || activeMail.from_addr}</b> 与正文无误后再批准投递。
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => handleApproveMailSend('approve')}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        批准并外发
+                      </button>
+                      <button
+                        onClick={() => handleApproveMailSend('reject')}
+                        className="px-4 py-1.5 rounded-full border border-red-500/40 text-red-600 text-xs font-medium cursor-pointer"
+                      >
+                        拒绝外发
+                      </button>
+                    </div>
+                  </div>
+                ) : activeMail.status !== 'sent' ? (
+                  <div className="flex justify-end">
+                    <button
+                      onClick={handleRequestMailSend}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      提交外发审批（接入安全确认门）
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {subTab === 'odoo' && odooEnabled && (
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
+          <div className="max-w-5xl mx-auto space-y-5">
+            <div className="p-4 rounded-2xl bg-panel border border-line flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span className="font-semibold text-ink">Odoo ERP 集成状态：</span>
+                <span className="text-muted">
+                  {odooCfg?.url ? `${odooCfg.url} / DB: ${odooCfg.db}` : '未配置 Odoo 服务器地址（可由管理员在后台完成配置）'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(odooCfg?.allowed_models || []).map((m: string) => (
+                  <span key={m} className="px-2 py-0.5 rounded-full bg-surface border border-line font-mono text-[11px] text-brand">
+                    {m}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Readonly Query */}
+              <form onSubmit={handleQueryOdoo} className="p-5 rounded-2xl bg-panel border border-line space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                  <Search className="w-4 h-4 text-brand" />
+                  白名单安全只读查数（search_read）
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-muted mb-1">业务模型</label>
+                    <select
+                      value={odooModel}
+                      onChange={(e) => setOdooModel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
+                    >
+                      {(odooCfg?.allowed_models || ['res.partner', 'sale.order', 'product.product']).map((m: string) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-muted mb-1">返回上限</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={odooLimit}
+                      onChange={(e) => setOdooLimit(Number(e.target.value) || 20)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-muted mb-1">返回字段（逗号分隔）</label>
+                  <input
+                    value={odooFields}
+                    onChange={(e) => setOdooFields(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-muted mb-1">Domain 过滤条件（JSON 数组）</label>
+                  <input
+                    value={odooDomain}
+                    onChange={(e) => setOdooDomain(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={queryingOdoo}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+                >
+                  {queryingOdoo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  执行只读查询
+                </button>
+              </form>
+
+              {/* Writeback Request (Mandatory Approval Gate) */}
+              <form onSubmit={handleOdooWriteRequest} className="p-5 rounded-2xl bg-panel border border-line space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                  <ShieldAlert className="w-4 h-4" />
+                  业务写回申请（强制高危确认门，审批后才写回）
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={writeModel}
+                    onChange={(e) => setWriteModel(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
+                  >
+                    {(odooCfg?.allowed_models || ['res.partner', 'sale.order', 'product.product']).map((m: string) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={writeAction}
+                    onChange={(e) => setWriteAction(e.target.value as 'create' | 'write')}
+                    className="px-2.5 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink"
+                  >
+                    <option value="create">新增记录 (create)</option>
+                    <option value="write">更新记录 (write)</option>
+                  </select>
+                </div>
+                {writeAction === 'write' && (
+                  <input
+                    value={writeIds}
+                    onChange={(e) => setWriteIds(e.target.value)}
+                    placeholder="目标记录 ID（逗号分隔，如 12,15）"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
+                  />
+                )}
+                <textarea
+                  rows={2}
+                  value={writeValues}
+                  onChange={(e) => setWriteValues(e.target.value)}
+                  placeholder='写入字段 JSON，例如 {"name": "新客户"}'
+                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
+                  required
+                />
+                <input
+                  value={writeReason}
+                  onChange={(e) => setWriteReason(e.target.value)}
+                  placeholder="写回业务原因说明（审计留痕）"
+                  className="w-full px-2.5 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-600 text-white text-xs font-medium cursor-pointer"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  提交写回审批单
+                </button>
+              </form>
+            </div>
+
+            {odooRows && (
+              <div className="p-4 rounded-2xl bg-panel border border-line space-y-2 overflow-x-auto">
+                <div className="text-xs font-semibold text-ink">查询结果（{odooRows.length} 条）</div>
+                <pre className="text-[11px] font-mono text-ink whitespace-pre-wrap max-h-64 overflow-y-auto">
+                  {JSON.stringify(odooRows, null, 2)}
+                </pre>
+              </div>
+            )}
+
+            {/* Odoo Write Approvals List */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold text-ink">Odoo 写回审批单记录（{odooApprovals.length}）</div>
+              {odooApprovals.length === 0 ? (
+                <div className="py-8 text-center text-xs text-muted border border-dashed border-line rounded-2xl">
+                  暂无 Odoo 写回审批单
+                </div>
+              ) : (
+                odooApprovals.map((a) => (
+                  <div key={a.id} className="p-4 rounded-2xl bg-panel/60 border border-line flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-semibold text-ink">{a.title}</span>
+                        <span className="font-mono text-[11px] text-muted">{a.id}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] ${
+                            a.status === 'PENDING'
+                              ? 'bg-amber-500/15 text-amber-600'
+                              : a.status === 'APPROVED'
+                                ? 'bg-emerald-500/15 text-emerald-600'
+                                : 'bg-red-500/15 text-red-600'
+                          }`}
+                        >
+                          {a.status}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-muted">{a.reason}</div>
+                    </div>
+                    {a.status === 'PENDING' && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleApproveOdoo(a.id, 'approve')}
+                          className="px-3 py-1 rounded-full bg-emerald-600 text-white text-xs cursor-pointer"
+                        >
+                          批准并写回
+                        </button>
+                        <button
+                          onClick={() => handleApproveOdoo(a.id, 'reject')}
+                          className="px-3 py-1 rounded-full border border-red-500/40 text-red-600 text-xs cursor-pointer"
+                        >
+                          拒绝
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
