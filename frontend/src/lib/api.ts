@@ -305,10 +305,20 @@ export const api = {
     runner?: 'hermes' | 'direct',
     model_key?: string,
     approval_mode?: ApprovalMode,
+    kb_scope: 'all' | 'personal' | 'tenant' | 'site' | 'off' = 'all',
+    ref_route = '',
   ) =>
-    request<{ run_id: string; status: string; runner: string; model?: string; approval_mode?: ApprovalMode; session_id: string }>(
+    request<{
+      run_id: string;
+      status: string;
+      runner: string;
+      model?: string;
+      approval_mode?: ApprovalMode;
+      session_id: string;
+      kb_sources?: Array<{ id: string; title: string; scope: string; scope_label: string; route?: string; score?: number }>;
+    }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-      { method: 'POST', body: JSON.stringify({ prompt, file_refs, runner, model_key, approval_mode }) },
+      { method: 'POST', body: JSON.stringify({ prompt, file_refs, runner, model_key, approval_mode, kb_scope, ref_route }) },
     ),
   listAvailableModels: () => request<AvailableModelsCatalog>('/api/models/available'),
   promoteSessionToTask: (sessionId: string, title?: string, run_immediately = false) =>
@@ -522,17 +532,38 @@ export const api = {
       body: JSON.stringify({ ids: ids || [] }),
     }),
 
-  // Phase 3: Knowledge Base + Feishu Sync
-  listKbSpaces: () => request<{ items: any[]; total: number }>('/api/kb/spaces'),
-  createKbSpace: (body: { name: string; description?: string; source_type?: string; feishu_space_id?: string }) =>
+  // Phase 3: 3-Tier Knowledge Base (Site / Tenant / Personal) + Feishu Sync + RAG
+  listKbSpaces: (scope = '') =>
+    request<{ items: any[]; total: number; site_articles_count?: number; counts?: Record<string, number> }>(
+      `/api/kb/spaces${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`,
+    ),
+  createKbSpace: (body: { name: string; description?: string; scope?: 'personal' | 'tenant' | 'site'; source_type?: string; feishu_space_id?: string }) =>
     request<{ item: any }>('/api/kb/spaces', { method: 'POST', body: JSON.stringify(body) }),
-  listKbDocuments: (spaceId = '', q = '') => {
+  listKbDocuments: (spaceId = '', q = '', scope = '') => {
     const qs = new URLSearchParams();
     if (spaceId) qs.set('space_id', spaceId);
+    if (scope) qs.set('scope', scope);
     if (q) qs.set('q', q);
     const s = qs.toString();
     return request<{ items: any[]; total: number }>(`/api/kb/documents${s ? `?${s}` : ''}`);
   },
+  listSiteKbArticles: (module = '', q = '') => {
+    const qs = new URLSearchParams();
+    if (module) qs.set('module', module);
+    if (q) qs.set('q', q);
+    const s = qs.toString();
+    return request<{ items: any[]; total: number }>(`/api/kb/site-articles${s ? `?${s}` : ''}`);
+  },
+  saveCommunityToPersonalKb: (body: { content_id?: string; source_route?: string; space_id?: string }) =>
+    request<{ ok: boolean; item: any; space: any }>('/api/kb/save-from-community', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  retrieveKb: (body: { query: string; scope?: string; ref_route?: string; top_k?: number }) =>
+    request<{ items: any[]; total: number }>('/api/kb/retrieve', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   saveKbDocument: (body: { space_id: string; doc_id?: string; title: string; content: string; tags?: string[] }) =>
     request<{ item: any }>('/api/kb/documents', { method: 'POST', body: JSON.stringify(body) }),
   deleteKbDocument: (docId: string) =>

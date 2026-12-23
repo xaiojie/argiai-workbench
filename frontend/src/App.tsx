@@ -86,6 +86,10 @@ export const App: React.FC = () => {
     const q = new URLSearchParams(window.location.search).get('ask');
     return q ? q.trim() : '';
   });
+  const [initialRefRoute, setInitialRefRoute] = useState(() => {
+    const r = new URLSearchParams(window.location.search).get('ref_route');
+    return r ? r.trim() : '';
+  });
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -171,6 +175,7 @@ export const App: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const nextPath = params.get('next') || '';
     const requestedSession = params.get('session') || '';
+    const hasAskParam = Boolean((params.get('ask') || '').trim());
     if (fromFreshLogin && nextPath.startsWith('/') && !nextPath.startsWith('//') && !nextPath.startsWith('/workbench')) {
       window.location.href = nextPath;
       return;
@@ -178,14 +183,24 @@ export const App: React.FC = () => {
     setSessionExpired(false);
     setSubject(sub);
     setAuthChecked(true);
+    let preferredSid = requestedSession;
+    // 从阿吉社区文章带着 ?ask=... 跳转追问时，自动新建独立会话，避免混进旧对话
+    if (hasAskParam && !preferredSid) {
+      try {
+        const fresh = await api.createSession('新对话');
+        preferredSid = fresh.id;
+      } catch {
+        // fallback to latest session
+      }
+    }
     await Promise.all([
       refreshProfileIdentity(),
       refreshHealth(),
-      refreshSessions(true, requestedSession),
+      refreshSessions(true, preferredSid),
       refreshApprovalsCount(),
       refreshUnreadNotifications(),
     ]);
-    if (requestedSession || params.has('ask') || params.has('next') || params.has('tab') || params.has('channel')) {
+    if (requestedSession || params.has('ask') || params.has('ref_route') || params.has('next') || params.has('tab') || params.has('channel')) {
       try {
         window.history.replaceState({}, '', window.location.pathname);
       } catch {
@@ -357,7 +372,9 @@ export const App: React.FC = () => {
               readOnly={readOnlyChat}
               canAutoApprove={canAutoApprove}
               initialPrompt={initialAsk}
+              initialRefRoute={initialRefRoute}
               onConsumeInitialPrompt={() => setInitialAsk('')}
+              onConsumeInitialRefRoute={() => setInitialRefRoute('')}
               onSessionMutated={() => refreshSessions()}
               onApprovalsChanged={refreshApprovalsCount}
               onPromotedToTask={(tid) => {

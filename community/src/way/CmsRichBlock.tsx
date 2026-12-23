@@ -1,7 +1,7 @@
 import React from "react";
-import { ArrowUpRight, Bot, Sparkles } from "lucide-react";
+import { ArrowUpRight, BookmarkPlus, Bot, Check, Sparkles } from "lucide-react";
 import type { V2Module } from "../data/v2PageCatalog";
-import { fetchCmsContentByRoute, workbenchUrl, type PublicCmsItem } from "./workbenchBridge";
+import { fetchCmsContentByRoute, getAuthToken, saveArticleToPersonalKb, workbenchUrl, type PublicCmsItem } from "./workbenchBridge";
 import { toRenderableHtml } from "./cmsCatalog";
 
 /**
@@ -86,8 +86,35 @@ export function ArgiTryBanner({
   title: string;
 }) {
   const cfg = CTA_BY_MODULE[module] || CTA_BY_MODULE.community;
-  const primaryHref = workbenchUrl({ ask: cfg.askTemplate(title) });
+  const currentPath = typeof window !== "undefined" ? window.location.pathname : "";
+  const articleIdMatch = currentPath.match(/^\/article\/([^/]+)$/);
+  const primaryHref = workbenchUrl({ ask: cfg.askTemplate(title), refRoute: currentPath });
   const secondaryHref = cfg.secondaryTab ? workbenchUrl({ tab: cfg.secondaryTab }) : "";
+  const [savingKb, setSavingKb] = React.useState(false);
+  const [savedKb, setSavedKb] = React.useState(false);
+  const [kbMsg, setKbMsg] = React.useState("");
+
+  const handleSaveToKb = async () => {
+    if (!getAuthToken()) {
+      setKbMsg("请先登录 Argi 账号后再存入个人知识库");
+      return;
+    }
+    setSavingKb(true);
+    setKbMsg("");
+    try {
+      await saveArticleToPersonalKb(
+        articleIdMatch
+          ? { contentId: decodeURIComponent(articleIdMatch[1]) }
+          : { sourceRoute: currentPath },
+      );
+      setSavedKb(true);
+      setKbMsg("已存入「我的个人知识库」，在工作台对话时 AI 会自动优先召回");
+    } catch (err: any) {
+      setKbMsg(err?.message || "转存失败，请稍后重试");
+    } finally {
+      setSavingKb(false);
+    }
+  };
 
   return (
     <aside className="argi-try-banner" aria-label="ArgiAI 工作台联动">
@@ -98,6 +125,7 @@ export function ArgiTryBanner({
         </div>
         <h3>{cfg.heading}</h3>
         <p>{cfg.desc}</p>
+        {kbMsg ? <p style={{ marginTop: 6, color: savedKb ? "#059669" : "#d97706", fontWeight: 600 }}>{kbMsg}</p> : null}
       </div>
       <div className="argi-try-actions">
         <a href={primaryHref} className="argi-try-primary">
@@ -105,6 +133,16 @@ export function ArgiTryBanner({
           <span>{cfg.primaryLabel}</span>
           <ArrowUpRight size={14} />
         </a>
+        <button
+          type="button"
+          onClick={handleSaveToKb}
+          disabled={savingKb}
+          className="argi-try-secondary"
+          style={{ cursor: "pointer", gap: 6 }}
+        >
+          {savedKb ? <Check size={14} /> : <BookmarkPlus size={14} />}
+          <span>{savedKb ? "已存入个人知识库" : savingKb ? "转存中..." : "存入个人知识库"}</span>
+        </button>
         {secondaryHref && cfg.secondaryLabel ? (
           <a href={secondaryHref} className="argi-try-secondary">
             {cfg.secondaryLabel}

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -48,7 +49,9 @@ interface WorkspaceChatProps {
   readOnly?: boolean;
   canAutoApprove?: boolean;
   initialPrompt?: string;
+  initialRefRoute?: string;
   onConsumeInitialPrompt?: () => void;
+  onConsumeInitialRefRoute?: () => void;
   onSessionMutated: () => void;
   onApprovalsChanged: () => void;
   onPromotedToTask: (taskId: string) => void;
@@ -120,7 +123,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   readOnly = false,
   canAutoApprove = false,
   initialPrompt,
+  initialRefRoute,
   onConsumeInitialPrompt,
+  onConsumeInitialRefRoute,
   onSessionMutated,
   onApprovalsChanged,
   onPromotedToTask,
@@ -177,6 +182,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   });
   const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
   const approvalPickerRef = useRef<HTMLDivElement | null>(null);
+
+  // 3-tier Knowledge Base RAG retrieval scope (all | personal | tenant | site | off)
+  const [kbScope, setKbScope] = useState<'all' | 'personal' | 'tenant' | 'site' | 'off'>(() => {
+    const saved = localStorage.getItem('argiai_kb_scope');
+    return saved === 'personal' || saved === 'tenant' || saved === 'site' || saved === 'off' ? saved : 'all';
+  });
+  const [pendingRefRoute, setPendingRefRoute] = useState('');
 
   const stopStreamRef = useRef<(() => void) | null>(null);
   const latestSessionIdRef = useRef<string>(sessionId);
@@ -377,14 +389,18 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     };
   }, [sessionId]);
 
-  // Pre-fill composer when deep-linked from 阿吉社区 (`?ask=...`)
+  // Pre-fill composer when deep-linked from 阿吉社区 (`?ask=...&ref_route=...`)
   useEffect(() => {
     if (initialPrompt && sessionId) {
       setInput(initialPrompt);
+      if (initialRefRoute) {
+        setPendingRefRoute(initialRefRoute);
+        onConsumeInitialRefRoute?.();
+      }
       onConsumeInitialPrompt?.();
       window.setTimeout(() => textareaRef.current?.focus(), 80);
     }
-  }, [initialPrompt, sessionId]);
+  }, [initialPrompt, initialRefRoute, sessionId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -498,7 +514,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     setMessages((prev) => [...prev, tempUser]);
 
     try {
-      // 发送用户所选模型（默认沿用平台默认模型，选中其他模型时后端自动路由至对应供应商即时执行）
+      const refRouteToSend = pendingRefRoute;
+      if (pendingRefRoute) setPendingRefRoute('');
+      // 发送用户所选模型 + 三层知识库 RAG 召回范围（整站 + 团队 + 个人私有库）
       const started = await api.sendMessage(
         sessionId,
         prompt,
@@ -506,14 +524,27 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         undefined,
         activeModel?.id || selectedModelKey || undefined,
         effectiveApprovalMode,
+        kbScope,
+        refRouteToSend,
       );
+      const kbSources = Array.isArray(started.kb_sources) ? started.kb_sources : [];
+      const initialTools = kbSources.length
+        ? [
+            {
+              tool: `知识库召回（命中 ${kbSources.length} 条）`,
+              phase: 'done',
+              ok: true,
+              summary: kbSources.map((s) => `[${s.scope_label}] 《${s.title}》`).join(' · '),
+            },
+          ]
+        : [];
       const initialLive: LiveState = {
         runId: started.run_id,
         runner: started.runner,
         status: 'running',
         reasoning: '',
         content: '',
-        tools: [],
+        tools: initialTools,
         confirmations: [],
       };
       setLive(initialLive);
@@ -1336,6 +1367,37 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* 3-Tier Knowledge Base RAG Scope Toggle */}
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => {
+                      const order: Array<'all' | 'personal' | 'site' | 'off'> = ['all', 'personal', 'site', 'off'];
+                      const next = order[(order.indexOf(kbScope === 'tenant' ? 'all' : kbScope) + 1) % order.length];
+                      setKbScope(next);
+                      localStorage.setItem('argiai_kb_scope', next);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs border transition cursor-pointer disabled:opacity-50 shrink-0 ${
+                      kbScope === 'off'
+                        ? 'bg-panel border-line text-muted'
+                        : 'bg-brand-soft/60 border-brand/25 text-brand'
+                    }`}
+                    title="点击切换对话知识库召回范围：全库（整站+团队+个人）/ 仅个人库 / 仅整站库 / 关闭"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                    <span className="font-medium whitespace-nowrap">
+                      {kbScope === 'all'
+                        ? '全库召回'
+                        : kbScope === 'personal'
+                          ? '个人库'
+                          : kbScope === 'site'
+                            ? '整站库'
+                            : kbScope === 'tenant'
+                              ? '团队库'
+                              : '知识库关'}
+                    </span>
+                  </button>
 
                   {/* Approval Mode Selector Pill */}
                   <div className="relative" ref={approvalPickerRef}>

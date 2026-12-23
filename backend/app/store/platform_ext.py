@@ -142,19 +142,49 @@ class PlatformStoreMixin:
                     if self.dialect == "mysql":
                         cur.close()
 
-                # 默认知识库空间
+                # 整站公共知识库空间（全平台只读共享，超级管理员维护）
+                site_kb = self._fetchone(conn, "SELECT id FROM kb_spaces WHERE id=?", ("KB-site-public",))
+                if not site_kb:
+                    cur = self._exec(
+                        conn,
+                        "INSERT INTO kb_spaces(id, tenant_id, scope, owner_id, name, description, source_type, feishu_space_id, "
+                        "feishu_node_token, auto_sync, last_sync_at, created_by, created_at, updated_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            "KB-site-public",
+                            "*",
+                            "site",
+                            "",
+                            "整站公共知识库",
+                            "面向全站所有用户的平台知识、官方指南与公共文档；并与阿吉社区全站 282 篇已发布文章共同参与 AI 实时召回",
+                            "local",
+                            "",
+                            "",
+                            0,
+                            "",
+                            "system",
+                            now,
+                            now,
+                        ),
+                    )
+                    if self.dialect == "mysql":
+                        cur.close()
+
+                # 默认租户团队知识库空间
                 kb = self._fetchone(conn, "SELECT id FROM kb_spaces WHERE id=?", ("KB-default",))
                 if not kb:
                     cur = self._exec(
                         conn,
-                        "INSERT INTO kb_spaces(id, tenant_id, name, description, source_type, feishu_space_id, "
+                        "INSERT INTO kb_spaces(id, tenant_id, scope, owner_id, name, description, source_type, feishu_space_id, "
                         "feishu_node_token, auto_sync, last_sync_at, created_by, created_at, updated_at) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             "KB-default",
                             DEFAULT_TENANT_ID,
+                            "tenant",
+                            "",
                             "企业通用知识库",
-                            "沉淀产品手册、操作 SOP、飞书同步文档与项目复盘资料，供智能工作台与机器人实时检索引用",
+                            "沉淀团队产品手册、操作 SOP、飞书同步文档与项目复盘资料，供本租户成员与机器人实时检索引用",
                             "mixed",
                             "",
                             "",
@@ -824,20 +854,87 @@ class PlatformStoreMixin:
                 cur.close()
         return affected
 
-    # ---------------- Phase 3: Knowledge Base & Feishu Sync ----------------
-    def list_kb_spaces(self, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    # ---------------- Phase 3: 3-Tier Knowledge Base (Site / Tenant / Personal) & Feishu Sync ----------------
+    def ensure_personal_kb_space(self, *, tenant_id: str, owner_id: str) -> dict[str, Any]:
+        """确保每个登录用户自动拥有独立的个人私有知识库空间（严格按 owner_id 隔离）。"""
+        owner = (owner_id or "owner").strip()
+        tid = tenant_id or DEFAULT_TENANT_ID
+        with self._conn() as conn:
+            r = self._fetchone(
+                conn,
+                "SELECT id FROM kb_spaces WHERE scope='personal' AND tenant_id=? AND owner_id=? ORDER BY created_at ASC LIMIT 1",
+                (tid, owner),
+            )
+        if r:
+            sp = self.get_kb_space(r["id"])
+            if sp:
+                return sp
+        return self.create_kb_space(
+            tenant_id=tid,
+            scope="personal",
+            owner_id=owner,
+            name="我的个人知识库",
+            description="仅本人可见的私密资料库：支持笔记编写、文档上传与从阿吉社区一键收藏转存，对话时由 AI 优先召回",
+            source_type="local",
+            created_by=owner,
+        )
+
+    def list_kb_spaces(
+        self,
+        *,
+        tenant_id: str | None = None,
+        scope: str = "",
+        owner_id: str = "",
+        include_all_personal: bool = False,
+    ) -> list[dict[str, Any]]:
         sc = _scope(tenant_id)
+        req_scope = (scope or "").strip().lower()
         sql = "SELECT * FROM kb_spaces WHERE 1=1"
         args: list[Any] = []
-        if sc:
-            sql += " AND tenant_id=?"
-            args.append(sc)
-        sql += " ORDER BY created_at DESC"
+        if req_scope == "site":
+            sql += " AND scope='site'"
+        elif req_scope == "tenant":
+            sql += " AND scope='tenant'"
+            if sc:
+                sql += " AND tenant_id=?"
+                args.append(sc)
+        elif req_scope == "personal":
+            sql += " AND scope='personal'"
+            if sc:
+                sql += " AND tenant_id=?"
+                args.append(sc)
+            if not include_all_personal:
+                sql += " AND owner_id=?"
+                args.append((owner_id or "").strip())
+        else:
+            # 综合视角：整站公共 + 本租户团队 + （本人个人 或 超级管理员全量个人）
+            if include_all_personal and not sc:
+                pass
+            elif include_all_personal and sc:
+                sql += " AND (scope='site' OR tenant_id=?)"
+                args.append(sc)
+            else:
+                clauses = ["scope='site'"]
+                if sc:
+                    clauses.append("(scope='tenant' AND tenant_id=?)")
+                    args.append(sc)
+                    if owner_id:
+                        clauses.append("(scope='personal' AND tenant_id=? AND owner_id=?)")
+                        args.extend([sc, owner_id.strip()])
+                else:
+                    clauses.append("scope='tenant'")
+                    if owner_id:
+                        clauses.append("(scope='personal' AND owner_id=?)")
+                        args.append(owner_id.strip())
+                sql += " AND (" + " OR ".join(clauses) + ")"
+        sql += " ORDER BY CASE scope WHEN 'personal' THEN 0 WHEN 'tenant' THEN 1 WHEN 'site' THEN 2 ELSE 3 END, created_at ASC"
         with self._conn() as conn:
             rows = self._fetchall(conn, sql, args)
             out = []
             for r in rows:
                 d = dict(r)
+                d["scope"] = d.get("scope") or "tenant"
+                d["owner_id"] = d.get("owner_id") or ""
                 d["auto_sync"] = bool(d.get("auto_sync"))
                 cnt_row = self._fetchone(conn, "SELECT COUNT(*) AS c FROM kb_documents WHERE space_id=?", (d["id"],))
                 d["doc_count"] = int((cnt_row or {}).get("c") or 0)
@@ -850,6 +947,8 @@ class PlatformStoreMixin:
             if not r:
                 return None
             d = dict(r)
+            d["scope"] = d.get("scope") or "tenant"
+            d["owner_id"] = d.get("owner_id") or ""
             d["auto_sync"] = bool(d.get("auto_sync"))
             cnt_row = self._fetchone(conn, "SELECT COUNT(*) AS c FROM kb_documents WHERE space_id=?", (d["id"],))
             d["doc_count"] = int((cnt_row or {}).get("c") or 0)
@@ -859,6 +958,8 @@ class PlatformStoreMixin:
         self,
         *,
         tenant_id: str = DEFAULT_TENANT_ID,
+        scope: str = "tenant",
+        owner_id: str = "",
         name: str,
         description: str = "",
         source_type: str = "local",
@@ -869,12 +970,15 @@ class PlatformStoreMixin:
     ) -> dict[str, Any]:
         sid = f"KB-{uuid.uuid4().hex[:8]}"
         now = _utcnow()
+        clean_scope = scope if scope in ("site", "tenant", "personal") else "tenant"
+        clean_tid = "*" if clean_scope == "site" else (tenant_id or DEFAULT_TENANT_ID)
+        clean_owner = (owner_id or created_by).strip() if clean_scope == "personal" else ""
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO kb_spaces(id, tenant_id, name, description, source_type, feishu_space_id, feishu_node_token, "
-                "auto_sync, last_sync_at, created_by, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                (sid, tenant_id, name.strip(), description.strip(), source_type, feishu_space_id.strip(), feishu_node_token.strip(), 1 if auto_sync else 0, "", created_by, now, now),
+                "INSERT INTO kb_spaces(id, tenant_id, scope, owner_id, name, description, source_type, feishu_space_id, feishu_node_token, "
+                "auto_sync, last_sync_at, created_by, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (sid, clean_tid, clean_scope, clean_owner, name.strip(), description.strip(), source_type, feishu_space_id.strip(), feishu_node_token.strip(), 1 if auto_sync else 0, "", created_by, now, now),
             )
             if self.dialect == "mysql":
                 cur.close()
@@ -911,22 +1015,67 @@ class PlatformStoreMixin:
         if not r:
             return None
         d = dict(r)
+        d["scope"] = d.get("scope") or "tenant"
+        d["owner_id"] = d.get("owner_id") or ""
         try:
             d["tags"] = json.loads(d.pop("tags_json", "[]") or "[]")
         except Exception:
             d["tags"] = []
         return d
 
-    def list_kb_documents(self, *, tenant_id: str | None = None, space_id: str = "", q: str = "", limit: int = 100) -> list[dict[str, Any]]:
+    def list_kb_documents(
+        self,
+        *,
+        tenant_id: str | None = None,
+        space_id: str = "",
+        scope: str = "",
+        owner_id: str = "",
+        q: str = "",
+        include_all_personal: bool = False,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
         sc = _scope(tenant_id)
+        req_scope = (scope or "").strip().lower()
         sql = "SELECT * FROM kb_documents WHERE 1=1"
         args: list[Any] = []
-        if sc:
-            sql += " AND tenant_id=?"
-            args.append(sc)
         if space_id:
             sql += " AND space_id=?"
             args.append(space_id)
+        if req_scope == "site":
+            sql += " AND scope='site'"
+        elif req_scope == "tenant":
+            sql += " AND scope='tenant'"
+            if sc:
+                sql += " AND tenant_id=?"
+                args.append(sc)
+        elif req_scope == "personal":
+            sql += " AND scope='personal'"
+            if sc:
+                sql += " AND tenant_id=?"
+                args.append(sc)
+            if not include_all_personal:
+                sql += " AND owner_id=?"
+                args.append((owner_id or "").strip())
+        else:
+            if include_all_personal and not sc:
+                pass
+            elif include_all_personal and sc:
+                sql += " AND (scope='site' OR tenant_id=?)"
+                args.append(sc)
+            else:
+                clauses = ["scope='site'"]
+                if sc:
+                    clauses.append("(scope='tenant' AND tenant_id=?)")
+                    args.append(sc)
+                    if owner_id:
+                        clauses.append("(scope='personal' AND tenant_id=? AND owner_id=?)")
+                        args.extend([sc, owner_id.strip()])
+                else:
+                    clauses.append("scope='tenant'")
+                    if owner_id:
+                        clauses.append("(scope='personal' AND owner_id=?)")
+                        args.append(owner_id.strip())
+                sql += " AND (" + " OR ".join(clauses) + ")"
         if q.strip():
             sql += " AND (title LIKE ? OR summary LIKE ? OR content LIKE ? OR tags_json LIKE ?)"
             pat = f"%{q.strip()}%"
@@ -956,8 +1105,14 @@ class PlatformStoreMixin:
         tags: list[str] | None = None,
         updated_by: str = "owner",
         doc_id: str = "",
+        scope: str = "",
+        owner_id: str = "",
     ) -> dict[str, Any]:
         now = _utcnow()
+        sp = self.get_kb_space(space_id)
+        eff_scope = scope or (sp.get("scope") if sp else "tenant") or "tenant"
+        eff_owner = owner_id if owner_id else ((sp.get("owner_id") if sp else "") or (updated_by if eff_scope == "personal" else ""))
+        eff_tid = "*" if eff_scope == "site" else (tenant_id or (sp.get("tenant_id") if sp else DEFAULT_TENANT_ID))
         chunks_cnt = max(1, (len(content) + 499) // 500)
         auto_sum = summary.strip() or content.strip().replace("\n", " ")[:180]
         existing = None
@@ -979,10 +1134,10 @@ class PlatformStoreMixin:
                 did = doc_id or f"DOC-{uuid.uuid4().hex[:10]}"
                 cur = self._exec(
                     conn,
-                    "INSERT INTO kb_documents(id, tenant_id, space_id, title, content, summary, source_type, external_id, "
+                    "INSERT INTO kb_documents(id, tenant_id, space_id, scope, owner_id, title, content, summary, source_type, external_id, "
                     "external_url, tags_json, chunks_count, status, updated_by, created_at, updated_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (did, tenant_id, space_id, title.strip(), content, auto_sum, source_type, external_id.strip(), external_url.strip(), json.dumps(tags or [], ensure_ascii=False), chunks_cnt, "active", updated_by, now, now),
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (did, eff_tid, space_id, eff_scope, eff_owner, title.strip(), content, auto_sum, source_type, external_id.strip(), external_url.strip(), json.dumps(tags or [], ensure_ascii=False), chunks_cnt, "active", updated_by, now, now),
                 )
             if self.dialect == "mysql":
                 cur.close()

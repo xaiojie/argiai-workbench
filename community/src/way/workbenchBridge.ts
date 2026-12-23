@@ -411,10 +411,11 @@ export async function removeBackendEnrollment(route: string): Promise<void> {
   });
 }
 
-export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string; channel?: string }): string {
+export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string; channel?: string; refRoute?: string }): string {
   const params = new URLSearchParams();
   if (opts?.sessionId) params.set("session", opts.sessionId);
   if (opts?.ask) params.set("ask", opts.ask);
+  if (opts?.refRoute) params.set("ref_route", opts.refRoute);
   if (opts?.next) params.set("next", opts.next);
   if (opts?.tab) params.set("tab", opts.tab);
   if (opts?.channel) params.set("channel", opts.channel);
@@ -422,8 +423,15 @@ export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: s
   return qs ? `/workbench/?${qs}` : "/workbench/";
 }
 
-export function openWorkbench(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string; channel?: string }): void {
+export function openWorkbench(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string; channel?: string; refRoute?: string }): void {
   window.location.href = workbenchUrl(opts);
+}
+
+export async function saveArticleToPersonalKb(opts: { contentId?: string; sourceRoute?: string }): Promise<{ ok: boolean; item: any; space: any }> {
+  return apiJson("/api/kb/save-from-community", {
+    method: "POST",
+    body: JSON.stringify({ content_id: opts.contentId || "", source_route: opts.sourceRoute || "" }),
+  });
 }
 
 // ---------------- Phase 2: Live IM & Unified Notifications Bridge ----------------
@@ -518,7 +526,7 @@ export async function startCommunityChat(
   const contextualPrompt = `[用户在阿吉社区「${ctxLabel}」页面（${currentPath}）提问]\n${question}`;
   const sent = await apiJson<{ run_id: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: "POST",
-    body: JSON.stringify({ prompt: contextualPrompt, file_refs: [] }),
+    body: JSON.stringify({ prompt: contextualPrompt, file_refs: [], kb_scope: "all", ref_route: currentPath }),
   });
   const runId = sent.run_id;
   const ctrl = new AbortController();

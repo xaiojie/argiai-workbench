@@ -48,12 +48,17 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
   const [editingMemId, setEditingMemId] = useState('');
   const [editingMemText, setEditingMemText] = useState('');
 
-  // Knowledge Base state
+  // 3-Tier Knowledge Base state (personal | tenant | site)
+  const [kbScopeTab, setKbScopeTab] = useState<'personal' | 'tenant' | 'site'>('personal');
   const [kbSpaces, setKbSpaces] = useState<any[]>([]);
+  const [siteArticlesCount, setSiteArticlesCount] = useState(0);
   const [activeSpaceId, setActiveSpaceId] = useState('');
   const [kbDocs, setKbDocs] = useState<any[]>([]);
+  const [siteArticles, setSiteArticles] = useState<any[]>([]);
+  const [siteModule, setSiteModule] = useState('');
+  const [activeSiteArticle, setActiveSiteArticle] = useState<any | null>(null);
   const [kbQuery, setKbQuery] = useState('');
-  const [activeDoc, setActiveDoc] = useState<{ id?: string; title: string; content: string; tags: string; dirty: boolean } | null>(null);
+  const [activeDoc, setActiveDoc] = useState<{ id?: string; title: string; content: string; tags: string; dirty: boolean; readonly?: boolean } | null>(null);
   const [syncingFeishu, setSyncingFeishu] = useState(false);
   const kbUploadRef = useRef<HTMLInputElement | null>(null);
 
@@ -79,15 +84,33 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
     }
   };
 
-  const loadKb = async (spaceId = activeSpaceId, q = kbQuery) => {
+  const loadKb = async (scopeTab = kbScopeTab, spaceId = activeSpaceId, q = kbQuery, mod = siteModule) => {
     try {
       const sRes = await api.listKbSpaces();
-      const spaces = sRes.items || [];
-      setKbSpaces(spaces);
-      const targetSpace = spaceId || spaces[0]?.id || '';
-      if (targetSpace && targetSpace !== activeSpaceId) setActiveSpaceId(targetSpace);
-      const dRes = await api.listKbDocuments(targetSpace, q);
-      setKbDocs(dRes.items || []);
+      const allSpaces = sRes.items || [];
+      setKbSpaces(allSpaces);
+      setSiteArticlesCount(Number(sRes.site_articles_count || 0));
+
+      const scopedSpaces = allSpaces.filter((s: any) => (s.scope || 'tenant') === scopeTab);
+      const targetSpace =
+        spaceId && scopedSpaces.some((s: any) => s.id === spaceId)
+          ? spaceId
+          : scopedSpaces[0]?.id || '';
+      setActiveSpaceId(targetSpace);
+
+      if (scopeTab === 'site') {
+        const [dRes, aRes] = await Promise.all([
+          targetSpace ? api.listKbDocuments(targetSpace, q, 'site') : Promise.resolve({ items: [] }),
+          api.listSiteKbArticles(mod, q),
+        ]);
+        setKbDocs(dRes.items || []);
+        setSiteArticles(aRes.items || []);
+      } else {
+        const dRes = targetSpace
+          ? await api.listKbDocuments(targetSpace, q, scopeTab)
+          : { items: [] };
+        setKbDocs(dRes.items || []);
+      }
     } catch (err: any) {
       setNotice(err?.message || '读取知识库失败');
     }
@@ -99,8 +122,8 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
 
   useEffect(() => {
     if (subTab === 'memory') loadMemories();
-    if (subTab === 'kb' && kbEnabled) loadKb();
-  }, [subTab, memFilter]);
+    if (subTab === 'kb' && kbEnabled) loadKb(kbScopeTab, '', kbQuery, siteModule);
+  }, [subTab, memFilter, kbScopeTab, siteModule]);
 
   const openFile = async (path: string) => {
     try {
@@ -219,14 +242,15 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
   };
 
   const handleCreateKbSpace = async () => {
-    const name = window.prompt('请输入新建知识库空间名称（例如：产品与客户SOP）：');
+    const scopeLabel = kbScopeTab === 'personal' ? '个人私有' : kbScopeTab === 'site' ? '整站公共' : '租户团队';
+    const name = window.prompt(`请输入新建${scopeLabel}知识库空间名称（例如：我的读书笔记 / 客户SOP）：`);
     if (!name || !name.trim()) return;
     try {
-      const res = await api.createKbSpace({ name: name.trim(), source_type: 'local' });
+      const res = await api.createKbSpace({ name: name.trim(), scope: kbScopeTab, source_type: 'local' });
       const sid = res.item?.id || '';
       setActiveSpaceId(sid);
-      await loadKb(sid, '');
-      setNotice(`已创建知识库空间「${name.trim()}」`);
+      await loadKb(kbScopeTab, sid, '');
+      setNotice(`已创建${scopeLabel}知识库空间「${name.trim()}」`);
     } catch (err: any) {
       setNotice(err?.message || '新建知识库失败');
     }
@@ -237,7 +261,8 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
       setNotice('请填写文档标题');
       return;
     }
-    const sid = activeSpaceId || kbSpaces[0]?.id;
+    const scopedSpaces = kbSpaces.filter((s: any) => (s.scope || 'tenant') === kbScopeTab);
+    const sid = activeSpaceId || scopedSpaces[0]?.id;
     if (!sid) {
       setNotice('请先选择一个知识库空间');
       return;
@@ -263,7 +288,7 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
         dirty: false,
       });
       setNotice(isEdit ? `已更新知识库文档「${res.item.title}」` : `已入库新文档「${res.item.title}」`);
-      await loadKb(sid, kbQuery);
+      await loadKb(kbScopeTab, sid, kbQuery);
     } catch (err: any) {
       setNotice(err?.message || '保存文档失败');
     }
@@ -273,7 +298,8 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    const sid = activeSpaceId || kbSpaces[0]?.id;
+    const scopedSpaces = kbSpaces.filter((s: any) => (s.scope || 'tenant') === kbScopeTab);
+    const sid = activeSpaceId || scopedSpaces[0]?.id;
     if (!sid) {
       setNotice('请先选择知识库空间');
       return;
@@ -281,7 +307,7 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
     try {
       const res = await api.uploadKbDocument(sid, f);
       setNotice(`已导入文档「${res.item?.title || f.name}」至知识库`);
-      await loadKb(sid, kbQuery);
+      await loadKb(kbScopeTab, sid, kbQuery);
       if (res.item) {
         setActiveDoc({
           id: res.item.id,
@@ -297,17 +323,27 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
   };
 
   const handleSyncFeishu = async () => {
-    const sid = activeSpaceId || kbSpaces[0]?.id;
+    const scopedSpaces = kbSpaces.filter((s: any) => (s.scope || 'tenant') === kbScopeTab);
+    const sid = activeSpaceId || scopedSpaces[0]?.id;
     if (!sid) return;
     setSyncingFeishu(true);
     try {
       const res = await api.syncFeishuKb(sid);
       setNotice(`飞书知识库同步完成（共同步 ${res.synced || 0} 篇文档）`);
-      await loadKb(sid, kbQuery);
+      await loadKb(kbScopeTab, sid, kbQuery);
     } catch (err: any) {
       setNotice(err?.message || '飞书同步失败（请先在后台绑定飞书 App 凭证与 Space ID）');
     } finally {
       setSyncingFeishu(false);
+    }
+  };
+
+  const handleSaveSiteArticleToPersonal = async (art: any) => {
+    try {
+      await api.saveCommunityToPersonalKb({ content_id: art.id });
+      setNotice(`已将《${art.title}》转存至「我的个人知识库」，可随时二次批注并在对话中优先召回`);
+    } catch (err: any) {
+      setNotice(err?.message || '转存到个人知识库失败');
     }
   };
 
@@ -725,179 +761,339 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
           </div>
         </div>
       ) : (
-        /* Enterprise Knowledge Base + Feishu Sync */
-        <div className="flex-1 flex min-h-0 overflow-hidden">
-          <div className="w-full md:w-80 border-r border-line flex flex-col bg-panel/40 shrink-0">
-            <div className="p-3 border-b border-line space-y-2">
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={activeSpaceId}
-                  onChange={(e) => {
-                    setActiveSpaceId(e.target.value);
-                    loadKb(e.target.value, kbQuery);
+        /* 3-Tier Knowledge Base: Personal / Tenant Team / Site-Wide (incl. 282 Community Articles) */
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* 3-Tier Scope Bar */}
+          <div className="px-4 py-2.5 border-b border-line bg-panel/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 text-xs">
+              {[
+                { id: 'personal' as const, label: '个人知识库（私有）' },
+                { id: 'tenant' as const, label: '团队知识库（共享）' },
+                { id: 'site' as const, label: `整站知识库（含 ${siteArticlesCount || 282} 篇）` },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => {
+                    setKbScopeTab(t.id);
+                    setActiveDoc(null);
+                    setActiveSiteArticle(null);
                   }}
-                  className="flex-1 px-2.5 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink"
+                  className={`px-3 py-1 rounded-full border transition cursor-pointer ${
+                    kbScopeTab === t.id
+                      ? 'bg-brand-soft text-brand border-brand/30 font-semibold'
+                      : 'bg-surface border-line text-muted hover:text-ink'
+                  }`}
                 >
-                  {kbSpaces.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={handleCreateKbSpace}
-                  className="p-1.5 rounded-xl border border-line bg-surface text-muted hover:text-brand cursor-pointer"
-                  title="新建知识库空间"
-                >
-                  <FolderPlus className="w-4 h-4" />
+                  {t.label}
                 </button>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input ref={kbUploadRef} type="file" accept=".md,.txt,.json,.csv,.html,.xml" className="hidden" onChange={handleUploadKbDoc} />
-                <button
-                  onClick={() => setActiveDoc({ title: '', content: '', tags: '', dirty: true })}
-                  className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  新建文档
-                </button>
-                <button
-                  onClick={() => kbUploadRef.current?.click()}
-                  className="px-2.5 py-1.5 rounded-full border border-line bg-surface text-xs text-ink hover:border-brand/40 cursor-pointer inline-flex items-center gap-1"
-                  title="导入本地文本/Markdown文件"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  导入
-                </button>
-                <button
-                  onClick={handleSyncFeishu}
-                  disabled={syncingFeishu}
-                  className="px-2.5 py-1.5 rounded-full border border-line bg-surface text-xs text-brand hover:border-brand/40 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
-                  title="同步飞书开放平台知识库/云文档"
-                >
-                  <CloudDownload className="w-3.5 h-3.5" />
-                  飞书
-                </button>
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  loadKb(activeSpaceId, kbQuery);
-                }}
-                className="relative"
-              >
-                <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  value={kbQuery}
-                  onChange={(e) => setKbQuery(e.target.value)}
-                  placeholder="全文检索知识库资料..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-surface border border-line rounded-full text-ink focus:outline-none focus:border-brand"
-                />
-              </form>
+              ))}
             </div>
-
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {kbDocs.length === 0 ? (
-                <div className="py-10 text-center text-xs text-muted px-4">
-                  当前知识库暂无文档，点击「新建文档」「导入」或「飞书」同步企业资料
-                </div>
-              ) : (
-                kbDocs.map((d) => (
-                  <div
-                    key={d.id}
-                    onClick={() =>
-                      setActiveDoc({
-                        id: d.id,
-                        title: d.title,
-                        content: d.content || '',
-                        tags: Array.isArray(d.tags) ? d.tags.join(', ') : '',
-                        dirty: false,
-                      })
-                    }
-                    className={`group p-2.5 rounded-xl border cursor-pointer transition space-y-1 ${
-                      activeDoc?.id === d.id
-                        ? 'bg-brand-soft/60 border-brand/30'
-                        : 'bg-surface border-line hover:border-brand/30'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <BookOpen className="w-3.5 h-3.5 text-brand shrink-0" />
-                        <span className="text-xs font-medium text-ink truncate">{d.title}</span>
-                      </div>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-panel text-muted shrink-0">
-                        {d.source_type === 'feishu' ? '飞书' : '本地'}
-                      </span>
-                    </div>
-                    {Array.isArray(d.tags) && d.tags.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {d.tags.slice(0, 3).map((t: string) => (
-                          <span key={t} className="text-[10px] px-1.5 py-0.2 rounded bg-panel text-muted">
-                            #{t}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+            <span className="text-[11px] text-muted">
+              {kbScopeTab === 'personal'
+                ? '仅本人可见，支持上传笔记与社区收藏，对话时由 AI 优先召回'
+                : kbScopeTab === 'tenant'
+                  ? '本租户成员共享的企业文档与飞书知识库'
+                  : '全站公共文档与阿吉社区全部已发布文章实时纳入 AI 对话召回'}
+            </span>
           </div>
 
-          <div className="hidden md:flex flex-1 flex-col min-w-0">
-            {!activeDoc ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-muted px-6 text-center">
-                选择左侧知识库文档查看或编辑，支持本地上传与飞书云文档同步
-              </div>
-            ) : (
-              <>
-                <div className="p-3.5 border-b border-line bg-panel/40 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex-1 flex flex-wrap items-center gap-2 min-w-0">
-                    <input
-                      value={activeDoc.title}
-                      onChange={(e) => setActiveDoc({ ...activeDoc, title: e.target.value, dirty: true })}
-                      placeholder="输入知识库文档标题..."
-                      className="flex-1 min-w-[200px] px-3 py-1.5 text-xs font-semibold bg-surface border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                    />
-                    <input
-                      value={activeDoc.tags}
-                      onChange={(e) => setActiveDoc({ ...activeDoc, tags: e.target.value, dirty: true })}
-                      placeholder="标签（逗号分隔）"
-                      className="w-44 px-3 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {activeDoc.id && (
-                      <button
-                        onClick={async () => {
-                          if (!window.confirm(`确认删除文档「${activeDoc.title}」？`)) return;
-                          await api.deleteKbDocument(activeDoc.id!);
-                          setActiveDoc(null);
-                          await loadKb(activeSpaceId, kbQuery);
-                          setNotice('文档已删除');
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            <div className="w-full md:w-84 border-r border-line flex flex-col bg-panel/40 shrink-0">
+              <div className="p-3 border-b border-line space-y-2">
+                {kbScopeTab !== 'site' ? (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={activeSpaceId}
+                        onChange={(e) => {
+                          setActiveSpaceId(e.target.value);
+                          loadKb(kbScopeTab, e.target.value, kbQuery);
                         }}
-                        className="px-3 py-1 rounded-full border border-red-500/30 text-red-600 text-xs cursor-pointer"
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink"
                       >
-                        删除
+                        {kbSpaces
+                          .filter((s: any) => (s.scope || 'tenant') === kbScopeTab)
+                          .map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.doc_count || 0})
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        onClick={handleCreateKbSpace}
+                        className="p-1.5 rounded-xl border border-line bg-surface text-muted hover:text-brand cursor-pointer"
+                        title="新建知识库空间"
+                      >
+                        <FolderPlus className="w-4 h-4" />
                       </button>
-                    )}
-                    <button
-                      onClick={handleSaveKbDoc}
-                      className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      保存文档
-                    </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input ref={kbUploadRef} type="file" accept=".md,.txt,.json,.csv,.html,.xml" className="hidden" onChange={handleUploadKbDoc} />
+                      <button
+                        onClick={() => setActiveDoc({ title: '', content: '', tags: '', dirty: true })}
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        新建文档
+                      </button>
+                      <button
+                        onClick={() => kbUploadRef.current?.click()}
+                        className="px-2.5 py-1.5 rounded-full border border-line bg-surface text-xs text-ink hover:border-brand/40 cursor-pointer inline-flex items-center gap-1"
+                        title="导入本地文本/Markdown文件"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        导入
+                      </button>
+                      {kbScopeTab === 'tenant' && (
+                        <button
+                          onClick={handleSyncFeishu}
+                          disabled={syncingFeishu}
+                          className="px-2.5 py-1.5 rounded-full border border-line bg-surface text-xs text-brand hover:border-brand/40 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
+                          title="同步飞书开放平台知识库/云文档"
+                        >
+                          <CloudDownload className="w-3.5 h-3.5" />
+                          飞书
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap gap-1 text-[11px]">
+                    {[
+                      { id: '', label: '全部板块' },
+                      { id: 'community', label: '阿吉社区' },
+                      { id: 'learning', label: 'AI 学习' },
+                      { id: 'capabilities', label: 'AI 能力' },
+                      { id: 'hardware', label: 'AI 硬件' },
+                      { id: 'creation', label: '阿吉创作' },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => setSiteModule(m.id)}
+                        className={`px-2 py-0.5 rounded-full border cursor-pointer ${
+                          siteModule === m.id ? 'bg-brand-soft text-brand border-brand/30 font-semibold' : 'bg-surface border-line text-muted'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
+                )}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    loadKb(kbScopeTab, activeSpaceId, kbQuery, siteModule);
+                  }}
+                  className="relative"
+                >
+                  <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={kbQuery}
+                    onChange={(e) => setKbQuery(e.target.value)}
+                    placeholder={kbScopeTab === 'site' ? '搜索全站 282 篇文章与公共文档...' : '全文检索当前知识库...'}
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-surface border border-line rounded-full text-ink focus:outline-none focus:border-brand"
+                  />
+                </form>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {kbScopeTab === 'site' ? (
+                  <>
+                    {kbDocs.map((d) => (
+                      <div
+                        key={d.id}
+                        onClick={() => {
+                          setActiveSiteArticle(null);
+                          setActiveDoc({
+                            id: d.id,
+                            title: d.title,
+                            content: d.content || '',
+                            tags: Array.isArray(d.tags) ? d.tags.join(', ') : '',
+                            dirty: false,
+                            readonly: true,
+                          });
+                        }}
+                        className={`p-2.5 rounded-xl border cursor-pointer transition space-y-1 ${
+                          activeDoc?.id === d.id ? 'bg-brand-soft/60 border-brand/30' : 'bg-surface border-line hover:border-brand/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-ink truncate">{d.title}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-brand-soft text-brand shrink-0">公共文档</span>
+                        </div>
+                      </div>
+                    ))}
+                    {siteArticles.map((a) => (
+                      <div
+                        key={a.id}
+                        onClick={() => {
+                          setActiveDoc(null);
+                          setActiveSiteArticle(a);
+                        }}
+                        className={`p-2.5 rounded-xl border cursor-pointer transition space-y-1 ${
+                          activeSiteArticle?.id === a.id ? 'bg-brand-soft/60 border-brand/30' : 'bg-surface border-line hover:border-brand/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <BookOpen className="w-3.5 h-3.5 text-brand shrink-0" />
+                            <span className="text-xs font-medium text-ink truncate">{a.title}</span>
+                          </div>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-panel text-muted shrink-0">{a.kind}</span>
+                        </div>
+                        {a.summary && <div className="text-[11px] text-muted line-clamp-1">{a.summary}</div>}
+                      </div>
+                    ))}
+                  </>
+                ) : kbDocs.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-muted px-4">
+                    {kbScopeTab === 'personal'
+                      ? '你的个人知识库还是空的，点击「新建文档」「导入」或去「整站知识库」一键转存喜欢的文章'
+                      : '当前团队知识库暂无文档，点击「新建文档」「导入」或「飞书」同步企业资料'}
+                  </div>
+                ) : (
+                  kbDocs.map((d) => (
+                    <div
+                      key={d.id}
+                      onClick={() =>
+                        setActiveDoc({
+                          id: d.id,
+                          title: d.title,
+                          content: d.content || '',
+                          tags: Array.isArray(d.tags) ? d.tags.join(', ') : '',
+                          dirty: false,
+                        })
+                      }
+                      className={`group p-2.5 rounded-xl border cursor-pointer transition space-y-1 ${
+                        activeDoc?.id === d.id
+                          ? 'bg-brand-soft/60 border-brand/30'
+                          : 'bg-surface border-line hover:border-brand/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <BookOpen className="w-3.5 h-3.5 text-brand shrink-0" />
+                          <span className="text-xs font-medium text-ink truncate">{d.title}</span>
+                        </div>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-panel text-muted shrink-0">
+                          {d.source_type === 'feishu' ? '飞书' : d.source_type === 'community' ? '社区收藏' : '本地'}
+                        </span>
+                      </div>
+                      {Array.isArray(d.tags) && d.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {d.tags.slice(0, 3).map((t: string) => (
+                            <span key={t} className="text-[10px] px-1.5 py-0.2 rounded bg-panel text-muted">
+                              #{t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="hidden md:flex flex-1 flex-col min-w-0">
+              {activeSiteArticle ? (
+                <>
+                  <div className="p-4 border-b border-line bg-panel/40 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-ink truncate">{activeSiteArticle.title}</div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        整站知识库实时索引 · {activeSiteArticle.kind} · {activeSiteArticle.route}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => handleSaveSiteArticleToPersonal(activeSiteArticle)}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        转存到我的个人知识库
+                      </button>
+                      <a
+                        href={activeSiteArticle.route}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-1.5 rounded-full border border-line text-xs text-brand hover:bg-brand-soft"
+                      >
+                        查看原文 ↗
+                      </a>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-6 space-y-3">
+                    {activeSiteArticle.summary && (
+                      <div className="p-3.5 rounded-xl bg-brand-soft/40 border border-brand/20 text-xs text-ink leading-relaxed">
+                        {activeSiteArticle.summary}
+                      </div>
+                    )}
+                    <pre className="text-xs text-ink whitespace-pre-wrap leading-relaxed font-sans">
+                      {activeSiteArticle.content_text}
+                    </pre>
+                  </div>
+                </>
+              ) : !activeDoc ? (
+                <div className="flex-1 flex items-center justify-center text-xs text-muted px-6 text-center">
+                  {kbScopeTab === 'site'
+                    ? '选择左侧整站知识库文章在线阅读，支持一键转存到你的个人私有知识库；所有文章已自动接入工作台 AI 对话召回'
+                    : '选择左侧知识库文档查看或编辑，支持 Markdown 编写、本地文件导入与 AI 对话自动召回'}
                 </div>
-                <textarea
-                  value={activeDoc.content}
-                  onChange={(e) => setActiveDoc({ ...activeDoc, content: e.target.value, dirty: true })}
-                  placeholder="支持 Markdown 与纯文本知识库内容..."
-                  className="flex-1 w-full p-5 bg-surface text-xs font-mono text-ink leading-relaxed focus:outline-none resize-none"
-                />
-              </>
-            )}
+              ) : (
+                <>
+                  <div className="p-3.5 border-b border-line bg-panel/40 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex-1 flex flex-wrap items-center gap-2 min-w-0">
+                      <input
+                        value={activeDoc.title}
+                        readOnly={activeDoc.readonly}
+                        onChange={(e) => setActiveDoc({ ...activeDoc, title: e.target.value, dirty: true })}
+                        placeholder="输入知识库文档标题..."
+                        className="flex-1 min-w-[200px] px-3 py-1.5 text-xs font-semibold bg-surface border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
+                      />
+                      <input
+                        value={activeDoc.tags}
+                        readOnly={activeDoc.readonly}
+                        onChange={(e) => setActiveDoc({ ...activeDoc, tags: e.target.value, dirty: true })}
+                        placeholder="标签（逗号分隔）"
+                        className="w-44 px-3 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
+                      />
+                    </div>
+                    {!activeDoc.readonly && (
+                      <div className="flex items-center gap-2">
+                        {activeDoc.id && (
+                          <button
+                            onClick={async () => {
+                              if (!window.confirm(`确认删除文档「${activeDoc.title}」？`)) return;
+                              await api.deleteKbDocument(activeDoc.id!);
+                              setActiveDoc(null);
+                              await loadKb(kbScopeTab, activeSpaceId, kbQuery);
+                              setNotice('文档已删除');
+                            }}
+                            className="px-3 py-1 rounded-full border border-red-500/30 text-red-600 text-xs cursor-pointer"
+                          >
+                            删除
+                          </button>
+                        )}
+                        <button
+                          onClick={handleSaveKbDoc}
+                          className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          保存文档
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <textarea
+                    value={activeDoc.content}
+                    readOnly={activeDoc.readonly}
+                    onChange={(e) => setActiveDoc({ ...activeDoc, content: e.target.value, dirty: true })}
+                    placeholder="支持 Markdown 与纯文本知识库内容..."
+                    className="flex-1 w-full p-5 bg-surface text-xs font-mono text-ink leading-relaxed focus:outline-none resize-none"
+                  />
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

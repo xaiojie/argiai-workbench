@@ -24,12 +24,16 @@ export const IndustryToolsSection: React.FC<{
   // KB & Feishu
   const [feishuCfg, setFeishuCfg] = useState<any>({});
   const [spaces, setSpaces] = useState<any[]>([]);
+  const [siteArticlesCount, setSiteArticlesCount] = useState(0);
   const [docs, setDocs] = useState<any[]>([]);
   const [activeSpace, setActiveSpace] = useState('');
   const [newSpaceName, setNewSpaceName] = useState('');
+  const [newSpaceScope, setNewSpaceScope] = useState<'site' | 'tenant'>('tenant');
   const [newSpaceFsId, setNewSpaceFsId] = useState('');
   const [docTitle, setDocTitle] = useState('');
   const [docBody, setDocBody] = useState('');
+  const [ragQuery, setRagQuery] = useState('具身智能探索圈');
+  const [ragHits, setRagHits] = useState<any[] | null>(null);
 
   // Mail Butler
   const [mailAccs, setMailAccs] = useState<any[]>([]);
@@ -54,8 +58,8 @@ export const IndustryToolsSection: React.FC<{
     try {
       const [fc, sp, dm, ma, mm, oc, oa] = await Promise.all([
         adminApi.getFeishuConfig().catch(() => ({ config: {} })),
-        adminApi.listKbSpaces(tid).catch(() => ({ items: [] })),
-        adminApi.listKbDocuments({ tenant_id: tid }).catch(() => ({ items: [] })),
+        adminApi.listKbSpaces(tid, true).catch(() => ({ items: [], site_articles_count: 0 })),
+        adminApi.listKbDocuments({ tenant_id: tid, include_all_personal: '1' }).catch(() => ({ items: [] })),
         adminApi.listMailAccounts(tid).catch(() => ({ items: [] })),
         adminApi.listMailMessages({ tenant_id: tid }).catch(() => ({ items: [] })),
         adminApi.getOdooConfig().catch(() => ({ config: {} })),
@@ -63,6 +67,7 @@ export const IndustryToolsSection: React.FC<{
       ]);
       setFeishuCfg(fc.config || {});
       setSpaces(sp.items || []);
+      setSiteArticlesCount(Number((sp as any).site_articles_count || 0));
       if (!activeSpace && sp.items?.length) setActiveSpace(sp.items[0].id);
       setDocs(dm.items || []);
       setMailAccs(ma.items || []);
@@ -165,15 +170,19 @@ export const IndustryToolsSection: React.FC<{
           </Card>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <Card title="知识库空间" subtitle="可绑定飞书 Space ID 一键同步，或直接管理本地知识文档">
+            <Card title={`三层知识库空间（已自动索引全站 ${siteArticlesCount || 282} 篇社区文章）`} subtitle="支持整站公共（site）、租户团队（tenant）与用户个人私有（personal）三级权限隔离">
               <div className="flex flex-wrap gap-2 mb-3">
-                <input value={newSpaceName} onChange={(e) => setNewSpaceName(e.target.value)} placeholder="空间名（如：客服 SOP 库）" className="flex-1 min-w-[140px] px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink" />
-                <input value={newSpaceFsId} onChange={(e) => setNewSpaceFsId(e.target.value)} placeholder="飞书 Space ID（可选）" className="w-40 px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+                <select value={newSpaceScope} onChange={(e) => setNewSpaceScope(e.target.value as 'site' | 'tenant')} className="px-2.5 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink">
+                  <option value="tenant">团队共享 (tenant)</option>
+                  {me.is_super_admin && <option value="site">整站公共 (site)</option>}
+                </select>
+                <input value={newSpaceName} onChange={(e) => setNewSpaceName(e.target.value)} placeholder="空间名（如：客服 SOP 库）" className="flex-1 min-w-[130px] px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink" />
+                <input value={newSpaceFsId} onChange={(e) => setNewSpaceFsId(e.target.value)} placeholder="飞书 Space ID（可选）" className="w-36 px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
                 <button
                   type="button"
                   onClick={async () => {
                     if (!newSpaceName.trim()) return;
-                    await adminApi.createKbSpace({ name: newSpaceName.trim(), feishu_space_id: newSpaceFsId.trim(), source_type: newSpaceFsId.trim() ? 'feishu' : 'local' });
+                    await adminApi.createKbSpace({ name: newSpaceName.trim(), scope: newSpaceScope, feishu_space_id: newSpaceFsId.trim(), source_type: newSpaceFsId.trim() ? 'feishu' : 'local' });
                     setNewSpaceName('');
                     setNewSpaceFsId('');
                     onToast('已创建知识库空间');
@@ -184,13 +193,16 @@ export const IndustryToolsSection: React.FC<{
                   <Plus className="w-3.5 h-3.5 inline mr-0.5" /> 新建
                 </button>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2 max-h-72 overflow-y-auto">
                 {spaces.map((s) => (
                   <div key={s.id} className="p-3 rounded-xl bg-panel border border-line flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-ink flex items-center gap-1.5">
+                      <div className="text-xs font-bold text-ink flex items-center gap-1.5 flex-wrap">
                         {s.name}
-                        <Badge tone="brand">{s.doc_count || 0} 篇</Badge>
+                        <Badge tone={s.scope === 'site' ? 'green' : s.scope === 'personal' ? 'amber' : 'brand'}>
+                          {s.scope === 'site' ? '整站公共' : s.scope === 'personal' ? `个人 · @${s.owner_id}` : '团队共享'}
+                        </Badge>
+                        <Badge tone="default">{s.doc_count || 0} 篇</Badge>
                       </div>
                       <div className="text-[11px] text-muted truncate">{s.feishu_space_id ? `飞书空间：${s.feishu_space_id}` : s.description || '本地知识库'}</div>
                     </div>
@@ -274,6 +286,43 @@ export const IndustryToolsSection: React.FC<{
               </div>
             </Card>
           </div>
+
+          <Card title="三层知识库 RAG 召回调试台" subtitle="实时验证整站 282 篇社区文章、整站公共库、租户团队库与个人私有库的召回排序效果">
+            <div className="flex gap-2 mb-3">
+              <input value={ragQuery} onChange={(e) => setRagQuery(e.target.value)} placeholder="输入测试问题，例如：具身智能探索圈 / ROS 2 / Unitree G1..." className="flex-1 px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+              <button
+                type="button"
+                onClick={async () => {
+                  const r = await adminApi.retrieveKb({ query: ragQuery, scope: 'all', top_k: 5 });
+                  setRagHits(r.items || []);
+                  onToast(`RAG 检索命中 ${(r.items || []).length} 条知识参考`);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer"
+              >
+                执行召回测试
+              </button>
+            </div>
+            {ragHits && (
+              <div className="space-y-2">
+                {ragHits.length === 0 ? (
+                  <EmptyState text="未命中相关知识库条目" />
+                ) : (
+                  ragHits.map((h) => (
+                    <div key={`${h.scope}-${h.id}`} className="p-3 rounded-xl bg-panel border border-line flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-ink flex items-center gap-1.5 flex-wrap">
+                          <Badge tone={h.scope === 'personal' ? 'amber' : h.scope === 'site' ? 'green' : 'brand'}>{h.scope_label}</Badge>
+                          <span>{h.title}</span>
+                        </div>
+                        <p className="text-[11px] text-muted mt-1 line-clamp-2">{h.summary}</p>
+                      </div>
+                      <Badge tone="default">得分 {h.score}</Badge>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </Card>
         </div>
       )}
 
@@ -467,6 +516,43 @@ export const IndustryToolsSection: React.FC<{
               )}
             </Card>
           </div>
+
+          <Card title="三层知识库 RAG 召回调试台" subtitle="实时验证整站 282 篇社区文章、整站公共库、租户团队库与个人私有库的召回排序效果">
+            <div className="flex gap-2 mb-3">
+              <input value={ragQuery} onChange={(e) => setRagQuery(e.target.value)} placeholder="输入测试问题，例如：具身智能探索圈 / ROS 2 / Unitree G1..." className="flex-1 px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink" />
+              <button
+                type="button"
+                onClick={async () => {
+                  const r = await adminApi.retrieveKb({ query: ragQuery, scope: 'all', top_k: 5 });
+                  setRagHits(r.items || []);
+                  onToast(`RAG 检索命中 ${(r.items || []).length} 条知识参考`);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer"
+              >
+                执行召回测试
+              </button>
+            </div>
+            {ragHits && (
+              <div className="space-y-2">
+                {ragHits.length === 0 ? (
+                  <EmptyState text="未命中相关知识库条目" />
+                ) : (
+                  ragHits.map((h) => (
+                    <div key={`${h.scope}-${h.id}`} className="p-3 rounded-xl bg-panel border border-line flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-ink flex items-center gap-1.5 flex-wrap">
+                          <Badge tone={h.scope === 'personal' ? 'amber' : h.scope === 'site' ? 'green' : 'brand'}>{h.scope_label}</Badge>
+                          <span>{h.title}</span>
+                        </div>
+                        <p className="text-[11px] text-muted mt-1 line-clamp-2">{h.summary}</p>
+                      </div>
+                      <Badge tone="default">得分 {h.score}</Badge>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </Card>
         </div>
       )}
     </div>

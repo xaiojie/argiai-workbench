@@ -233,12 +233,23 @@ def list_channel_messages(
     return {"channel": ch, "items": msgs, "bots": bots, "total": len(msgs)}
 
 
-def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], channel: dict[str, Any], history: list[dict[str, Any]], user_prompt: str) -> str:
-    # 自动检索本租户知识库相关片段，注入上下文
-    kb_hits = ctn.store.list_kb_documents(tenant_id=tenant_id, q=user_prompt[:40], limit=2) if ctn.is_feature_enabled(tenant_id, "knowledge_base") else []
+def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], channel: dict[str, Any], history: list[dict[str, Any]], user_prompt: str, username: str = "owner") -> str:
+    # 自动检索三层知识库（整站 282 篇文章 + 租户团队库 + 发言人个人库）
     kb_ctx = ""
-    if kb_hits:
-        kb_ctx = "\n\n【相关企业知识库参考】\n" + "\n".join(f"- {d['title']}：{d['summary']}" for d in kb_hits)
+    if ctn.is_feature_enabled(tenant_id, "knowledge_base"):
+        try:
+            rag_block, _ = ctn.rag.build_prompt_context(
+                user_prompt,
+                tenant_id=tenant_id,
+                username=username,
+                scope="all",
+                top_k=3,
+                max_total_chars=3600,
+            )
+            if rag_block:
+                kb_ctx = f"\n\n{rag_block}"
+        except Exception:
+            kb_ctx = ""
 
     sys_prompt = (
         f"{bot.get('system_prompt') or '你是 ArgiAI 群聊协作机器人。'}\n"
@@ -316,6 +327,7 @@ def send_channel_message(
                 channel=ch,
                 history=history,
                 user_prompt=body.content.strip(),
+                username=principal.username,
             )
             bmsg = ctn.store.add_im_message(
                 tenant_id=ch["tenant_id"],

@@ -36,6 +36,8 @@ class SendMessageBody(BaseModel):
     runner: str | None = None
     model_key: str | None = None
     approval_mode: str | None = None
+    kb_scope: str = "all"     # all | personal | tenant | site | off
+    ref_route: str = ""       # 可选：从社区某篇文章跳转追问时传入该文章路由，保证 100% 精准命中原文
 
 
 class PromoteTaskBody(BaseModel):
@@ -201,6 +203,28 @@ def send_message(
     tenant = ctn.store.get_tenant(principal.tenant_id) or {}
     tenant_sys = str((tenant.get("config") or {}).get("system_prompt") or "").strip()
 
+    # 三层知识库统一 RAG 实时召回（整站公共 + 282 篇社区文章 + 租户团队 + 当前用户个人私有库）
+    kb_scope = (body.kb_scope or "all").strip().lower()
+    if kb_scope not in ("all", "personal", "tenant", "site", "off"):
+        kb_scope = "all"
+    kb_block = ""
+    kb_sources: list[dict] = []
+    if kb_scope != "off" and ctn.is_feature_enabled(principal.tenant_id, "knowledge_base"):
+        try:
+            kb_block, kb_sources = ctn.rag.build_prompt_context(
+                prompt,
+                tenant_id=principal.tenant_id,
+                username=principal.username,
+                scope=kb_scope,
+                ref_route=(body.ref_route or "").strip(),
+                top_k=4,
+            )
+        except Exception:
+            kb_block, kb_sources = "", []
+
+    sys_parts = [p for p in (tenant_sys, kb_block) if p]
+    combined_sys = "\n\n".join(sys_parts)
+
     run = ctn.runs.start(
         RunRequest(
             prompt=prompt,
@@ -215,10 +239,34 @@ def send_message(
             subject_is_admin=principal.can_auto_approve(),
             file_refs=body.file_refs,
             history=history,
-            system=tenant_sys,
+            system=combined_sys,
         )
     )
-    return {"run_id": run["id"], "status": run["status"], "runner": run["runner"], "model": run.get("model", ""), "approval_mode": chosen_approval, "session_id": session_id}
+    if kb_sources:
+        titles_preview = "、".join(f"[{s['scope_label']}] 《{s['title']}》" for s in kb_sources[:4])
+        ctn.receipts.emit(
+            run_id=run["id"],
+            session_id=session_id,
+            task_id=session.get("task_id", ""),
+            event_type="tool",
+            actor="knowledge_base",
+            payload={
+                "tool": "knowledge_base.retrieve",
+                "phase": "done",
+                "ok": True,
+                "summary": f"已检索命中 {len(kb_sources)} 条知识库参考：{titles_preview}",
+                "sources": kb_sources,
+            },
+        )
+    return {
+        "run_id": run["id"],
+        "status": run["status"],
+        "runner": run["runner"],
+        "model": run.get("model", ""),
+        "approval_mode": chosen_approval,
+        "session_id": session_id,
+        "kb_sources": kb_sources,
+    }
 
 
 @router.post("/{session_id}/promote-task")

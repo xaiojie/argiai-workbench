@@ -250,3 +250,117 @@ def test_phase3_kb_mail_odoo_and_evolution_lab(client: TestClient, auth_headers:
 
     rb_res = client.post(f"/api/evolution/proposals/{pid}/rollback", headers=auth_headers)
     assert rb_res.status_code == 200 and rb_res.json()["item"]["status"] == "rolled_back"
+
+
+def test_three_tier_kb_personal_isolation_and_site_rag(client, auth_headers):
+    """验证三层知识库（整站公共 + 租户团队 + 个人私有）严格隔离、社区文章转存与对话 RAG 联动。"""
+    # 1. 创建同一租户下的两个普通成员 alice 与 bob
+    for uname in ("alice_kb", "bob_kb"):
+        r = client.post(
+            "/api/admin/users",
+            headers=auth_headers,
+            json={"username": uname, "password": "UserPass@123", "display_name": uname, "role_id": "member"},
+        )
+        assert r.status_code == 200, r.text
+
+    tok_a = client.post("/api/auth/login", json={"account": "alice_kb", "password": "UserPass@123"}).json()["token"]
+    tok_b = client.post("/api/auth/login", json={"account": "bob_kb", "password": "UserPass@123"}).json()["token"]
+    h_a = {"Authorization": f"Bearer {tok_a}"}
+    h_b = {"Authorization": f"Bearer {tok_b}"}
+
+    # 2. 两人访问 /api/kb/spaces 均自动拥有专属个人知识库，且同时可见整站公共库
+    sp_a = client.get("/api/kb/spaces", headers=h_a)
+    assert sp_a.status_code == 200
+    a_items = sp_a.json()["items"]
+    a_personal = next(x for x in a_items if x["scope"] == "personal")
+    site_sp = next(x for x in a_items if x["scope"] == "site")
+    assert a_personal["owner_id"] == "alice_kb"
+    assert site_sp["readonly"] is True
+
+    # 3. 普通成员不可写入整站公共知识库（403）
+    forbid_site = client.post(
+        "/api/kb/documents",
+        headers=h_a,
+        json={"space_id": site_sp["id"], "title": "越权写入整站", "content": "hack"},
+    )
+    assert forbid_site.status_code == 403
+
+    # 4. Alice 在个人知识库写入私密笔记
+    secret_doc = client.post(
+        "/api/kb/documents",
+        headers=h_a,
+        json={
+            "space_id": a_personal["id"],
+            "title": "星辰秘密报价单",
+            "content": "内部机密预算为 888 万人民币，仅供 Alice 本人查阅。",
+            "tags": ["机密"],
+        },
+    )
+    assert secret_doc.status_code == 200
+    secret_id = secret_doc.json()["item"]["id"]
+
+    # 5. 同租户的 Bob 完全看不到、删不掉、也 RAG 召回不到 Alice 的个人文档！
+    bob_list = client.get("/api/kb/documents?scope=personal", headers=h_b)
+    assert bob_list.status_code == 200
+    assert all(d["id"] != secret_id for d in bob_list.json()["items"])
+
+    bob_read_space = client.get(f"/api/kb/documents?space_id={a_personal['id']}", headers=h_b)
+    assert bob_read_space.status_code == 403
+
+    bob_del = client.delete(f"/api/kb/documents/{secret_id}", headers=h_b)
+    assert bob_del.status_code == 403
+
+    bob_rag = client.post("/api/kb/retrieve", headers=h_b, json={"query": "星辰秘密报价单预算多少？"})
+    assert bob_rag.status_code == 200
+    assert all(h["id"] != secret_id for h in bob_rag.json()["items"])
+
+    # 6. Alice 自己能精准 RAG 召回自己的个人文档
+    alice_rag = client.post("/api/kb/retrieve", headers=h_a, json={"query": "星辰秘密报价单预算多少？"})
+    assert alice_rag.status_code == 200
+    assert any(h["id"] == secret_id and h["scope"] == "personal" for h in alice_rag.json()["items"])
+
+    # 7. 在整站发布一篇社区文章《具身智能探索圈》，验证全员 RAG 精准召回 + 一键转存个人知识库 + 主对话 kb_sources 联动
+    art = client.post(
+        "/api/admin/community/contents",
+        headers=auth_headers,
+        json={
+            "module": "community",
+            "section_route": "/community/circles",
+            "source_route": "/community/circles/embodied-ai-test",
+            "kind": "主题圈",
+            "title": "具身智能探索圈",
+            "summary": "聚焦人形机器人、ROS 2 与多模态感知控制的一线开发者实践圈子。",
+            "body": "<h2>圈子定位</h2><p>每周三晚拆解具身智能论文与真机部署案例，开放 ROS 2 仿真项目结队。</p>",
+            "status": "published",
+        },
+    )
+    assert art.status_code == 200
+    art_id = art.json()["item"]["id"]
+
+    site_rag = client.post(
+        "/api/kb/retrieve",
+        headers=h_b,
+        json={"query": "我刚看了阿吉社区的《具身智能探索圈》，请帮我提炼最值得行动的 3 条要点"},
+    )
+    assert site_rag.status_code == 200
+    hits = site_rag.json()["items"]
+    assert hits and hits[0]["title"] == "具身智能探索圈" and hits[0]["scope"] == "site"
+
+    # 一键转存到 Bob 个人知识库
+    saved = client.post("/api/kb/save-from-community", headers=h_b, json={"content_id": art_id})
+    assert saved.status_code == 200 and saved.json()["item"]["scope"] == "personal"
+
+    # 主对话发起时自动返回 kb_sources 命中来源
+    sess = client.post("/api/sessions", headers=h_b, json={"title": "RAG联调"}).json()
+    sent = client.post(
+        f"/api/sessions/{sess['id']}/messages",
+        headers=h_b,
+        json={
+            "prompt": "我刚看了阿吉社区的《具身智能探索圈》，请帮我提炼要点",
+            "kb_scope": "all",
+            "ref_route": "/community/circles/embodied-ai-test",
+        },
+    )
+    assert sent.status_code == 200
+    kb_sources = sent.json().get("kb_sources") or []
+    assert any(s["title"] == "具身智能探索圈" for s in kb_sources)

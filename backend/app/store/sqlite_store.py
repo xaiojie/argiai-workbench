@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_QUOTAS, DEFAULT_TENANT_ID, SYSTEM_ROLES
 from app.store.platform_ext import PlatformStoreMixin
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -442,6 +442,8 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE TABLE IF NOT EXISTS kb_spaces (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL DEFAULT 'default',
+  scope TEXT NOT NULL DEFAULT 'tenant',
+  owner_id TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
   description TEXT DEFAULT '',
   source_type TEXT NOT NULL DEFAULT 'local',
@@ -458,6 +460,8 @@ CREATE TABLE IF NOT EXISTS kb_documents (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL DEFAULT 'default',
   space_id TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'tenant',
+  owner_id TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL,
   content TEXT DEFAULT '',
   summary TEXT DEFAULT '',
@@ -1024,6 +1028,8 @@ MYSQL_DDL_STATEMENTS: list[str] = [
     CREATE TABLE IF NOT EXISTS kb_spaces (
       id VARCHAR(64) PRIMARY KEY,
       tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      scope VARCHAR(24) NOT NULL DEFAULT 'tenant',
+      owner_id VARCHAR(128) NOT NULL DEFAULT '',
       name VARCHAR(128) NOT NULL,
       description VARCHAR(512) NOT NULL DEFAULT '',
       source_type VARCHAR(32) NOT NULL DEFAULT 'local',
@@ -1034,7 +1040,8 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
       created_at VARCHAR(40) NOT NULL,
       updated_at VARCHAR(40) NOT NULL,
-      KEY idx_kb_spaces_tenant (tenant_id)
+      KEY idx_kb_spaces_tenant (tenant_id),
+      KEY idx_kb_spaces_scope_owner (scope, owner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
     """
@@ -1042,6 +1049,8 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       id VARCHAR(64) PRIMARY KEY,
       tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
       space_id VARCHAR(64) NOT NULL,
+      scope VARCHAR(24) NOT NULL DEFAULT 'tenant',
+      owner_id VARCHAR(128) NOT NULL DEFAULT '',
       title VARCHAR(255) NOT NULL,
       content LONGTEXT,
       summary TEXT,
@@ -1190,6 +1199,10 @@ _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("community_contents", "source_route", "VARCHAR(255) NOT NULL DEFAULT ''"),
     ("community_contents", "body_format", "VARCHAR(16) NOT NULL DEFAULT 'html'"),
     ("community_contents", "status_label", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("kb_spaces", "scope", "VARCHAR(24) NOT NULL DEFAULT 'tenant'"),
+    ("kb_spaces", "owner_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("kb_documents", "scope", "VARCHAR(24) NOT NULL DEFAULT 'tenant'"),
+    ("kb_documents", "owner_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
 ]
 
 

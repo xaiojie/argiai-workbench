@@ -585,14 +585,19 @@ export const adminApi = {
   getFeishuConfig: () => req<{ config: any }>('/api/kb/feishu-config'),
   saveFeishuConfig: (body: any) => req<{ config: any }>('/api/kb/feishu-config', { method: 'PUT', body: JSON.stringify(body) }),
   testFeishuConnection: (body?: any) => req<any>('/api/kb/feishu-test', { method: 'POST', body: JSON.stringify(body || {}) }),
-  listKbSpaces: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/kb/spaces${qs({ tenant_id })}`),
+  listKbSpaces: (tenant_id?: string, include_all_personal = true) =>
+    req<{ items: any[]; total: number; site_articles_count?: number; counts?: Record<string, number> }>(
+      `/api/kb/spaces${qs({ tenant_id, include_all_personal: include_all_personal ? '1' : undefined })}`,
+    ),
   createKbSpace: (body: any) => req<{ item: any }>('/api/kb/spaces', { method: 'POST', body: JSON.stringify(body) }),
   deleteKbSpace: (sid: string) => req<{ id: string; deleted: boolean }>(`/api/kb/spaces/${encodeURIComponent(sid)}`, { method: 'DELETE' }),
   syncKbSpaceFeishu: (sid: string) => req<any>(`/api/kb/spaces/${encodeURIComponent(sid)}/sync-feishu`, { method: 'POST' }),
-  listKbDocuments: (params?: { space_id?: string; q?: string; tenant_id?: string }) =>
+  listKbDocuments: (params?: { space_id?: string; q?: string; tenant_id?: string; scope?: string; include_all_personal?: string }) =>
     req<{ items: any[]; total: number }>(`/api/kb/documents${qs(params || {})}`),
   saveKbDocument: (body: any) => req<{ item: any }>('/api/kb/documents', { method: 'POST', body: JSON.stringify(body) }),
   deleteKbDocument: (did: string) => req<{ id: string; deleted: boolean }>(`/api/kb/documents/${encodeURIComponent(did)}`, { method: 'DELETE' }),
+  retrieveKb: (body: { query: string; scope?: string; top_k?: number }) =>
+    req<{ items: any[]; total: number }>('/api/kb/retrieve', { method: 'POST', body: JSON.stringify(body) }),
 
   listMailAccounts: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/mail/accounts${qs({ tenant_id })}`),
   createMailAccount: (body: any) => req<{ item: any }>('/api/mail/accounts', { method: 'POST', body: JSON.stringify(body) }),

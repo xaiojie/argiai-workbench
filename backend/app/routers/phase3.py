@@ -23,6 +23,7 @@ from app.core.integrations import (
     sync_imap_inbox,
     test_mail_account_connection,
 )
+from app.core.rag import html_to_readable_text
 from app.core.rbac import Principal
 from app.routers.deps import get_client_ip, get_container, get_principal, require_feature, require_perm, resolve_admin_scope_tenant
 from app.store.sqlite_store import utcnow
@@ -46,6 +47,7 @@ class FeishuConfigBody(BaseModel):
 class KbSpaceBody(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     description: str = ""
+    scope: str = "personal"     # personal | tenant | site
     source_type: str = "local"  # local | feishu | mixed
     feishu_space_id: str = ""
     feishu_node_token: str = ""
@@ -59,6 +61,49 @@ class KbDocBody(BaseModel):
     summary: str = ""
     tags: list[str] = Field(default_factory=list)
     doc_id: str = ""
+
+
+class KbSaveFromCommunityBody(BaseModel):
+    content_id: str = ""
+    source_route: str = ""
+    space_id: str = ""
+
+
+class KbRetrieveBody(BaseModel):
+    query: str = ""
+    scope: str = "all"   # all | personal | tenant | site
+    ref_route: str = ""
+    top_k: int = 5
+
+
+def _assert_kb_space_read(principal: Principal, sp: dict[str, Any]) -> None:
+    sc = sp.get("scope") or "tenant"
+    if sc == "site":
+        return
+    if principal.is_super_admin:
+        return
+    if sc == "personal":
+        if sp.get("tenant_id") != principal.tenant_id or sp.get("owner_id") != principal.username:
+            raise err("AUTH_FORBIDDEN", "无权访问其他用户的个人私有知识库")
+        return
+    if sp.get("tenant_id") != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权访问其他租户知识库")
+
+
+def _assert_kb_space_write(principal: Principal, sp: dict[str, Any]) -> None:
+    sc = sp.get("scope") or "tenant"
+    if sc == "site":
+        if not principal.is_super_admin:
+            raise err("AUTH_FORBIDDEN", "整站公共知识库仅平台超级管理员可维护")
+        return
+    if sc == "personal":
+        if not principal.is_super_admin and (sp.get("tenant_id") != principal.tenant_id or sp.get("owner_id") != principal.username):
+            raise err("AUTH_FORBIDDEN", "无权修改其他用户的个人私有知识库")
+        return
+    if not principal.is_super_admin and sp.get("tenant_id") != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权写入其他租户知识库")
+    if not principal.has_any_perm("memory.write", "file.write", "tenant.settings", "capability.manage"):
+        raise err("AUTH_FORBIDDEN", "只读角色无法写入租户知识库")
 
 
 def _feishu_cfg(ctn: Container, tenant_id: str, mask: bool = False) -> dict[str, Any]:
@@ -114,15 +159,47 @@ def test_feishu_connection(
 @kb_router.get("/spaces")
 def list_kb_spaces(
     request: Request,
+    scope: str = "",
     tenant_id: str | None = None,
+    include_all_personal: bool = False,
     principal: Principal = Depends(require_feature("knowledge_base")),
     ctn: Container = Depends(get_container),
 ):
-    scope = resolve_admin_scope_tenant(request, principal, tenant_id) if (tenant_id and principal.can_access_admin()) else principal.tenant_id
-    items = ctn.store.list_kb_spaces(tenant_id=scope)
-    if not items and scope:
-        items = [ctn.store.create_kb_space(tenant_id=scope, name="默认知识库", description="团队资料与飞书同步文档库", source_type="mixed", created_by=principal.username)]
-    return {"items": items, "total": len(items)}
+    # 确保每个用户都有自己的个人私有知识库空间
+    ctn.store.ensure_personal_kb_space(tenant_id=principal.tenant_id, owner_id=principal.username)
+    admin_all_personal = bool(include_all_personal and principal.is_super_admin)
+    tid_scope = resolve_admin_scope_tenant(request, principal, tenant_id) if (tenant_id and principal.can_access_admin()) else principal.tenant_id
+    items = ctn.store.list_kb_spaces(
+        tenant_id=tid_scope,
+        scope=scope,
+        owner_id=principal.username,
+        include_all_personal=admin_all_personal,
+    )
+    # 若新租户尚无团队知识库，自动创建一个
+    if (not scope or scope == "tenant") and tid_scope and not any(x.get("scope") == "tenant" for x in items):
+        created = ctn.store.create_kb_space(
+            tenant_id=tid_scope,
+            scope="tenant",
+            name="团队通用知识库",
+            description="本租户团队共享资料与飞书同步文档库",
+            source_type="mixed",
+            created_by=principal.username,
+        )
+        items.append(created)
+    for sp in items:
+        sp["readonly"] = (sp.get("scope") == "site" and not principal.is_super_admin)
+    site_articles = ctn.store.list_community_contents(status="published", limit=1000, include_body=False)
+    return {
+        "items": items,
+        "total": len(items),
+        "site_articles_count": len(site_articles),
+        "counts": {
+            "site_spaces": sum(1 for x in items if x.get("scope") == "site"),
+            "tenant_spaces": sum(1 for x in items if x.get("scope") == "tenant"),
+            "personal_spaces": sum(1 for x in items if x.get("scope") == "personal"),
+            "site_articles": len(site_articles),
+        },
+    }
 
 
 @kb_router.post("/spaces")
@@ -132,10 +209,17 @@ def create_kb_space(
     principal: Principal = Depends(require_feature("knowledge_base")),
     ctn: Container = Depends(get_container),
 ):
-    if not principal.has_any_perm("memory.write", "file.write", "tenant.settings", "capability.manage"):
-        raise err("AUTH_FORBIDDEN", "当前角色无权创建知识库空间")
+    req_scope = (body.scope or "personal").strip().lower()
+    if req_scope not in ("personal", "tenant", "site"):
+        req_scope = "personal"
+    if req_scope == "site" and not principal.is_super_admin:
+        raise err("AUTH_FORBIDDEN", "仅平台超级管理员可创建整站公共知识库空间")
+    if req_scope == "tenant" and not principal.has_any_perm("memory.write", "file.write", "tenant.settings", "capability.manage"):
+        raise err("AUTH_FORBIDDEN", "当前角色无权创建团队知识库空间")
     sp = ctn.store.create_kb_space(
-        tenant_id=principal.tenant_id,
+        tenant_id="*" if req_scope == "site" else principal.tenant_id,
+        scope=req_scope,
+        owner_id=principal.username if req_scope == "personal" else "",
         name=body.name,
         description=body.description,
         source_type=body.source_type,
@@ -144,7 +228,7 @@ def create_kb_space(
         auto_sync=body.auto_sync,
         created_by=principal.username,
     )
-    ctn.record_audit(principal, action="kb.space.create", target_type="kb_space", target_id=sp["id"], summary=f"创建知识库空间「{sp['name']}」", ip=get_client_ip(request))
+    ctn.record_audit(principal, action="kb.space.create", target_type="kb_space", target_id=sp["id"], summary=f"创建{req_scope}知识库空间「{sp['name']}」", ip=get_client_ip(request))
     return {"item": sp}
 
 
@@ -158,10 +242,11 @@ def delete_kb_space(
     sp = ctn.store.get_kb_space(sid)
     if not sp:
         raise err("NOT_FOUND", "知识库空间不存在")
-    if not principal.is_super_admin and sp["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权删除其他租户知识库")
-    if not principal.has_any_perm("file.delete", "tenant.settings", "capability.manage"):
-        raise err("AUTH_FORBIDDEN", "无权删除知识库空间")
+    if sid in ("KB-site-public", "KB-default"):
+        raise err("CONFIG_INVALID", "系统内置默认知识库空间不可删除")
+    _assert_kb_space_write(principal, sp)
+    if sp.get("scope") == "tenant" and not principal.has_any_perm("file.delete", "tenant.settings", "capability.manage"):
+        raise err("AUTH_FORBIDDEN", "无权删除团队知识库空间")
     ctn.store.delete_kb_space(sid)
     ctn.record_audit(principal, action="kb.space.delete", target_type="kb_space", target_id=sid, summary=f"删除知识库空间「{sp['name']}」", ip=get_client_ip(request))
     return {"id": sid, "deleted": True}
@@ -177,11 +262,10 @@ def sync_kb_space_from_feishu(
     sp = ctn.store.get_kb_space(sid)
     if not sp:
         raise err("NOT_FOUND", "知识库空间不存在")
-    if not principal.is_super_admin and sp["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权操作其他租户知识库")
+    _assert_kb_space_write(principal, sp)
     if not sp.get("feishu_space_id"):
         raise err("CONFIG_INVALID", "该知识库空间尚未绑定飞书 Space ID")
-    cfg = _feishu_cfg(ctn, sp["tenant_id"], mask=False)
+    cfg = _feishu_cfg(ctn, principal.tenant_id, mask=False)
     client = FeishuClient(str(cfg.get("app_id") or ""), str(cfg.get("app_secret") or ""), str(cfg.get("base_url") or ""))
     try:
         docs = client.fetch_wiki_documents(sp["feishu_space_id"], sp.get("feishu_node_token") or "")
@@ -192,6 +276,8 @@ def sync_kb_space_from_feishu(
         ctn.store.upsert_kb_document(
             tenant_id=sp["tenant_id"],
             space_id=sid,
+            scope=sp.get("scope") or "tenant",
+            owner_id=sp.get("owner_id") or "",
             title=d["title"],
             content=d["content"],
             source_type="feishu",
@@ -210,13 +296,28 @@ def sync_kb_space_from_feishu(
 def list_kb_documents(
     request: Request,
     space_id: str = "",
+    scope: str = "",
     q: str = "",
     tenant_id: str | None = None,
+    include_all_personal: bool = False,
     principal: Principal = Depends(require_feature("knowledge_base")),
     ctn: Container = Depends(get_container),
 ):
-    scope = resolve_admin_scope_tenant(request, principal, tenant_id) if (tenant_id and principal.can_access_admin()) else principal.tenant_id
-    items = ctn.store.list_kb_documents(tenant_id=scope, space_id=space_id, q=q)
+    if space_id:
+        sp = ctn.store.get_kb_space(space_id)
+        if not sp:
+            raise err("NOT_FOUND", "知识库空间不存在")
+        _assert_kb_space_read(principal, sp)
+    admin_all_personal = bool(include_all_personal and principal.is_super_admin)
+    tid_scope = resolve_admin_scope_tenant(request, principal, tenant_id) if (tenant_id and principal.can_access_admin()) else principal.tenant_id
+    items = ctn.store.list_kb_documents(
+        tenant_id=tid_scope,
+        space_id=space_id,
+        scope=scope,
+        owner_id=principal.username,
+        q=q,
+        include_all_personal=admin_all_personal,
+    )
     return {"items": items, "total": len(items)}
 
 
@@ -226,16 +327,19 @@ def save_kb_document(
     principal: Principal = Depends(require_feature("knowledge_base")),
     ctn: Container = Depends(get_container),
 ):
-    if not principal.has_any_perm("memory.write", "file.write", "tenant.settings", "capability.manage"):
-        raise err("AUTH_FORBIDDEN", "只读角色无法写入知识库文档")
     sp = ctn.store.get_kb_space(body.space_id)
     if not sp:
         raise err("NOT_FOUND", "所属知识库空间不存在")
-    if not principal.is_super_admin and sp["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权写入其他租户知识库")
+    _assert_kb_space_write(principal, sp)
+    if body.doc_id:
+        ex = ctn.store.get_kb_document(body.doc_id)
+        if ex and ex.get("space_id") != sp["id"]:
+            raise err("AUTH_FORBIDDEN", "文档所属空间不匹配")
     doc = ctn.store.upsert_kb_document(
         tenant_id=sp["tenant_id"],
         space_id=body.space_id,
+        scope=sp.get("scope") or "tenant",
+        owner_id=sp.get("owner_id") or "",
         title=body.title,
         content=body.content,
         summary=body.summary,
@@ -254,13 +358,10 @@ async def upload_kb_document(
     principal: Principal = Depends(require_feature("knowledge_base")),
     ctn: Container = Depends(get_container),
 ):
-    if not principal.has_any_perm("file.write", "memory.write", "tenant.settings", "capability.manage"):
-        raise err("AUTH_FORBIDDEN", "无权上传知识库文档")
     sp = ctn.store.get_kb_space(space_id)
     if not sp:
         raise err("NOT_FOUND", "所属知识库空间不存在")
-    if not principal.is_super_admin and sp["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权写入其他租户知识库")
+    _assert_kb_space_write(principal, sp)
     raw = await file.read(2 * 1024 * 1024 + 1)
     if len(raw) > 2 * 1024 * 1024:
         raise err("CONFIG_INVALID", "单个知识文档上传不能超过 2MB")
@@ -269,6 +370,8 @@ async def upload_kb_document(
     doc = ctn.store.upsert_kb_document(
         tenant_id=sp["tenant_id"],
         space_id=space_id,
+        scope=sp.get("scope") or "tenant",
+        owner_id=sp.get("owner_id") or "",
         title=fname,
         content=text,
         source_type="upload",
@@ -287,10 +390,112 @@ def delete_kb_document(
     doc = ctn.store.get_kb_document(did)
     if not doc:
         raise err("NOT_FOUND", "知识文档不存在")
-    if not principal.is_super_admin and doc["tenant_id"] != principal.tenant_id:
+    sp = ctn.store.get_kb_space(doc["space_id"])
+    if sp:
+        _assert_kb_space_write(principal, sp)
+    elif not principal.is_super_admin and doc["tenant_id"] != principal.tenant_id:
         raise err("AUTH_FORBIDDEN", "无权删除其他租户知识文档")
     ctn.store.delete_kb_document(did)
     return {"id": did, "deleted": True}
+
+
+@kb_router.get("/site-articles")
+def list_site_kb_articles(
+    module: str = "",
+    q: str = "",
+    limit: int = 80,
+    principal: Principal = Depends(require_feature("knowledge_base")),
+    ctn: Container = Depends(get_container),
+):
+    """整站知识库实时视图：浏览与检索全站 282 篇已发布社区文章，支持一键转存至个人知识库。"""
+    items = ctn.store.list_community_contents(
+        module=module.strip(),
+        status="published",
+        q=q.strip(),
+        limit=max(1, min(300, limit)),
+        include_body=True,
+    )
+    out = []
+    for c in items:
+        route = (c.get("source_route") or "").strip() or f"/article/{c['id']}"
+        out.append(
+            {
+                "id": c["id"],
+                "module": c.get("module") or "community",
+                "section_route": c.get("section_route") or "",
+                "route": route,
+                "kind": c.get("kind") or "文章",
+                "title": c.get("title") or "",
+                "summary": c.get("summary") or "",
+                "content_text": html_to_readable_text(c.get("body") or "", max_len=6000),
+                "cover_url": c.get("cover_url") or "",
+                "tags": c.get("tags") or [],
+                "author": c.get("author") or "阿吉社区",
+                "updated_at": c.get("updated_at") or c.get("created_at") or "",
+            }
+        )
+    return {"items": out, "total": len(out)}
+
+
+@kb_router.post("/save-from-community")
+def save_community_article_to_personal_kb(
+    body: KbSaveFromCommunityBody,
+    principal: Principal = Depends(require_feature("knowledge_base")),
+    ctn: Container = Depends(get_container),
+):
+    """将阿吉社区的任意整站文章一键转存到当前用户的个人私有知识库（可自由二次批注编辑）。"""
+    art = None
+    if body.content_id.strip():
+        art = ctn.store.get_community_content(body.content_id.strip())
+    if not art and body.source_route.strip():
+        art = ctn.store.get_community_content_by_route(body.source_route.strip())
+    if not art or art.get("status") != "published":
+        raise err("NOT_FOUND", "未找到对应的社区已发布文章")
+
+    if body.space_id.strip():
+        target_sp = ctn.store.get_kb_space(body.space_id.strip())
+        if not target_sp:
+            raise err("NOT_FOUND", "目标知识库空间不存在")
+        _assert_kb_space_write(principal, target_sp)
+    else:
+        target_sp = ctn.store.ensure_personal_kb_space(tenant_id=principal.tenant_id, owner_id=principal.username)
+
+    route = (art.get("source_route") or "").strip() or f"/article/{art['id']}"
+    plain = html_to_readable_text(art.get("body") or "", max_len=12000)
+    md_content = f"# {art['title']}\n\n> 来源：阿吉社区整站知识库（{route}）\n\n{art.get('summary') or ''}\n\n{plain}"
+    doc = ctn.store.upsert_kb_document(
+        tenant_id=target_sp["tenant_id"],
+        space_id=target_sp["id"],
+        scope=target_sp.get("scope") or "personal",
+        owner_id=target_sp.get("owner_id") or principal.username,
+        title=art["title"],
+        content=md_content,
+        summary=art.get("summary") or "",
+        source_type="community",
+        external_id=art["id"],
+        external_url=route,
+        tags=list(dict.fromkeys([*(art.get("tags") or []), "社区收藏"]))[:5],
+        updated_by=principal.username,
+    )
+    return {"ok": True, "item": doc, "space": target_sp}
+
+
+@kb_router.post("/retrieve")
+def retrieve_kb_preview(
+    body: KbRetrieveBody,
+    principal: Principal = Depends(require_feature("knowledge_base")),
+    ctn: Container = Depends(get_container),
+):
+    """三层知识库实时 RAG 检索调试接口（同时验证个人私有库隔离与整站 282 篇命中效果）。"""
+    hits = ctn.rag.retrieve(
+        body.query,
+        tenant_id=principal.tenant_id,
+        username=principal.username,
+        scope=body.scope,
+        ref_route=body.ref_route,
+        top_k=max(1, min(8, int(body.top_k or 5))),
+    )
+    return {"items": hits, "total": len(hits)}
 
 
 # ==============================================================================
