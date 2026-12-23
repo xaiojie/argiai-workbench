@@ -617,8 +617,12 @@ export const adminApi = {
   retrieveKb: (body: { query: string; scope?: string; top_k?: number }) =>
     req<{ items: any[]; total: number }>('/api/kb/retrieve', { method: 'POST', body: JSON.stringify(body) }),
 
+  autoDetectMailServer: (email: string) => req<any>('/api/mail/auto-detect', { method: 'POST', body: JSON.stringify({ email }) }),
+  getPlatformSmtp: () => req<{ config: any }>('/api/mail/platform-smtp'),
+  savePlatformSmtp: (body: any) => req<{ config: any }>('/api/mail/platform-smtp', { method: 'PUT', body: JSON.stringify(body) }),
+  testPlatformSmtp: (body?: any) => req<any>('/api/mail/platform-smtp/test', { method: 'POST', body: JSON.stringify(body || {}) }),
   listMailAccounts: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/mail/accounts${qs({ tenant_id })}`),
-  createMailAccount: (body: any) => req<{ item: any }>('/api/mail/accounts', { method: 'POST', body: JSON.stringify(body) }),
+  createMailAccount: (body: any) => req<{ item: any; auto_detected?: any }>('/api/mail/accounts', { method: 'POST', body: JSON.stringify(body) }),
   deleteMailAccount: (aid: string) => req<{ id: string; deleted: boolean }>(`/api/mail/accounts/${encodeURIComponent(aid)}`, { method: 'DELETE' }),
   testMailAccount: (aid: string) => req<any>(`/api/mail/accounts/${encodeURIComponent(aid)}/test`, { method: 'POST' }),
   syncMailAccount: (aid: string) => req<any>(`/api/mail/accounts/${encodeURIComponent(aid)}/sync`, { method: 'POST' }),

@@ -795,14 +795,33 @@ export const api = {
     }),
 
   // Phase 3: Mail Butler
+  autoDetectMailServer: (email: string) =>
+    request<{
+      detected: boolean;
+      domain: string;
+      matched_by: string;
+      mx_hosts: string[];
+      provider_id?: string;
+      provider_name?: string;
+      imap_host?: string;
+      imap_port?: number;
+      smtp_host?: string;
+      smtp_port?: number;
+      use_ssl?: boolean;
+      auth_tip?: string;
+    }>('/api/mail/auto-detect', { method: 'POST', body: JSON.stringify({ email }) }),
+  getPlatformSmtp: () => request<{ config: any }>('/api/mail/platform-smtp'),
   listMailAccounts: () => request<{ items: any[]; total: number }>('/api/mail/accounts'),
   createMailAccount: (body: {
-    label: string;
+    label?: string;
     email: string;
     imap_host?: string;
+    imap_port?: number;
     smtp_host?: string;
+    smtp_port?: number;
+    use_ssl?: boolean;
     password?: string;
-  }) => request<{ item: any }>('/api/mail/accounts', { method: 'POST', body: JSON.stringify(body) }),
+  }) => request<{ item: any; auto_detected?: any }>('/api/mail/accounts', { method: 'POST', body: JSON.stringify(body) }),
   listMailMessages: (accountId = '', folder = '') => {
     const qs = new URLSearchParams();
     if (accountId) qs.set('account_id', accountId);
@@ -810,8 +829,8 @@ export const api = {
     const s = qs.toString();
     return request<{ items: any[]; total: number }>(`/api/mail/messages${s ? `?${s}` : ''}`);
   },
-  createMailDraft: (body: { account_id: string; to_addrs: string; subject: string; body: string }) =>
-    request<{ item: any }>('/api/mail/messages/draft', { method: 'POST', body: JSON.stringify(body) }),
+  createMailDraft: (body: { account_id?: string; to_addrs: string; subject: string; body: string; reply_to?: string }) =>
+    request<{ item: any; mode?: string }>('/api/mail/messages/draft', { method: 'POST', body: JSON.stringify(body) }),
   syncMailAccount: (accountId: string) =>
     request<{ ok: boolean; synced: number }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/sync`, {
       method: 'POST',

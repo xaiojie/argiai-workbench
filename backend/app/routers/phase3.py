@@ -21,11 +21,14 @@ from app.core.errors import err
 from app.core.integrations import (
     DEFAULT_FEISHU_CONFIG,
     DEFAULT_ODOO_CONFIG,
+    DEFAULT_PLATFORM_SMTP,
     FeishuClient,
     OdooJsonRpcClient,
+    detect_mail_server_config,
     send_smtp_email,
     sync_imap_inbox,
     test_mail_account_connection,
+    test_platform_smtp_config,
 )
 from app.core.rag import html_to_readable_text
 from app.core.rbac import Principal
@@ -518,11 +521,133 @@ class MailAccountBody(BaseModel):
     enabled: bool = True
 
 
+class MailAutoDetectBody(BaseModel):
+    email: str = Field(..., min_length=3, max_length=160)
+
+
+class PlatformSmtpBody(BaseModel):
+    enabled: bool | None = None
+    provider_label: str | None = None
+    from_name: str | None = None
+    from_email: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    username: str | None = None
+    password: str | None = None
+    use_ssl: bool | None = None
+    allow_user_relay: bool | None = None
+
+
+class PlatformSmtpTestBody(BaseModel):
+    from_name: str | None = None
+    from_email: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    username: str | None = None
+    password: str | None = None
+    use_ssl: bool | None = None
+    test_to: str = ""
+
+
 class MailComposeBody(BaseModel):
-    account_id: str
+    account_id: str = ""
     to_addrs: str = Field(..., min_length=3)
     subject: str = Field(..., min_length=1)
     body: str = ""
+    reply_to: str = ""
+
+
+def _load_platform_smtp(ctn: Container, *, include_secret: bool = False) -> dict[str, Any]:
+    saved = ctn.store.get_settings("mail_platform_smtp") or {}
+    cfg = {**DEFAULT_PLATFORM_SMTP, **(saved if isinstance(saved, dict) else {})}
+    if not include_secret:
+        out = dict(cfg)
+        out["has_password"] = bool(out.get("password"))
+        out["ready"] = bool(out.get("enabled") and out.get("smtp_host") and (out.get("from_email") or out.get("username")))
+        out.pop("password", None)
+        return out
+    return cfg
+
+
+@mail_router.post("/auto-detect")
+def auto_detect_mail_server(
+    body: MailAutoDetectBody,
+    principal: Principal = Depends(require_feature("mail_butler")),
+):
+    """根据邮箱地址自动推导 IMAP/SMTP 服务器配置（常见大厂直查 + 企业域名 DNS MX 反查）。"""
+    return detect_mail_server_config(body.email, allow_mx_lookup=True)
+
+
+@mail_router.get("/platform-smtp")
+def get_platform_smtp(
+    principal: Principal = Depends(require_feature("mail_butler")),
+    ctn: Container = Depends(get_container),
+):
+    cfg = _load_platform_smtp(ctn, include_secret=False)
+    if not principal.can_access_admin():
+        return {
+            "config": {
+                "enabled": bool(cfg.get("enabled")),
+                "allow_user_relay": bool(cfg.get("allow_user_relay", True)),
+                "ready": bool(cfg.get("ready")),
+                "provider_label": cfg.get("provider_label") or "ArgiAI 平台发信通道",
+                "from_name": cfg.get("from_name") or "ArgiAI 助理",
+                "from_email": cfg.get("from_email") or "",
+            }
+        }
+    return {"config": cfg}
+
+
+@mail_router.put("/platform-smtp")
+def update_platform_smtp(
+    body: PlatformSmtpBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    cur = _load_platform_smtp(ctn, include_secret=True)
+    patch = body.model_dump(exclude_none=True)
+    # 留空密码不覆盖已保存密钥
+    if "password" in patch and not str(patch["password"]).strip():
+        patch.pop("password", None)
+    merged = {**cur, **patch}
+    # 若只填了发件邮箱未填 SMTP 主机，自动推导 SMTP 服务器与端口
+    if merged.get("from_email") and not str(merged.get("smtp_host") or "").strip():
+        det = detect_mail_server_config(str(merged["from_email"]), allow_mx_lookup=True)
+        if det.get("smtp_host"):
+            merged["smtp_host"] = det["smtp_host"]
+            merged["smtp_port"] = int(det.get("smtp_port") or 465)
+            merged["use_ssl"] = bool(det.get("use_ssl", True))
+    ctn.store.set_settings_bulk("mail_platform_smtp", merged)
+    ctn.record_audit(
+        principal,
+        action="mail.platform_smtp.update",
+        target_type="setting",
+        target_id="mail.platform_smtp",
+        summary=f"更新平台默认发信 SMTP（enabled={merged.get('enabled')}, host={merged.get('smtp_host') or '未配置'}）",
+        ip=get_client_ip(request),
+    )
+    return {"config": _load_platform_smtp(ctn, include_secret=False)}
+
+
+@mail_router.post("/platform-smtp/test")
+def test_platform_smtp(
+    body: PlatformSmtpTestBody,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    cur = _load_platform_smtp(ctn, include_secret=True)
+    patch = body.model_dump(exclude_none=True)
+    test_to = str(patch.pop("test_to", "") or "").strip()
+    if "password" in patch and not str(patch["password"]).strip():
+        patch.pop("password", None)
+    merged = {**cur, **patch}
+    if merged.get("from_email") and not str(merged.get("smtp_host") or "").strip():
+        det = detect_mail_server_config(str(merged["from_email"]), allow_mx_lookup=True)
+        if det.get("smtp_host"):
+            merged["smtp_host"] = det["smtp_host"]
+            merged["smtp_port"] = int(det.get("smtp_port") or 465)
+    return test_platform_smtp_config(merged, test_to=test_to)
 
 
 class MailAssistBody(BaseModel):
@@ -555,9 +680,23 @@ def create_mail_account(
 ):
     if not principal.has_any_perm("capability.manage", "tenant.settings", "session.write"):
         raise err("AUTH_FORBIDDEN", "只读角色无法绑定邮箱")
-    acc = ctn.store.create_mail_account(tenant_id=principal.tenant_id, owner_id=principal.username, **body.model_dump())
+    payload = body.model_dump()
+    detected: dict[str, Any] | None = None
+    # 若未手填 IMAP/SMTP 主机，自动按邮箱域名或 DNS MX 推导补全
+    if not str(payload.get("imap_host") or "").strip() or not str(payload.get("smtp_host") or "").strip():
+        detected = detect_mail_server_config(payload["email"], allow_mx_lookup=True)
+        if not str(payload.get("imap_host") or "").strip() and detected.get("imap_host"):
+            payload["imap_host"] = detected["imap_host"]
+            payload["imap_port"] = int(detected.get("imap_port") or 993)
+        if not str(payload.get("smtp_host") or "").strip() and detected.get("smtp_host"):
+            payload["smtp_host"] = detected["smtp_host"]
+            payload["smtp_port"] = int(detected.get("smtp_port") or 465)
+            payload["use_ssl"] = bool(detected.get("use_ssl", True))
+        if (not payload.get("label") or payload.get("label") == "企业邮箱") and detected.get("provider_name"):
+            payload["label"] = detected["provider_name"]
+    acc = ctn.store.create_mail_account(tenant_id=principal.tenant_id, owner_id=principal.username, **payload)
     ctn.record_audit(principal, action="mail.account.create", target_type="mail_account", target_id=acc["id"], summary=f"绑定邮箱账号 {acc['email']}", ip=get_client_ip(request))
-    return {"item": acc}
+    return {"item": acc, "auto_detected": detected}
 
 
 @mail_router.delete("/accounts/{aid}")
@@ -635,7 +774,31 @@ def create_mail_draft(
     principal: Principal = Depends(require_feature("mail_butler")),
     ctn: Container = Depends(get_container),
 ):
-    acc = ctn.store.get_mail_account(body.account_id)
+    acc_id = (body.account_id or "").strip()
+    use_platform = (not acc_id) or acc_id == "platform"
+    if use_platform:
+        pcfg = _load_platform_smtp(ctn, include_secret=False)
+        if not pcfg.get("allow_user_relay", True) and not principal.can_access_admin():
+            raise err("AUTH_FORBIDDEN", "管理员已关闭平台代发通道，请先绑定自有邮箱")
+        # 优先取当前账号邮箱作为 Reply-To（对方回复直达本人邮箱）
+        user_row = ctn.store.get_user_by_username(principal.username) or {}
+        reply_to = (body.reply_to or user_row.get("email") or "").strip()
+        from_email = pcfg.get("from_email") or "platform-relay@argiai"
+        from_display = f"{pcfg.get('from_name') or 'ArgiAI 助理'} <{from_email}>" + (f" (Reply-To: {reply_to})" if reply_to else "")
+        msg = ctn.store.upsert_mail_message(
+            tenant_id=principal.tenant_id,
+            account_id="platform",
+            folder="DRAFTS",
+            from_addr=from_display,
+            to_addrs=body.to_addrs,
+            subject=body.subject,
+            body=body.body,
+            ai_draft_reply=body.body,
+            status="draft",
+        )
+        return {"item": msg, "mode": "platform_relay"}
+
+    acc = ctn.store.get_mail_account(acc_id)
     if not acc:
         raise err("NOT_FOUND", "发件邮箱不存在")
     if not principal.is_super_admin and acc["tenant_id"] != principal.tenant_id:
@@ -651,7 +814,7 @@ def create_mail_draft(
         ai_draft_reply=body.body,
         status="draft",
     )
-    return {"item": msg}
+    return {"item": msg, "mode": "user_account"}
 
 
 @mail_router.post("/messages/{mid}/ai-assist")
@@ -897,24 +1060,67 @@ def approve_and_send_mail(
         ctn.record_audit(principal, action="mail.send.reject", target_type="mail", target_id=mid, summary=f"拒绝外发邮件：{msg['subject']}", ip=get_client_ip(request))
         return {"ok": True, "sent": False, "item": updated}
 
-    acc = ctn.store.get_mail_account(msg["account_id"], include_secret=True)
-    if not acc:
-        raise err("NOT_FOUND", "发件邮箱账号不存在")
     draft = (msg.get("ai_draft_reply") or msg.get("body") or "").strip()
     to_addr = (msg.get("to_addrs") or msg.get("from_addr") or "").strip()
     smtp_error = ""
-    if acc.get("smtp_host"):
-        try:
-            send_smtp_email(acc, to_addrs=to_addr, subject=msg["subject"], body=draft)
-        except Exception as exc:
-            smtp_error = str(exc)
+    used_channel = "user_account"
+
+    if msg.get("account_id") == "platform":
+        used_channel = "platform_relay"
+        pcfg = _load_platform_smtp(ctn, include_secret=True)
+        # 提取 Reply-To（优先从 from_addr 注释中或发起人账号邮箱提取）
+        reply_to = ""
+        m_rt = re.search(r"Reply-To:\s*([^\s)]+)", str(msg.get("from_addr") or ""))
+        if m_rt:
+            reply_to = m_rt.group(1).strip()
+        if not reply_to:
+            u = ctn.store.get_user_by_username(apr.get("subject") or principal.username) or {}
+            reply_to = str(u.get("email") or "").strip()
+        if pcfg.get("enabled") and pcfg.get("smtp_host"):
+            try:
+                send_smtp_email(
+                    pcfg,
+                    to_addrs=to_addr,
+                    subject=msg["subject"],
+                    body=draft,
+                    from_name=str(pcfg.get("from_name") or "ArgiAI 助理"),
+                    reply_to=reply_to,
+                )
+            except Exception as exc:
+                smtp_error = str(exc)
+    else:
+        acc = ctn.store.get_mail_account(msg["account_id"], include_secret=True)
+        if not acc:
+            raise err("NOT_FOUND", "发件邮箱账号不存在")
+        if acc.get("smtp_host") and acc.get("password"):
+            try:
+                send_smtp_email(acc, to_addrs=to_addr, subject=msg["subject"], body=draft)
+            except Exception as exc:
+                smtp_error = str(exc)
+        else:
+            # 用户邮箱未配密码/SMTP 时，如平台兜底代发通道已就绪则自动兜底投递（Reply-To=用户本人邮箱）
+            pcfg = _load_platform_smtp(ctn, include_secret=True)
+            if pcfg.get("enabled") and pcfg.get("allow_user_relay", True) and pcfg.get("smtp_host"):
+                used_channel = "platform_fallback"
+                try:
+                    send_smtp_email(
+                        pcfg,
+                        to_addrs=to_addr,
+                        subject=msg["subject"],
+                        body=draft,
+                        from_name=str(acc.get("label") or pcfg.get("from_name") or "ArgiAI 助理"),
+                        reply_to=str(acc.get("email") or ""),
+                    )
+                except Exception as exc:
+                    smtp_error = str(exc)
+
     if smtp_error:
         updated = ctn.store.update_mail_message(mid, {"status": "send_failed"})
         raise err("INTERNAL_ERROR", f"审批已通过，但 SMTP 投递失败：{smtp_error}")
 
     updated = ctn.store.update_mail_message(mid, {"status": "sent", "folder": "SENT"})
-    ctn.record_audit(principal, action="mail.send.approved", target_type="mail", target_id=mid, summary=f"批准并外发邮件至 {to_addr}：{msg['subject']}", ip=get_client_ip(request))
-    return {"ok": True, "sent": True, "item": updated}
+    ctn.record_audit(principal, action="mail.send.approved", target_type="mail", target_id=mid, summary=f"批准并外发邮件（{used_channel}）至 {to_addr}：{msg['subject']}", ip=get_client_ip(request))
+    return {"ok": True, "sent": True, "channel": used_channel, "item": updated}
 
 
 # ==============================================================================

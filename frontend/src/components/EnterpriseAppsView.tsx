@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Database,
   Loader2,
   Mail,
@@ -10,7 +12,9 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { api, streamMailAiAssist } from '../lib/api';
 import { MAIL_PROVIDER_PRESETS, MailProviderIcon, OdooIcon } from './EcosystemIcons';
@@ -33,6 +37,7 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
 
   // ---------------- Mail Butler ----------------
   const [mailAccounts, setMailAccounts] = useState<any[]>([]);
+  const [platformSmtp, setPlatformSmtp] = useState<any>(null);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [folder, setFolder] = useState('');
   const [mails, setMails] = useState<any[]>([]);
@@ -47,12 +52,20 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
   const [draftTo, setDraftTo] = useState('');
   const [draftSubject, setDraftSubject] = useState('');
   const [draftBody, setDraftBody] = useState('');
+  const [draftReplyTo, setDraftReplyTo] = useState('');
   const [showBindAcc, setShowBindAcc] = useState(false);
   const [accLabel, setAccLabel] = useState('');
   const [accEmail, setAccEmail] = useState('');
   const [accImap, setAccImap] = useState('');
+  const [accImapPort, setAccImapPort] = useState(993);
   const [accSmtp, setAccSmtp] = useState('');
+  const [accSmtpPort, setAccSmtpPort] = useState(465);
+  const [accUseSsl, setAccUseSsl] = useState(true);
   const [accPwd, setAccPwd] = useState('');
+  const [detectingMail, setDetectingMail] = useState(false);
+  const [detectedInfo, setDetectedInfo] = useState<any>(null);
+  const [showAdvancedMail, setShowAdvancedMail] = useState(false);
+  const detectTimerRef = useRef<number | null>(null);
 
   // ---------------- Odoo ERP ----------------
   const [odooCfg, setOdooCfg] = useState<any>(null);
@@ -73,12 +86,14 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
   const loadMail = async (accId = selectedAccountId, fld = folder) => {
     if (!mailEnabled) return;
     try {
-      const [aRes, mRes] = await Promise.all([
+      const [aRes, mRes, pRes] = await Promise.all([
         api.listMailAccounts(),
         api.listMailMessages(accId, fld),
+        api.getPlatformSmtp().catch(() => ({ config: null })),
       ]);
       const accs = aRes.items || [];
       setMailAccounts(accs);
+      setPlatformSmtp(pRes.config || null);
       if (!accId && accs.length > 0) setSelectedAccountId(accs[0].id);
       const list = mRes.items || [];
       setMails(list);
@@ -90,6 +105,39 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
       }
     } catch (err: any) {
       setNotice(err?.message || '加载邮件数据失败');
+    }
+  };
+
+  const runAutoDetect = async (rawEmail: string) => {
+    const val = rawEmail.trim();
+    if (!val.includes('@') || !val.split('@')[1]?.includes('.')) return;
+    setDetectingMail(true);
+    try {
+      const det = await api.autoDetectMailServer(val);
+      setDetectedInfo(det);
+      if (det.imap_host) setAccImap(det.imap_host);
+      if (det.imap_port) setAccImapPort(Number(det.imap_port) || 993);
+      if (det.smtp_host) setAccSmtp(det.smtp_host);
+      if (det.smtp_port) setAccSmtpPort(Number(det.smtp_port) || 465);
+      if (typeof det.use_ssl === 'boolean') setAccUseSsl(det.use_ssl);
+      if (det.provider_name && !accLabel.trim()) setAccLabel(det.provider_name);
+      if (!det.detected) setShowAdvancedMail(true);
+    } catch {
+      // ignore transient errors
+    } finally {
+      setDetectingMail(false);
+    }
+  };
+
+  const handleAccEmailChange = (val: string) => {
+    setAccEmail(val);
+    if (detectTimerRef.current) window.clearTimeout(detectTimerRef.current);
+    if (val.includes('@') && val.split('@')[1]?.includes('.')) {
+      detectTimerRef.current = window.setTimeout(() => {
+        void runAutoDetect(val);
+      }, 450);
+    } else {
+      setDetectedInfo(null);
     }
   };
 
@@ -119,8 +167,8 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
   }, [selectedAccountId, folder]);
 
   const handleSyncMail = async () => {
-    if (!selectedAccountId) {
-      setNotice('请先点击「绑定邮箱」添加企业 IMAP/SMTP 邮箱账号');
+    if (!selectedAccountId || selectedAccountId === 'platform') {
+      setNotice('请先在下拉框选择一个已绑定的自有邮箱再拉取收件箱（平台代发通道仅用于发信）');
       return;
     }
     setSyncingMail(true);
@@ -140,10 +188,13 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
     if (!accEmail.trim()) return;
     try {
       const res = await api.createMailAccount({
-        label: accLabel.trim() || accEmail.trim(),
+        label: accLabel.trim() || detectedInfo?.provider_name || accEmail.trim(),
         email: accEmail.trim(),
         imap_host: accImap.trim(),
+        imap_port: accImapPort,
         smtp_host: accSmtp.trim(),
+        smtp_port: accSmtpPort,
+        use_ssl: accUseSsl,
         password: accPwd,
       });
       setAccLabel('');
@@ -151,9 +202,12 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
       setAccImap('');
       setAccSmtp('');
       setAccPwd('');
+      setDetectedInfo(null);
+      setShowAdvancedMail(false);
       setShowBindAcc(false);
       if (res.item?.id) setSelectedAccountId(res.item.id);
-      setNotice(`已绑定邮箱账号「${res.item?.label || res.item?.email}」`);
+      const autoHint = res.item?.smtp_host ? `（已自动配置 ${res.item.smtp_host}）` : '';
+      setNotice(`已绑定自有邮箱「${res.item?.label || res.item?.email}」${autoHint}`);
       await loadMail(res.item?.id || '', folder);
     } catch (err: any) {
       setNotice(err?.message || '绑定邮箱失败');
@@ -162,24 +216,26 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
 
   const handleCreateDraft = async (e: React.FormEvent) => {
     e.preventDefault();
-    const accId = selectedAccountId || mailAccounts[0]?.id;
-    if (!accId) {
-      setNotice('暂无已绑定邮箱账号，请先在后台添加邮箱账号');
-      return;
-    }
+    const accId = selectedAccountId || mailAccounts[0]?.id || 'platform';
     try {
       const res = await api.createMailDraft({
         account_id: accId,
         to_addrs: draftTo.trim(),
         subject: draftSubject.trim(),
         body: draftBody.trim(),
+        reply_to: accId === 'platform' ? draftReplyTo.trim() : undefined,
       });
       setDraftTo('');
       setDraftSubject('');
       setDraftBody('');
+      setDraftReplyTo('');
       setShowCompose(false);
       setActiveMail(res.item);
-      setNotice('邮件草稿已保存，可点击 AI 优化或提交外发审批');
+      setNotice(
+        res.mode === 'platform_relay'
+          ? '已通过「平台免配置代发通道」保存草稿，可点击 AI 润色或提交外发审批'
+          : '邮件草稿已保存，可点击 AI 优化或提交外发审批',
+      );
       await loadMail(selectedAccountId, folder);
     } catch (err: any) {
       setNotice(err?.message || '创建草稿失败');
@@ -380,12 +436,17 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                   onChange={(e) => setSelectedAccountId(e.target.value)}
                   className="flex-1 px-2.5 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink"
                 >
-                  <option value="">全部邮箱账号</option>
+                  <option value="">全部发信/收件记录</option>
                   {mailAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.label || a.email} ({a.email})
                     </option>
                   ))}
+                  {platformSmtp?.allow_user_relay !== false && (
+                    <option value="platform">
+                      ⚡ 平台免配置代发{platformSmtp?.ready ? `（${platformSmtp.from_email}）` : '（草稿/兜底）'}
+                    </option>
+                  )}
                 </select>
                 <button
                   onClick={() => {
@@ -437,21 +498,36 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
             </div>
 
             {showBindAcc && (
-              <form onSubmit={handleBindAccount} className="p-3 border-b border-line bg-surface space-y-2">
-                <div className="text-xs font-semibold text-ink">绑定企业邮箱账号</div>
+              <form onSubmit={handleBindAccount} className="p-3 border-b border-line bg-surface space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-ink">绑定自有邮箱（自动识别 SMTP）</div>
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">仅需填邮箱+授权码</span>
+                </div>
                 <div className="grid grid-cols-4 gap-1">
                   {MAIL_PROVIDER_PRESETS.slice(0, 7).map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => {
-                        if (!accLabel.trim()) setAccLabel(p.label);
+                        setAccLabel(p.label);
                         setAccImap(p.imap);
                         setAccSmtp(p.smtp);
+                        setAccSmtpPort(p.id === 'outlook' ? 587 : 465);
+                        setAccImapPort(993);
+                        setAccUseSsl(true);
+                        setDetectedInfo({
+                          detected: true,
+                          matched_by: 'preset',
+                          provider_id: p.id,
+                          provider_name: p.label,
+                          imap_host: p.imap,
+                          smtp_host: p.smtp,
+                          smtp_port: p.id === 'outlook' ? 587 : 465,
+                        });
                       }}
-                      title={`${p.label}（一键填入 ${p.imap}）`}
+                      title={`${p.label}（一键预设 ${p.smtp}）`}
                       className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-lg border text-[10px] transition cursor-pointer ${
-                        accImap === p.imap
+                        accSmtp === p.smtp
                           ? 'bg-brand-soft/70 border-brand/40 text-brand font-semibold'
                           : 'bg-panel/60 border-line text-muted hover:text-ink hover:border-brand/30'
                       }`}
@@ -461,41 +537,113 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                     </button>
                   ))}
                 </div>
-                <input
-                  value={accLabel}
-                  onChange={(e) => setAccLabel(e.target.value)}
-                  placeholder="邮箱别名（如：商务邮箱）"
-                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
-                />
-                <input
-                  type="email"
-                  value={accEmail}
-                  onChange={(e) => setAccEmail(e.target.value)}
-                  placeholder="邮箱地址（如 sales@company.com）*"
-                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
-                  required
-                />
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex items-center gap-1.5">
                   <input
-                    value={accImap}
-                    onChange={(e) => setAccImap(e.target.value)}
-                    placeholder="IMAP 主机（可选）"
-                    className="px-2 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                    type="email"
+                    value={accEmail}
+                    onChange={(e) => handleAccEmailChange(e.target.value)}
+                    onBlur={() => void runAutoDetect(accEmail)}
+                    placeholder="输入邮箱地址（如 name@qq.com / sales@公司域名）*"
+                    className="flex-1 px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                    required
                   />
-                  <input
-                    value={accSmtp}
-                    onChange={(e) => setAccSmtp(e.target.value)}
-                    placeholder="SMTP 主机（可选）"
-                    className="px-2 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
-                  />
+                  <button
+                    type="button"
+                    disabled={detectingMail || !accEmail.includes('@')}
+                    onClick={() => void runAutoDetect(accEmail)}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-line bg-panel text-[11px] text-brand hover:border-brand/50 disabled:opacity-40 cursor-pointer shrink-0"
+                    title="按域名与 DNS MX 自动识别 SMTP/IMAP"
+                  >
+                    {detectingMail ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wand2 className="w-3 h-3" />}
+                    识别
+                  </button>
                 </div>
+
+                {detectedInfo && (
+                  <div
+                    className={`p-2 rounded-lg border text-[11px] space-y-1 ${
+                      detectedInfo.detected
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <MailProviderIcon email={accEmail} imapHost={detectedInfo.imap_host} size={13} />
+                      <span className="truncate">
+                        {detectedInfo.detected ? '已自动推导：' : '已预填惯例：'}
+                        {detectedInfo.provider_name}
+                        {detectedInfo.matched_by === 'mx' && detectedInfo.mx_hosts?.[0] ? ` (MX: ${detectedInfo.mx_hosts[0]})` : ''}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono opacity-85 truncate">
+                      SMTP {accSmtp || detectedInfo.smtp_host}:{accSmtpPort} · IMAP {accImap || detectedInfo.imap_host}:{accImapPort}
+                    </div>
+                    {detectedInfo.auth_tip && <div className="text-[10px] opacity-90 leading-snug">{detectedInfo.auth_tip}</div>}
+                  </div>
+                )}
+
                 <input
                   type="password"
                   value={accPwd}
                   onChange={(e) => setAccPwd(e.target.value)}
-                  placeholder="授权码 / 密码（可选，留空仅草稿演练）"
+                  placeholder="邮箱授权码 / 客户端密码（填好即可收信并以本人邮箱发信）"
                   className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
                 />
+
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedMail((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-ink cursor-pointer"
+                >
+                  {showAdvancedMail ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                  高级服务器设置（别名 / SMTP / IMAP，通常无需手填）
+                </button>
+
+                {showAdvancedMail && (
+                  <div className="space-y-1.5 pt-1 border-t border-line/70">
+                    <input
+                      value={accLabel}
+                      onChange={(e) => setAccLabel(e.target.value)}
+                      placeholder="邮箱别名（留空自动取服务商名）"
+                      className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        value={accImap}
+                        onChange={(e) => setAccImap(e.target.value)}
+                        placeholder="IMAP 主机"
+                        className="col-span-2 px-2 py-1.5 text-xs font-mono bg-panel border border-line rounded-lg text-ink"
+                      />
+                      <input
+                        type="number"
+                        value={accImapPort}
+                        onChange={(e) => setAccImapPort(Number(e.target.value) || 993)}
+                        placeholder="993"
+                        className="px-2 py-1.5 text-xs font-mono bg-panel border border-line rounded-lg text-ink"
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        value={accSmtp}
+                        onChange={(e) => setAccSmtp(e.target.value)}
+                        placeholder="SMTP 主机"
+                        className="col-span-2 px-2 py-1.5 text-xs font-mono bg-panel border border-line rounded-lg text-ink"
+                      />
+                      <input
+                        type="number"
+                        value={accSmtpPort}
+                        onChange={(e) => setAccSmtpPort(Number(e.target.value) || 465)}
+                        placeholder="465"
+                        className="px-2 py-1.5 text-xs font-mono bg-panel border border-line rounded-lg text-ink"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-muted cursor-pointer">
+                      <input type="checkbox" checked={accUseSsl} onChange={(e) => setAccUseSsl(e.target.checked)} className="accent-brand" />
+                      启用 SSL / STARTTLS 加密传输
+                    </label>
+                  </div>
+                )}
+
                 <div className="flex justify-end gap-1.5">
                   <button type="button" onClick={() => setShowBindAcc(false)} className="px-2 py-1 text-xs text-muted cursor-pointer">
                     取消
@@ -509,18 +657,42 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
 
             {showCompose && (
               <form onSubmit={handleCreateDraft} className="p-3 border-b border-line bg-surface space-y-2">
-                <div className="text-xs font-semibold text-ink">起草新邮件</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-ink">起草新邮件</div>
+                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-brand-soft text-brand">
+                    {(!selectedAccountId || selectedAccountId === 'platform') && mailAccounts.length === 0 ? (
+                      <>
+                        <Zap className="w-2.5 h-2.5" /> 平台免配置代发
+                      </>
+                    ) : selectedAccountId === 'platform' ? (
+                      <>
+                        <Zap className="w-2.5 h-2.5" /> 平台免配置代发
+                      </>
+                    ) : (
+                      '本人邮箱直发'
+                    )}
+                  </span>
+                </div>
                 <input
                   value={draftTo}
                   onChange={(e) => setDraftTo(e.target.value)}
-                  placeholder="收件人邮箱"
+                  placeholder="收件人邮箱 *"
                   className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
                   required
                 />
+                {(selectedAccountId === 'platform' || (!selectedAccountId && mailAccounts.length === 0)) && (
+                  <input
+                    type="email"
+                    value={draftReplyTo}
+                    onChange={(e) => setDraftReplyTo(e.target.value)}
+                    placeholder="对方回复接收邮箱（Reply-To，留空自动用你的账号邮箱）"
+                    className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                  />
+                )}
                 <input
                   value={draftSubject}
                   onChange={(e) => setDraftSubject(e.target.value)}
-                  placeholder="邮件主题"
+                  placeholder="邮件主题 *"
                   className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
                   required
                 />
@@ -528,7 +700,7 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                   rows={3}
                   value={draftBody}
                   onChange={(e) => setDraftBody(e.target.value)}
-                  placeholder="邮件正文..."
+                  placeholder="邮件正文（写个提纲即可，保存后可点「AI 一键润色/草拟」）..."
                   className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
                   required
                 />

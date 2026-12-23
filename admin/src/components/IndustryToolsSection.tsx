@@ -8,11 +8,12 @@ import {
   RefreshCw,
   Save,
   Trash2,
+  Wand2,
   X,
   Zap,
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
-import { Badge, Card, EmptyState, formatTime, SectionHeader } from './UiKit';
+import { Badge, Card, EmptyState, formatTime, SectionHeader, ToggleSwitch } from './UiKit';
 import { FeishuBrandIcon, MailProviderIcon, OdooIcon } from './EcosystemIcons';
 
 export const IndustryToolsSection: React.FC<{
@@ -37,6 +38,10 @@ export const IndustryToolsSection: React.FC<{
   const [ragHits, setRagHits] = useState<any[] | null>(null);
 
   // Mail Butler
+  const [platformSmtp, setPlatformSmtp] = useState<any>({});
+  const [pSmtpTestTo, setPSmtpTestTo] = useState('');
+  const [savingPSmtp, setSavingPSmtp] = useState(false);
+  const [testingPSmtp, setTestingPSmtp] = useState(false);
   const [mailAccs, setMailAccs] = useState<any[]>([]);
   const [mailMsgs, setMailMsgs] = useState<any[]>([]);
   const [mLabel, setMLabel] = useState('');
@@ -44,6 +49,7 @@ export const IndustryToolsSection: React.FC<{
   const [mImap, setMImap] = useState('');
   const [mSmtp, setMSmtp] = useState('');
   const [mPwd, setMPwd] = useState('');
+  const [mDetectInfo, setMDetectInfo] = useState<any>(null);
 
   // Odoo ERP
   const [odooCfg, setOdooCfg] = useState<any>({});
@@ -57,12 +63,13 @@ export const IndustryToolsSection: React.FC<{
   const loadAll = async () => {
     const tid = scopeTenant !== '*' ? scopeTenant : undefined;
     try {
-      const [fc, sp, dm, ma, mm, oc, oa] = await Promise.all([
+      const [fc, sp, dm, ma, mm, ps, oc, oa] = await Promise.all([
         adminApi.getFeishuConfig().catch(() => ({ config: {} })),
         adminApi.listKbSpaces(tid, true).catch(() => ({ items: [], site_articles_count: 0 })),
         adminApi.listKbDocuments({ tenant_id: tid, include_all_personal: '1' }).catch(() => ({ items: [] })),
         adminApi.listMailAccounts(tid).catch(() => ({ items: [] })),
         adminApi.listMailMessages({ tenant_id: tid }).catch(() => ({ items: [] })),
+        adminApi.getPlatformSmtp().catch(() => ({ config: {} })),
         adminApi.getOdooConfig().catch(() => ({ config: {} })),
         adminApi.listOdooWriteApprovals().catch(() => ({ items: [] })),
       ]);
@@ -73,6 +80,7 @@ export const IndustryToolsSection: React.FC<{
       setDocs(dm.items || []);
       setMailAccs(ma.items || []);
       setMailMsgs(mm.items || []);
+      setPlatformSmtp(ps.config || {});
       setOdooCfg(oc.config || {});
       setOdooModelsText(((oc.config || {}).allowed_models || []).join(', '));
       setOdooApprovals(oa.items || []);
@@ -327,24 +335,235 @@ export const IndustryToolsSection: React.FC<{
       {/* TAB 2: Mail Butler */}
       {tab === 'mail' && (
         <div className="space-y-5">
-          <Card title="绑定企业邮箱（IMAP 收信 / SMTP 发信）" subtitle="支持企业微信邮箱、阿里企业邮、QQ/163 授权码与标准自建邮件服务器">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 mb-4">
-              <input value={mLabel} onChange={(e) => setMLabel(e.target.value)} placeholder="别名（如：商务邮箱）" className="px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink" />
-              <input value={mEmail} onChange={(e) => setMEmail(e.target.value)} placeholder="邮箱地址" className="px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
-              <input value={mImap} onChange={(e) => setMImap(e.target.value)} placeholder="IMAP 主机 (imap.exmail...)" className="px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
-              <input value={mSmtp} onChange={(e) => setMSmtp(e.target.value)} placeholder="SMTP 主机 (smtp.exmail...)" className="px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+          {/* Platform Fallback SMTP Relay Card */}
+          <Card
+            title="平台默认发信 SMTP（零门槛代发兜底通道）"
+            subtitle="配置一次后，未绑定自有邮箱的成员也能直接通过平台通道发信（Reply-To 自动指向成员本人邮箱），仍受高危外发审批门管控"
+            right={
+              <div className="flex items-center gap-2">
+                <Badge tone={platformSmtp.ready ? 'green' : platformSmtp.enabled ? 'amber' : 'default'}>
+                  {platformSmtp.ready ? '已就绪' : platformSmtp.enabled ? '待填发信凭证' : '未启用'}
+                </Badge>
+                <button
+                  type="button"
+                  disabled={testingPSmtp}
+                  onClick={async () => {
+                    setTestingPSmtp(true);
+                    try {
+                      const r = await adminApi.testPlatformSmtp({ ...platformSmtp, test_to: pSmtpTestTo.trim() });
+                      onToast(r.ok ? r.detail || '平台 SMTP 连通正常' : `测试失败：${r.error || '请检查 SMTP 配置'}`, r.ok);
+                    } catch (e: any) {
+                      onToast(e?.message || '平台 SMTP 测试失败', false);
+                    } finally {
+                      setTestingPSmtp(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs bg-panel border border-line text-ink cursor-pointer disabled:opacity-50"
+                >
+                  <Zap className="w-3.5 h-3.5 text-amber-500" />
+                  {testingPSmtp ? '测试中...' : pSmtpTestTo.trim() ? '发测试信' : '测通 SMTP'}
+                </button>
+                {canManage && (
+                  <button
+                    type="button"
+                    disabled={savingPSmtp}
+                    onClick={async () => {
+                      setSavingPSmtp(true);
+                      try {
+                        const r = await adminApi.savePlatformSmtp(platformSmtp);
+                        setPlatformSmtp(r.config || {});
+                        onToast('平台默认发信 SMTP 已保存生效');
+                      } catch (e: any) {
+                        onToast(e?.message || '保存失败', false);
+                      } finally {
+                        setSavingPSmtp(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {savingPSmtp ? '保存中...' : '保存平台 SMTP'}
+                  </button>
+                )}
+              </div>
+            }
+          >
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-panel border border-line flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-ink">启用平台默认发信通道</div>
+                    <div className="text-[11px] text-muted">开启后审批通过的平台代发邮件将通过下方 SMTP 真实投递</div>
+                  </div>
+                  <ToggleSwitch
+                    checked={Boolean(platformSmtp.enabled)}
+                    disabled={!canManage}
+                    onChange={(v) => setPlatformSmtp((p: any) => ({ ...p, enabled: v }))}
+                  />
+                </div>
+                <div className="p-3 rounded-xl bg-panel border border-line flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-ink">允许普通成员免绑邮箱直接代发</div>
+                    <div className="text-[11px] text-muted">关闭后成员须先绑定自有邮箱才可发信（仍支持自有邮箱域名自动推导 SMTP）</div>
+                  </div>
+                  <ToggleSwitch
+                    checked={platformSmtp.allow_user_relay !== false}
+                    disabled={!canManage}
+                    onChange={(v) => setPlatformSmtp((p: any) => ({ ...p, allow_user_relay: v }))}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">发件人显示名</label>
+                  <input
+                    value={platformSmtp.from_name || ''}
+                    onChange={(e) => setPlatformSmtp({ ...platformSmtp, from_name: e.target.value })}
+                    placeholder="ArgiAI 助理"
+                    className="w-full px-3 py-2 text-xs bg-panel border border-line rounded-xl text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1 flex items-center justify-between">
+                    <span>平台发件邮箱</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!platformSmtp.from_email?.includes('@')) return;
+                        const d = await adminApi.autoDetectMailServer(platformSmtp.from_email);
+                        if (d.smtp_host) {
+                          setPlatformSmtp((prev: any) => ({
+                            ...prev,
+                            smtp_host: d.smtp_host,
+                            smtp_port: d.smtp_port || 465,
+                            use_ssl: d.use_ssl ?? true,
+                          }));
+                          onToast(`已自动识别：${d.provider_name}（${d.smtp_host}:${d.smtp_port}）`);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 text-[10px] text-brand hover:underline cursor-pointer"
+                    >
+                      <Wand2 className="w-3 h-3" /> 自动识别 SMTP
+                    </button>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <MailProviderIcon email={platformSmtp.from_email} imapHost={platformSmtp.smtp_host} size={16} withBadge />
+                    <input
+                      value={platformSmtp.from_email || ''}
+                      onChange={(e) => setPlatformSmtp({ ...platformSmtp, from_email: e.target.value })}
+                      placeholder="bot@company.com / xxx@qq.com"
+                      className="flex-1 px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">SMTP 服务器与端口</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <input
+                      value={platformSmtp.smtp_host || ''}
+                      onChange={(e) => setPlatformSmtp({ ...platformSmtp, smtp_host: e.target.value })}
+                      placeholder="smtp.exmail.qq.com"
+                      className="col-span-2 px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
+                    />
+                    <input
+                      type="number"
+                      value={platformSmtp.smtp_port || 465}
+                      onChange={(e) => setPlatformSmtp({ ...platformSmtp, smtp_port: Number(e.target.value) || 465 })}
+                      className="px-2.5 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">SMTP 登录账号（留空默认同发件邮箱）</label>
+                  <input
+                    value={platformSmtp.username || ''}
+                    onChange={(e) => setPlatformSmtp({ ...platformSmtp, username: e.target.value })}
+                    placeholder="留空则使用上方发件邮箱"
+                    className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">授权码 / 密码</label>
+                  <input
+                    type="password"
+                    value={platformSmtp.password || ''}
+                    onChange={(e) => setPlatformSmtp({ ...platformSmtp, password: e.target.value })}
+                    placeholder={platformSmtp.has_password ? '已加密保存（留空保持不变）' : '输入邮箱授权码或客户端密码'}
+                    className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">测试收件邮箱（可选，填入后点上方发测试信）</label>
+                  <input
+                    type="email"
+                    value={pSmtpTestTo}
+                    onChange={(e) => setPSmtpTestTo(e.target.value)}
+                    placeholder="test@yourmail.com（留空仅测 SMTP 登录）"
+                    className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
+                  />
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <Card
+            title="租户 / 个人自有邮箱管理（自动推导 IMAP / SMTP）"
+            subtitle="只需输入邮箱地址与授权码，系统自动按 @域名 与 DNS MX 记录补全腾讯企业邮、阿里企业邮、飞书、QQ、163、Gmail、Outlook 主机"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 mb-2.5">
+              <input value={mLabel} onChange={(e) => setMLabel(e.target.value)} placeholder="别名（留空自动填）" className="px-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink" />
+              <div className="flex items-center gap-1">
+                <input
+                  value={mEmail}
+                  onChange={(e) => setMEmail(e.target.value)}
+                  onBlur={async () => {
+                    if (!mEmail.includes('@') || !mEmail.split('@')[1]?.includes('.')) return;
+                    try {
+                      const d = await adminApi.autoDetectMailServer(mEmail);
+                      setMDetectInfo(d);
+                      if (d.imap_host && !mImap) setMImap(d.imap_host);
+                      if (d.smtp_host && !mSmtp) setMSmtp(d.smtp_host);
+                      if (d.provider_name && !mLabel) setMLabel(d.provider_name);
+                    } catch {
+                      /* ignore */
+                    }
+                  }}
+                  placeholder="邮箱地址 *"
+                  className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
+                />
+                <button
+                  type="button"
+                  title="自动识别 IMAP/SMTP"
+                  onClick={async () => {
+                    if (!mEmail.includes('@')) return;
+                    const d = await adminApi.autoDetectMailServer(mEmail);
+                    setMDetectInfo(d);
+                    if (d.imap_host) setMImap(d.imap_host);
+                    if (d.smtp_host) setMSmtp(d.smtp_host);
+                    if (d.provider_name && !mLabel) setMLabel(d.provider_name);
+                    onToast(`${d.detected ? '自动识别成功' : '已预填惯例'}：${d.provider_name}`);
+                  }}
+                  className="p-1.5 rounded-xl bg-panel border border-line text-brand hover:border-brand cursor-pointer shrink-0"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <input value={mImap} onChange={(e) => setMImap(e.target.value)} placeholder="IMAP 主机（留空自动推导）" className="px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
+              <input value={mSmtp} onChange={(e) => setMSmtp(e.target.value)} placeholder="SMTP 主机（留空自动推导）" className="px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
               <input type="password" value={mPwd} onChange={(e) => setMPwd(e.target.value)} placeholder="邮箱密码/授权码" className="px-3 py-1.5 text-xs font-mono bg-panel border border-line rounded-xl text-ink" />
               <button
                 type="button"
                 onClick={async () => {
                   if (!mEmail.trim()) return;
-                  await adminApi.createMailAccount({ label: mLabel || mEmail, email: mEmail.trim(), imap_host: mImap.trim(), smtp_host: mSmtp.trim(), password: mPwd });
+                  const res = await adminApi.createMailAccount({ label: mLabel || undefined, email: mEmail.trim(), imap_host: mImap.trim(), smtp_host: mSmtp.trim(), password: mPwd });
                   setMLabel('');
                   setMEmail('');
                   setMImap('');
                   setMSmtp('');
                   setMPwd('');
-                  onToast('已绑定邮箱账号');
+                  setMDetectInfo(null);
+                  onToast(`已绑定邮箱「${res.item?.email}」（SMTP: ${res.item?.smtp_host || '未填'}）`);
                   await loadAll();
                 }}
                 className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white cursor-pointer"
@@ -352,6 +571,17 @@ export const IndustryToolsSection: React.FC<{
                 绑定邮箱
               </button>
             </div>
+            {mDetectInfo && (
+              <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5">
+                  <MailProviderIcon email={mEmail} imapHost={mDetectInfo.imap_host} size={14} withBadge={false} />
+                  <b>{mDetectInfo.provider_name}</b>
+                  {mDetectInfo.matched_by === 'mx' && mDetectInfo.mx_hosts?.[0] ? `（MX: ${mDetectInfo.mx_hosts[0]}）` : ''}
+                  · SMTP {mDetectInfo.smtp_host}:{mDetectInfo.smtp_port}
+                </span>
+                <span className="opacity-85">{mDetectInfo.auth_tip}</span>
+              </div>
+            )}
             {mailAccs.length === 0 ? (
               <EmptyState text="尚未绑定企业邮箱" />
             ) : (

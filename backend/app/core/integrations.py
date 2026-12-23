@@ -9,10 +9,15 @@ from __future__ import annotations
 import email
 import imaplib
 import json
+import os
+import random
 import smtplib
+import socket
+import struct
 import time
 from email.header import decode_header
 from email.mime.text import MIMEText
+from email.utils import formataddr
 from typing import Any
 
 import httpx
@@ -92,8 +97,439 @@ class FeishuClient:
 
 
 # ==============================================================================
-# 2. 邮件管家真实 IMAP / SMTP 客户端
+# 2. 邮件管家真实 IMAP / SMTP 客户端 + 域名/DNS MX 自动推导 + 平台兜底代发
 # ==============================================================================
+DEFAULT_PLATFORM_SMTP: dict[str, Any] = {
+    "enabled": False,
+    "provider_label": "ArgiAI 平台发信通道",
+    "from_name": "ArgiAI 助理",
+    "from_email": "",
+    "smtp_host": "",
+    "smtp_port": 465,
+    "username": "",
+    "password": "",
+    "use_ssl": True,
+    "allow_user_relay": True,
+}
+
+# 常见个人/企业邮箱域名直查表（零网络延迟）
+_KNOWN_MAIL_DOMAINS: dict[str, dict[str, Any]] = {
+    "qq.com": {
+        "provider_id": "qq",
+        "provider_name": "QQ 邮箱",
+        "imap_host": "imap.qq.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.qq.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请前往 QQ 邮箱「设置 → 账户 → POP3/IMAP/SMTP」开启服务并获取 16 位授权码",
+    },
+    "foxmail.com": {
+        "provider_id": "qq",
+        "provider_name": "Foxmail / QQ 邮箱",
+        "imap_host": "imap.qq.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.qq.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "Foxmail 共用 QQ 邮箱通道，请使用 QQ 邮箱生成的 16 位授权码登录",
+    },
+    "163.com": {
+        "provider_id": "netease",
+        "provider_name": "网易 163 邮箱",
+        "imap_host": "imap.163.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.163.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在 163 邮箱「设置 → POP3/SMTP/IMAP」开启并新增客户端授权密码",
+    },
+    "126.com": {
+        "provider_id": "netease",
+        "provider_name": "网易 126 邮箱",
+        "imap_host": "imap.126.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.126.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在 126 邮箱「设置 → POP3/SMTP/IMAP」开启并新增客户端授权密码",
+    },
+    "yeah.net": {
+        "provider_id": "netease",
+        "provider_name": "网易 Yeah 邮箱",
+        "imap_host": "imap.yeah.net",
+        "imap_port": 993,
+        "smtp_host": "smtp.yeah.net",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在 Yeah 邮箱设置中开启 IMAP/SMTP 并使用客户端授权密码",
+    },
+    "gmail.com": {
+        "provider_id": "gmail",
+        "provider_name": "Gmail",
+        "imap_host": "imap.gmail.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.gmail.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请开启 Google 两步验证后，在「安全性 → 应用专用密码」生成 16 位密码",
+    },
+    "googlemail.com": {
+        "provider_id": "gmail",
+        "provider_name": "Gmail",
+        "imap_host": "imap.gmail.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.gmail.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请使用 Google 应用专用密码（App Password）登录",
+    },
+    "outlook.com": {
+        "provider_id": "outlook",
+        "provider_name": "Outlook / Microsoft 365",
+        "imap_host": "outlook.office365.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.office365.com",
+        "smtp_port": 587,
+        "use_ssl": True,
+        "auth_tip": "Outlook 推荐使用端口 587（STARTTLS）及 Microsoft 账号应用密码",
+    },
+    "hotmail.com": {
+        "provider_id": "outlook",
+        "provider_name": "Outlook / Hotmail",
+        "imap_host": "outlook.office365.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.office365.com",
+        "smtp_port": 587,
+        "use_ssl": True,
+        "auth_tip": "Hotmail 使用 Microsoft 365 通道（SMTP 587 STARTTLS）",
+    },
+    "live.com": {
+        "provider_id": "outlook",
+        "provider_name": "Outlook / Live",
+        "imap_host": "outlook.office365.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.office365.com",
+        "smtp_port": 587,
+        "use_ssl": True,
+        "auth_tip": "Microsoft Live 使用 Office 365 通道（SMTP 587 STARTTLS）",
+    },
+    "aliyun.com": {
+        "provider_id": "aliyun",
+        "provider_name": "阿里云邮箱",
+        "imap_host": "imap.aliyun.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.aliyun.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请使用阿里云邮箱账号密码或独立客户端授权密码",
+    },
+    "feishu.cn": {
+        "provider_id": "feishu",
+        "provider_name": "飞书邮箱",
+        "imap_host": "imap.feishu.cn",
+        "imap_port": 993,
+        "smtp_host": "smtp.feishu.cn",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在飞书邮箱「设置 → 第三方客户端登录」中生成专属客户端密码",
+    },
+    "larksuite.com": {
+        "provider_id": "feishu",
+        "provider_name": "Lark 飞书国际版邮箱",
+        "imap_host": "imap.larksuite.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.larksuite.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在 Lark 邮箱设置中开启第三方客户端并生成专属密码",
+    },
+    "dingtalk.com": {
+        "provider_id": "aliyun",
+        "provider_name": "钉钉邮箱",
+        "imap_host": "imap.qiye.aliyun.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.qiye.aliyun.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "钉钉邮箱底层使用阿里企业邮，请在邮箱设置中开启三方客户端密码",
+    },
+    "icloud.com": {
+        "provider_id": "icloud",
+        "provider_name": "Apple iCloud 邮箱",
+        "imap_host": "imap.mail.me.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.mail.me.com",
+        "smtp_port": 587,
+        "use_ssl": True,
+        "auth_tip": "请在 appleid.apple.com 生成「App 专用密码」",
+    },
+    "sina.com": {
+        "provider_id": "sina",
+        "provider_name": "新浪邮箱",
+        "imap_host": "imap.sina.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.sina.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在新浪邮箱设置中开启 IMAP/SMTP 并生成授权码",
+    },
+    "139.com": {
+        "provider_id": "139",
+        "provider_name": "中国移动 139 邮箱",
+        "imap_host": "imap.139.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.139.com",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在 139 邮箱设置中开启客户端授权码",
+    },
+    "189.cn": {
+        "provider_id": "189",
+        "provider_name": "中国电信 189 邮箱",
+        "imap_host": "imap.189.cn",
+        "imap_port": 993,
+        "smtp_host": "smtp.189.cn",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "请在 189 邮箱设置中开启客户端授权码",
+    },
+}
+
+# 企业自定义域名 MX 记录特征反查表
+_MX_PROVIDER_RULES: list[tuple[tuple[str, ...], dict[str, Any]]] = [
+    (
+        ("exmail.qq.com", "mxbiz1.qq.com", "mxbiz2.qq.com", "qq.com"),
+        {
+            "provider_id": "exmail",
+            "provider_name": "腾讯企业邮 / 企微邮箱",
+            "imap_host": "imap.exmail.qq.com",
+            "imap_port": 993,
+            "smtp_host": "smtp.exmail.qq.com",
+            "smtp_port": 465,
+            "use_ssl": True,
+            "auth_tip": "已在企业微信/腾讯企业邮检测到 MX 记录，请使用微信扫码在邮箱设置中生成的客户端专用密码",
+        },
+    ),
+    (
+        ("mxhichina.com", "qiye.aliyun.com", "alibaba-inc.com", "aliyun.com"),
+        {
+            "provider_id": "aliyun",
+            "provider_name": "阿里企业邮箱",
+            "imap_host": "imap.qiye.aliyun.com",
+            "imap_port": 993,
+            "smtp_host": "smtp.qiye.aliyun.com",
+            "smtp_port": 465,
+            "use_ssl": True,
+            "auth_tip": "已通过 MX 自动识别为阿里企业邮箱，请填写邮箱密码或三方客户端安全密码",
+        },
+    ),
+    (
+        ("feishu.cn", "larksuite.com"),
+        {
+            "provider_id": "feishu",
+            "provider_name": "飞书企业邮箱",
+            "imap_host": "imap.feishu.cn",
+            "imap_port": 993,
+            "smtp_host": "smtp.feishu.cn",
+            "smtp_port": 465,
+            "use_ssl": True,
+            "auth_tip": "已通过 MX 自动识别为飞书企业邮箱，请在飞书邮箱设置中生成三方客户端专用密码",
+        },
+    ),
+    (
+        ("qiye.163.com", "ym.163.com", "mxmail.netease.com", "netease.com"),
+        {
+            "provider_id": "netease",
+            "provider_name": "网易企业邮箱",
+            "imap_host": "imaphz.qiye.163.com",
+            "imap_port": 993,
+            "smtp_host": "smtphz.qiye.163.com",
+            "smtp_port": 465,
+            "use_ssl": True,
+            "auth_tip": "已通过 MX 自动识别为网易企业邮箱，请使用客户端授权密码登录",
+        },
+    ),
+    (
+        ("google.com", "googlemail.com", "aspmx.l.google.com"),
+        {
+            "provider_id": "gmail",
+            "provider_name": "Google Workspace 邮箱",
+            "imap_host": "imap.gmail.com",
+            "imap_port": 993,
+            "smtp_host": "smtp.gmail.com",
+            "smtp_port": 465,
+            "use_ssl": True,
+            "auth_tip": "已通过 MX 自动识别为 Google Workspace，请开启两步验证后使用应用专用密码",
+        },
+    ),
+    (
+        ("protection.outlook.com", "outlook.com", "office365.com"),
+        {
+            "provider_id": "outlook",
+            "provider_name": "Microsoft 365 企业邮箱",
+            "imap_host": "outlook.office365.com",
+            "imap_port": 993,
+            "smtp_host": "smtp.office365.com",
+            "smtp_port": 587,
+            "use_ssl": True,
+            "auth_tip": "已通过 MX 自动识别为 Microsoft 365（SMTP 587 STARTTLS）",
+        },
+    ),
+    (
+        ("zoho.com", "zoho.eu", "zoho.com.cn"),
+        {
+            "provider_id": "zoho",
+            "provider_name": "Zoho 企业邮箱",
+            "imap_host": "imap.zoho.com",
+            "imap_port": 993,
+            "smtp_host": "smtp.zoho.com",
+            "smtp_port": 465,
+            "use_ssl": True,
+            "auth_tip": "已通过 MX 识别为 Zoho Mail，请在账号安全页开启 IMAP/SMTP 应用密码",
+        },
+    ),
+]
+
+
+def _get_system_dns_servers() -> list[str]:
+    servers: list[str] = []
+    try:
+        if os.path.exists("/etc/resolv.conf"):
+            with open("/etc/resolv.conf", "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    s = line.strip()
+                    if s.startswith("nameserver "):
+                        ip = s.split()[1].strip()
+                        if ":" not in ip and ip:  # IPv4 UDP
+                            servers.append(ip)
+    except Exception:
+        pass
+    for fb in ("223.5.5.5", "8.8.8.8"):
+        if fb not in servers:
+            servers.append(fb)
+    return servers[:2]
+
+
+def _read_dns_name(buf: bytes, offset: int) -> tuple[str, int]:
+    labels: list[str] = []
+    jumped = False
+    orig_next = offset
+    seen: set[int] = set()
+    while offset < len(buf):
+        if offset in seen:
+            break
+        seen.add(offset)
+        length = buf[offset]
+        if length == 0:
+            if not jumped:
+                orig_next = offset + 1
+            break
+        if (length & 0xC0) == 0xC0:
+            if offset + 1 >= len(buf):
+                break
+            ptr = ((length & 0x3F) << 8) | buf[offset + 1]
+            if not jumped:
+                orig_next = offset + 2
+                jumped = True
+            offset = ptr
+            continue
+        offset += 1
+        labels.append(buf[offset : offset + length].decode("ascii", errors="ignore"))
+        offset += length
+    return ".".join(labels).lower().rstrip("."), orig_next
+
+
+def lookup_mx_hosts(domain: str, timeout: float = 1.5) -> list[str]:
+    """零依赖纯 Python UDP DNS MX 查询，用于企业自定义域名邮箱自动反查服务商。"""
+    domain = domain.strip().lower().rstrip(".")
+    if not domain or "." not in domain:
+        return []
+    tid = random.randint(1, 65534)
+    header = struct.pack("!HHHHHH", tid, 0x0100, 1, 0, 0, 0)
+    qname = b"".join(bytes([len(p)]) + p.encode("ascii", errors="ignore") for p in domain.split(".") if p) + b"\x00"
+    packet = header + qname + struct.pack("!HH", 15, 1)  # TYPE=MX (15), CLASS=IN (1)
+
+    for ns in _get_system_dns_servers():
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(timeout)
+        try:
+            sock.sendto(packet, (ns, 53))
+            resp, _ = sock.recvfrom(2048)
+            if len(resp) < 12:
+                continue
+            r_tid, _flags, qdcount, ancount, _, _ = struct.unpack("!HHHHHH", resp[:12])
+            if r_tid != tid or ancount == 0:
+                continue
+            pos = 12
+            for _ in range(qdcount):
+                _, pos = _read_dns_name(resp, pos)
+                pos += 4
+            results: list[tuple[int, str]] = []
+            for _ in range(ancount):
+                if pos >= len(resp):
+                    break
+                _, pos = _read_dns_name(resp, pos)
+                if pos + 10 > len(resp):
+                    break
+                rtype, _rclass, _ttl, rdlength = struct.unpack("!HHIH", resp[pos : pos + 10])
+                pos += 10
+                rdata_end = pos + rdlength
+                if rtype == 15 and rdlength >= 3 and rdata_end <= len(resp):
+                    pref = struct.unpack("!H", resp[pos : pos + 2])[0]
+                    mx_host, _ = _read_dns_name(resp, pos + 2)
+                    if mx_host:
+                        results.append((pref, mx_host))
+                pos = rdata_end
+            if results:
+                results.sort(key=lambda x: x[0])
+                return [h for _, h in results[:5]]
+        except Exception:
+            continue
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    return []
+
+
+def detect_mail_server_config(email_addr: str, *, allow_mx_lookup: bool = True) -> dict[str, Any]:
+    """根据邮箱地址自动推导 IMAP/SMTP 服务器配置：先命中常见域名，再对企业自建域名做 DNS MX 反查。"""
+    raw = (email_addr or "").strip().lower()
+    if "@" not in raw:
+        return {"detected": False, "domain": "", "matched_by": "invalid", "mx_hosts": []}
+    domain = raw.split("@", 1)[1].strip()
+    if not domain or "." not in domain:
+        return {"detected": False, "domain": domain, "matched_by": "invalid", "mx_hosts": []}
+
+    if domain in _KNOWN_MAIL_DOMAINS:
+        info = dict(_KNOWN_MAIL_DOMAINS[domain])
+        return {"detected": True, "domain": domain, "matched_by": "domain", "mx_hosts": [], **info}
+
+    mx_hosts = lookup_mx_hosts(domain) if allow_mx_lookup else []
+    for mx in mx_hosts:
+        for patterns, info in _MX_PROVIDER_RULES:
+            if any(mx == p or mx.endswith("." + p) for p in patterns):
+                return {"detected": True, "domain": domain, "matched_by": "mx", "mx_hosts": mx_hosts, **dict(info)}
+
+    # 未命中已知大厂，提供标准企业自建邮局建议值
+    return {
+        "detected": False,
+        "domain": domain,
+        "matched_by": "fallback",
+        "mx_hosts": mx_hosts,
+        "provider_id": "custom",
+        "provider_name": f"自定义域名邮局（{domain}）",
+        "imap_host": f"imap.{domain}",
+        "imap_port": 993,
+        "smtp_host": f"smtp.{domain}",
+        "smtp_port": 465,
+        "use_ssl": True,
+        "auth_tip": "未能从 MX 识别到常见大厂，已按标准惯例预填 imap/smtp 主机，请展开高级设置核对后保存",
+    }
+
+
 def _decode_mime_header(raw: str | None) -> str:
     if not raw:
         return ""
@@ -193,30 +629,80 @@ def sync_imap_inbox(acc: dict[str, Any], limit: int = 15) -> list[dict[str, Any]
     return fetched
 
 
-def send_smtp_email(acc: dict[str, Any], *, to_addrs: str, subject: str, body: str) -> None:
+def send_smtp_email(
+    acc: dict[str, Any],
+    *,
+    to_addrs: str,
+    subject: str,
+    body: str,
+    from_name: str = "",
+    reply_to: str = "",
+) -> None:
     if not acc.get("smtp_host"):
         raise RuntimeError("该邮箱未配置 SMTP 服务器地址")
-    user = acc.get("username") or acc.get("email") or ""
+    user = acc.get("username") or acc.get("email") or acc.get("from_email") or ""
     pwd = acc.get("password") or ""
     use_ssl = bool(acc.get("use_ssl", True))
     port = int(acc.get("smtp_port") or (465 if use_ssl else 587))
     recipients = [a.strip() for a in to_addrs.replace(";", ",").split(",") if a.strip()]
     if not recipients:
         raise RuntimeError("收件人邮箱不能为空")
+    sender_email = (acc.get("email") or acc.get("from_email") or user).strip()
     mime = MIMEText(body, "plain", "utf-8")
-    mime["From"] = acc.get("email") or user
+    display_name = (from_name or acc.get("from_name") or "").strip()
+    mime["From"] = formataddr((display_name, sender_email)) if display_name else sender_email
     mime["To"] = ", ".join(recipients)
     mime["Subject"] = subject
+    if reply_to and reply_to.strip():
+        mime["Reply-To"] = reply_to.strip()
     if use_ssl and port == 465:
         with smtplib.SMTP_SSL(acc["smtp_host"], port, timeout=15) as S:
             S.login(user, pwd)
-            S.sendmail(mime["From"], recipients, mime.as_string())
+            S.sendmail(sender_email, recipients, mime.as_string())
     else:
         with smtplib.SMTP(acc["smtp_host"], port, timeout=15) as S:
             if use_ssl:
                 S.starttls()
             S.login(user, pwd)
-            S.sendmail(mime["From"], recipients, mime.as_string())
+            S.sendmail(sender_email, recipients, mime.as_string())
+
+
+def test_platform_smtp_config(cfg: dict[str, Any], test_to: str = "") -> dict[str, Any]:
+    """测试平台默认发信 SMTP 通道；如传入 test_to 则同时投递一封真实测试邮件。"""
+    t0 = time.monotonic()
+    smtp_host = str(cfg.get("smtp_host") or "").strip()
+    from_email = str(cfg.get("from_email") or "").strip()
+    user = str(cfg.get("username") or from_email).strip()
+    pwd = str(cfg.get("password") or "")
+    if not smtp_host or not user:
+        return {"ok": False, "error": "请先填写发件邮箱与 SMTP 服务器地址"}
+    try:
+        acc = {
+            "smtp_host": smtp_host,
+            "smtp_port": int(cfg.get("smtp_port") or 465),
+            "email": from_email or user,
+            "username": user,
+            "password": pwd,
+            "use_ssl": bool(cfg.get("use_ssl", True)),
+            "from_name": str(cfg.get("from_name") or "ArgiAI 助理"),
+        }
+        if test_to.strip():
+            send_smtp_email(
+                acc,
+                to_addrs=test_to.strip(),
+                subject="ArgiAI 平台发信通道连通测试邮件",
+                body="您好，这是一封来自 ArgiAI 邮件管家平台发信通道（Platform SMTP）的自动测试邮件，收到即表示发信通道配置成功。",
+                from_name=acc["from_name"],
+            )
+            ms = int((time.monotonic() - t0) * 1000)
+            return {"ok": True, "ms": ms, "detail": f"SMTP 鉴权通过，已向 {test_to.strip()} 投递测试邮件（{ms}ms）"}
+        res = test_mail_account_connection({"smtp_host": smtp_host, "smtp_port": acc["smtp_port"], "username": user, "email": acc["email"], "password": pwd, "use_ssl": acc["use_ssl"]})
+        ms = int((time.monotonic() - t0) * 1000)
+        if (res.get("smtp") or {}).get("ok"):
+            return {"ok": True, "ms": ms, "detail": f"平台 SMTP 鉴权连通正常（{ms}ms）"}
+        return {"ok": False, "ms": ms, "error": (res.get("smtp") or {}).get("error") or "SMTP 连接失败"}
+    except Exception as exc:
+        return {"ok": False, "ms": int((time.monotonic() - t0) * 1000), "error": str(exc)}
 
 
 # ==============================================================================
