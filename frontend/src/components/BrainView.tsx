@@ -58,6 +58,7 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
   const [siteModule, setSiteModule] = useState('');
   const [activeSiteArticle, setActiveSiteArticle] = useState<any | null>(null);
   const [kbQuery, setKbQuery] = useState('');
+  const [kbLoading, setKbLoading] = useState(false);
   const [activeDoc, setActiveDoc] = useState<{ id?: string; title: string; content: string; tags: string; dirty: boolean; readonly?: boolean } | null>(null);
   const [syncingFeishu, setSyncingFeishu] = useState(false);
   const kbUploadRef = useRef<HTMLInputElement | null>(null);
@@ -85,6 +86,7 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
   };
 
   const loadKb = async (scopeTab = kbScopeTab, spaceId = activeSpaceId, q = kbQuery, mod = siteModule) => {
+    setKbLoading(true);
     try {
       const sRes = await api.listKbSpaces();
       const allSpaces = sRes.items || [];
@@ -113,6 +115,8 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
       }
     } catch (err: any) {
       setNotice(err?.message || '读取知识库失败');
+    } finally {
+      setKbLoading(false);
     }
   };
 
@@ -122,8 +126,15 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
 
   useEffect(() => {
     if (subTab === 'memory') loadMemories();
-    if (subTab === 'kb' && kbEnabled) loadKb(kbScopeTab, '', kbQuery, siteModule);
-  }, [subTab, memFilter, kbScopeTab, siteModule]);
+  }, [subTab, memFilter]);
+
+  useEffect(() => {
+    if (subTab !== 'kb' || !kbEnabled) return;
+    const timer = window.setTimeout(() => {
+      loadKb(kbScopeTab, '', kbQuery, siteModule);
+    }, kbQuery ? 260 : 0);
+    return () => window.clearTimeout(timer);
+  }, [subTab, kbEnabled, kbScopeTab, siteModule, kbQuery]);
 
   const openFile = async (path: string) => {
     try {
@@ -775,6 +786,7 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
                   key={t.id}
                   onClick={() => {
                     setKbScopeTab(t.id);
+                    setKbQuery('');
                     setActiveDoc(null);
                     setActiveSiteArticle(null);
                   }}
@@ -897,8 +909,13 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
               </div>
 
               <div className="flex-1 overflow-y-auto p-2 space-y-1">
-                {kbScopeTab === 'site' ? (
+                {kbLoading ? (
+                  <div className="py-10 text-center text-xs text-muted px-4">正在加载知识库...</div>
+                ) : kbScopeTab === 'site' ? (
                   <>
+                    {kbDocs.length === 0 && siteArticles.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-muted px-4">未找到匹配的整站文章或公共文档</div>
+                    ) : null}
                     {kbDocs.map((d) => (
                       <div
                         key={d.id}

@@ -448,7 +448,7 @@ def save_community_article_to_personal_kb(
     if body.content_id.strip():
         art = ctn.store.get_community_content(body.content_id.strip())
     if not art and body.source_route.strip():
-        art = ctn.store.get_community_content_by_route(body.source_route.strip())
+        art = ctn.store.get_community_content_by_source_route(body.source_route.strip())
     if not art or art.get("status") != "published":
         raise err("NOT_FOUND", "未找到对应的社区已发布文章")
 

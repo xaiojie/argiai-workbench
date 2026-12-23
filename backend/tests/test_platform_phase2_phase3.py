@@ -346,9 +346,15 @@ def test_three_tier_kb_personal_isolation_and_site_rag(client, auth_headers):
     hits = site_rag.json()["items"]
     assert hits and hits[0]["title"] == "具身智能探索圈" and hits[0]["scope"] == "site"
 
-    # 一键转存到 Bob 个人知识库
+    # 一键转存到 Bob 个人知识库（同时验证 content_id 与 source_route 两种方式）
     saved = client.post("/api/kb/save-from-community", headers=h_b, json={"content_id": art_id})
     assert saved.status_code == 200 and saved.json()["item"]["scope"] == "personal"
+    saved_by_route = client.post(
+        "/api/kb/save-from-community",
+        headers=h_b,
+        json={"source_route": "/community/circles/embodied-ai-test"},
+    )
+    assert saved_by_route.status_code == 200 and saved_by_route.json()["item"]["scope"] == "personal"
 
     # 主对话发起时自动返回 kb_sources 命中来源
     sess = client.post("/api/sessions", headers=h_b, json={"title": "RAG联调"}).json()
