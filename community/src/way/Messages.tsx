@@ -250,7 +250,7 @@ export function MessagesPage({
                         全部已读
                       </button>
                     ) : null}
-                    <a className="way-btn way-btn-primary" href={workbenchUrl({ tab: "im" })}>
+                    <a className="way-btn way-btn-primary" href={workbenchUrl({ tab: "im" })} style={{ color: "#fff", textDecoration: "none" }}>
                       前往工作台
                       <ArrowUpRight size={14} />
                     </a>
@@ -289,7 +289,7 @@ export function MessagesPage({
                     <b>#{currentImChannel?.name || "协作频道"}</b>
                     <span>Argi 多机器人协作群 · 支持 @ 唤醒专家机器人</span>
                   </div>
-                  <a className="way-btn way-btn-primary" href={workbenchUrl({ tab: "im", channel: sel.slug })}>
+                  <a className="way-btn way-btn-primary" href={workbenchUrl({ tab: "im", channel: sel.slug })} style={{ color: "#fff", textDecoration: "none" }}>
                     在工作台打开
                     <ArrowUpRight size={14} />
                   </a>

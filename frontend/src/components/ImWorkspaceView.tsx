@@ -490,8 +490,8 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                       handleSend();
                     }
                   }}
-                  placeholder="输入群聊消息，键入 @argi / @analyst / @coder / @writer 唤醒机器人（Enter 发送，Shift+Enter 换行）"
-                  className="flex-1 px-3.5 py-2.5 text-sm bg-surface border border-line rounded-2xl text-ink focus:outline-none focus:border-brand resize-none"
+                  placeholder="输入群聊消息，@argi / @analyst / @coder / @writer 唤醒机器人..."
+                  className="flex-1 px-3.5 py-2 text-xs leading-relaxed bg-surface border border-line rounded-2xl text-ink focus:outline-none focus:border-brand resize-none"
                 />
                 <button
                   type="submit"

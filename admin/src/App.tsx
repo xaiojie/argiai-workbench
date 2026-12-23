@@ -240,7 +240,7 @@ export const App: React.FC = () => {
         <button
           type="button"
           onClick={() => setMobileMenu(false)}
-          className="lg:hidden p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+          className="md:hidden p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -327,11 +327,11 @@ export const App: React.FC = () => {
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-panel text-ink">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block h-full shrink-0">{sidebarBody}</aside>
+      <aside className="hidden md:block h-full shrink-0">{sidebarBody}</aside>
 
       {/* Mobile Drawer */}
       {mobileMenu && (
-        <div className="lg:hidden fixed inset-0 z-50 flex">
+        <div className="md:hidden fixed inset-0 z-50 flex">
           <div className="fixed inset-0 bg-slate-950/45" onClick={() => setMobileMenu(false)} />
           <div className="relative z-10 h-full">{sidebarBody}</div>
         </div>
@@ -345,7 +345,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setMobileMenu(true)}
-              className="lg:hidden p-1.5 rounded-lg text-ink hover:bg-subtle cursor-pointer"
+              className="md:hidden p-1.5 rounded-lg text-ink hover:bg-subtle cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>

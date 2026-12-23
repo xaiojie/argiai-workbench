@@ -317,7 +317,7 @@ export default function WayApp() {
   if (path === "/community/daily/past") {
     return shell(<DailyPastPage onNavigate={navigate} />, "community");
   }
-  if (path === "/community/messages") {
+  if (path === "/community/messages" || path === "/messages") {
     return shell(<MessagesPage onNavigate={navigate} circles={POOL.community} />, "community");
   }
   if (path === "/community/circles/guide") {
