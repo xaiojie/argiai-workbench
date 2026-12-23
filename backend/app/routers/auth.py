@@ -145,10 +145,15 @@ def _issue_auth_response(ctn: Container, user: dict[str, Any], *, remember: bool
 def public_auth_config(ctn: Container = Depends(get_container)):
     """公开免登录接口：供登录弹窗/登录页查询当前已开启的注册、邀请码与手机号登录方式。"""
     cfg = get_platform_auth_config(ctn)
+    allow_reg = bool(cfg.get("allow_self_register"))
+    allow_phone = bool(cfg.get("allow_phone_login"))
     return {
-        "allow_self_register": bool(cfg.get("allow_self_register")),
+        "allow_self_register": allow_reg,
+        "self_register": allow_reg,
         "require_invite_code": bool(cfg.get("require_invite_code")),
-        "allow_phone_login": bool(cfg.get("allow_phone_login")),
+        "allow_phone_login": allow_phone,
+        "phone_sms_login": allow_phone,
+        "sms_provider": str(cfg.get("sms_provider") or "debug"),
         "sms_debug_mode": (cfg.get("sms_provider") == "debug"),
     }
 
