@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_QUOTAS, DEFAULT_TENANT_ID, SYSTEM_ROLES
 from app.store.platform_ext import PlatformStoreMixin
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -537,7 +537,51 @@ CREATE TABLE IF NOT EXISTS evolution_proposals (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS im_connectors (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  scope TEXT NOT NULL DEFAULT 'personal',
+  owner_id TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'webhook',
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  config_json TEXT NOT NULL DEFAULT '{}',
+  webhook_secret TEXT DEFAULT '',
+  bot_handle TEXT NOT NULL DEFAULT 'argi',
+  model_key TEXT DEFAULT '',
+  kb_scope TEXT NOT NULL DEFAULT 'all',
+  sync_to_session INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_status TEXT NOT NULL DEFAULT 'idle',
+  last_error TEXT DEFAULT '',
+  last_active_at TEXT DEFAULT '',
+  inbound_count INTEGER NOT NULL DEFAULT 0,
+  outbound_count INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT DEFAULT 'owner',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS im_connector_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  connector_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  direction TEXT NOT NULL DEFAULT 'outbound',
+  status TEXT NOT NULL DEFAULT 'ok',
+  external_user TEXT DEFAULT '',
+  request_preview TEXT DEFAULT '',
+  response_preview TEXT DEFAULT '',
+  error TEXT DEFAULT '',
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_pmodels_provider ON provider_models(provider_id, enabled);
+CREATE INDEX IF NOT EXISTS idx_im_conn_owner ON im_connectors(tenant_id, scope, owner_id);
+CREATE INDEX IF NOT EXISTS idx_im_conn_logs ON im_connector_logs(connector_id, created_at);
 """
 
 # -------------------- MySQL 8.0+ / 8.4 InnoDB UTF8MB4 DDL --------------------
@@ -1135,6 +1179,54 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       KEY idx_evo_tenant_st (tenant_id, status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS im_connectors (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      scope VARCHAR(24) NOT NULL DEFAULT 'personal',
+      owner_id VARCHAR(128) NOT NULL DEFAULT '',
+      provider VARCHAR(32) NOT NULL,
+      mode VARCHAR(24) NOT NULL DEFAULT 'webhook',
+      name VARCHAR(128) NOT NULL,
+      description VARCHAR(512) NOT NULL DEFAULT '',
+      config_json LONGTEXT NOT NULL,
+      webhook_secret VARCHAR(128) NOT NULL DEFAULT '',
+      bot_handle VARCHAR(64) NOT NULL DEFAULT 'argi',
+      model_key VARCHAR(191) NOT NULL DEFAULT '',
+      kb_scope VARCHAR(24) NOT NULL DEFAULT 'all',
+      sync_to_session TINYINT NOT NULL DEFAULT 1,
+      enabled TINYINT NOT NULL DEFAULT 1,
+      last_status VARCHAR(32) NOT NULL DEFAULT 'idle',
+      last_error TEXT,
+      last_active_at VARCHAR(40) NOT NULL DEFAULT '',
+      inbound_count INT NOT NULL DEFAULT 0,
+      outbound_count INT NOT NULL DEFAULT 0,
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_im_conn_owner (tenant_id, scope, owner_id),
+      KEY idx_im_conn_provider (provider, enabled)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_connector_logs (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      connector_id VARCHAR(64) NOT NULL,
+      owner_id VARCHAR(128) NOT NULL DEFAULT '',
+      provider VARCHAR(32) NOT NULL DEFAULT '',
+      direction VARCHAR(16) NOT NULL DEFAULT 'outbound',
+      status VARCHAR(24) NOT NULL DEFAULT 'ok',
+      external_user VARCHAR(191) NOT NULL DEFAULT '',
+      request_preview TEXT,
+      response_preview TEXT,
+      error TEXT,
+      latency_ms INT NOT NULL DEFAULT 0,
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_im_conn_logs (connector_id, created_at),
+      KEY idx_im_conn_logs_tenant (tenant_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
 
 ALL_TABLES: tuple[str, ...] = (
@@ -1160,6 +1252,8 @@ ALL_TABLES: tuple[str, ...] = (
     "im_bots",
     "im_channels",
     "im_messages",
+    "im_connectors",
+    "im_connector_logs",
     "scheduled_jobs",
     "notifications",
     "kb_spaces",
@@ -1203,6 +1297,7 @@ _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("kb_spaces", "owner_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
     ("kb_documents", "scope", "VARCHAR(24) NOT NULL DEFAULT 'tenant'"),
     ("kb_documents", "owner_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("scheduled_jobs", "target_connector_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
 ]
 
 

@@ -383,6 +383,7 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
         if (
             not path.startswith("/api/")
             or path in WHITELIST
+            or (path.startswith("/api/im/connectors/") and path.endswith("/webhook"))
             or (
                 request.method == "GET"
                 and (

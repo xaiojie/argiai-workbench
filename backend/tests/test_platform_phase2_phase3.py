@@ -398,3 +398,192 @@ def test_three_tier_kb_personal_isolation_and_site_rag(client, auth_headers):
     assert sent.status_code == 200
     kb_sources = sent.json().get("kb_sources") or []
     assert any(s["title"] == "具身智能探索圈" for s in kb_sources)
+
+
+def test_per_user_external_im_connectors_isolation_and_webhooks(client: TestClient, auth_headers: dict[str, str]):
+    """验证每用户自助外部 IM 渠道中心：7 大渠道清单、同租户个人私有隔离、凭证脱敏、飞书/企微加密验签握手、自定义双向入站 + 个人知识库 RAG 联动与后台策略治理。"""
+    import base64
+    import hashlib
+    import struct
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    # 1. 创建同租户两位普通成员
+    for uname in ("im_alice", "im_bob"):
+        r = client.post(
+            "/api/admin/users",
+            headers=auth_headers,
+            json={"username": uname, "password": "ImUserPass@2026", "display_name": uname, "role_id": "member"},
+        )
+        assert r.status_code == 200, r.text
+
+    tok_a = client.post("/api/auth/login", json={"account": "im_alice", "password": "ImUserPass@2026"}).json()["token"]
+    tok_b = client.post("/api/auth/login", json={"account": "im_bob", "password": "ImUserPass@2026"}).json()["token"]
+    h_a = {"Authorization": f"Bearer {tok_a}"}
+    h_b = {"Authorization": f"Bearer {tok_b}"}
+
+    # 2. 获取全部 7 大外部 IM 渠道模板清单
+    provs = client.get("/api/im/connectors/providers", headers=h_a)
+    assert provs.status_code == 200
+    prov_ids = {p["id"] for p in provs.json()["items"]}
+    assert {"feishu", "wecom", "dingtalk", "telegram", "slack", "discord", "custom"}.issubset(prov_ids)
+
+    # 3. Alice 给自己个人知识库写入一条私有文档，稍后验证外部 IM 入站对话自动命中个人库
+    a_spaces = client.get("/api/kb/spaces?scope=personal", headers=h_a).json()["items"]
+    a_pid = [s["id"] for s in a_spaces if s["scope"] == "personal"][0]
+    client.post(
+        "/api/kb/documents",
+        headers=h_a,
+        json={"space_id": a_pid, "title": "Alice飞书专属暗号", "content": "内部验收暗号是 ARGI_EXT_IM_7788"},
+    )
+
+    # 4. Alice 新建个人飞书自建应用渠道（凭证必须自动脱敏）
+    fs = client.post(
+        "/api/im/connectors",
+        headers=h_a,
+        json={
+            "provider": "feishu",
+            "mode": "app",
+            "scope": "personal",
+            "name": "Alice 的飞书助理",
+            "config": {
+                "app_id": "cli_alice_test",
+                "app_secret": "super_secret_feishu_9999",
+                "verification_token": "verify_tok_alice",
+            },
+            "bot_handle": "argi",
+            "kb_scope": "all",
+        },
+    )
+    assert fs.status_code == 200, fs.text
+    fs_item = fs.json()["item"]
+    fs_id = fs_item["id"]
+    assert fs_item["scope"] == "personal" and fs_item["owner_id"] == "im_alice"
+    assert "••••" in fs_item["config"]["app_secret"] and "super_secret" not in fs_item["config"]["app_secret"]
+    assert f"/api/im/connectors/{fs_id}/webhook" in fs_item["callback_url"]
+
+    # 5. 同租户成员 Bob 不可见、不可修改、不可删除、不可查看 Alice 个人渠道日志
+    bob_list = client.get("/api/im/connectors", headers=h_b).json()["items"]
+    assert all(c["id"] != fs_id for c in bob_list)
+    assert client.patch(f"/api/im/connectors/{fs_id}", headers=h_b, json={"name": "越权改名"}).status_code == 403
+    assert client.delete(f"/api/im/connectors/{fs_id}", headers=h_b).status_code == 403
+    assert client.get(f"/api/im/connectors/{fs_id}/logs", headers=h_b).status_code == 403
+
+    # 6. 飞书 url_verification 回调握手验签测试
+    ch_bad = client.post(
+        f"/api/im/connectors/{fs_id}/webhook",
+        json={"type": "url_verification", "token": "wrong_token", "challenge": "c1"},
+    )
+    assert ch_bad.status_code == 401
+    ch_ok = client.post(
+        f"/api/im/connectors/{fs_id}/webhook",
+        json={"type": "url_verification", "token": "verify_tok_alice", "challenge": "feishu-ok-42"},
+    )
+    assert ch_ok.status_code == 200 and ch_ok.json()["challenge"] == "feishu-ok-42"
+
+    # 7. 企业微信 WXBizMsgCrypt AES-256-CBC GET URL 验证测试
+    raw_aes = b"0123456789abcdef0123456789abcdef"  # 32 bytes
+    enc_aes_key = base64.b64encode(raw_aes).decode().rstrip("=")
+    wc = client.post(
+        "/api/im/connectors",
+        headers=h_a,
+        json={
+            "provider": "wecom",
+            "mode": "app",
+            "scope": "personal",
+            "name": "Alice 的企微应用",
+            "config": {
+                "corp_id": "ww_alice_corp",
+                "agent_id": "1000001",
+                "app_secret": "wecom_sec_123456",
+                "verification_token": "wecom_tok_88",
+                "encoding_aes_key": enc_aes_key,
+            },
+        },
+    ).json()["item"]
+    # 按企微标准格式加密 echostr
+    plain_echo = b"wecom_verified_echo_2026"
+    raw_msg = b"1234567890123456" + struct.pack("!I", len(plain_echo)) + plain_echo + b"ww_alice_corp"
+    pad_len = 32 - (len(raw_msg) % 32)
+    raw_msg += bytes([pad_len]) * pad_len
+    enc_op = Cipher(algorithms.AES(raw_aes), modes.CBC(raw_aes[:16])).encryptor()
+    echostr_b64 = base64.b64encode(enc_op.update(raw_msg) + enc_op.finalize()).decode()
+    ts_s, nonce_s = "1735000000", "nonce99"
+    sig = hashlib.sha1("".join(sorted(["wecom_tok_88", ts_s, nonce_s, echostr_b64])).encode()).hexdigest()
+    wc_verify = client.get(
+        f"/api/im/connectors/{wc['id']}/webhook",
+        params={"msg_signature": sig, "timestamp": ts_s, "nonce": nonce_s, "echostr": echostr_b64},
+    )
+    assert wc_verify.status_code == 200 and wc_verify.text == "wecom_verified_echo_2026"
+
+    # 8. 自定义通用双向渠道：验签 + 入站对话自动命中 Alice 个人知识库 + 同步镜像工作台会话 + 审计日志
+    cu = client.post(
+        "/api/im/connectors",
+        headers=h_a,
+        json={
+            "provider": "custom",
+            "mode": "app",
+            "scope": "personal",
+            "name": "Alice 微信桥接通道",
+            "config": {"inbound_token": "custom_bridge_tok_123"},
+            "bot_handle": "argi",
+            "kb_scope": "all",
+            "sync_to_session": True,
+        },
+    ).json()["item"]
+    assert client.post(
+        f"/api/im/connectors/{cu['id']}/webhook",
+        headers={"X-Argi-Token": "bad"},
+        json={"text": "hello"},
+    ).status_code == 401
+    hook_ok = client.post(
+        f"/api/im/connectors/{cu['id']}/webhook",
+        headers={"X-Argi-Token": "custom_bridge_tok_123"},
+        json={"text": "Alice飞书专属暗号是什么？ARGI_EXT_IM_7788", "sender": "wx_alice"},
+    )
+    assert hook_ok.status_code == 200, hook_ok.text
+    hd = hook_ok.json()
+    assert hd["ok"] is True and hd["reply"] and hd["session_id"]
+    assert any(s["title"] == "Alice飞书专属暗号" for s in (hd.get("kb_sources") or []))
+
+    # 模拟入站接口 + 收发日志校验
+    sim = client.post(
+        f"/api/im/connectors/{cu['id']}/simulate-inbound",
+        headers=h_a,
+        json={"text": "请确认一下我的通道是否畅通", "sender": "Alice"},
+    )
+    assert sim.status_code == 200 and sim.json()["ok"] is True
+    logs = client.get(f"/api/im/connectors/{cu['id']}/logs", headers=h_a).json()["items"]
+    assert len(logs) >= 2
+
+    # 9. 定时任务绑定外部 IM 渠道 + 后台治理策略开关
+    job = client.post(
+        "/api/im/scheduled-jobs",
+        headers=auth_headers,
+        json={
+            "name": "外部IM联动日报",
+            "cron_expr": "0 9 * * *",
+            "prompt": "生成今日简报",
+            "target_connector_id": cu["id"],
+        },
+    )
+    assert job.status_code == 200 and job.json()["item"]["target_connector_id"] == cu["id"]
+
+    pol_put = client.put(
+        "/api/im/connectors/policy",
+        headers=auth_headers,
+        json={"allow_personal_connectors": True, "allowed_providers": ["feishu", "wecom"]},
+    )
+    assert pol_put.status_code == 200
+    # 停用 telegram 后，普通成员无法新建 telegram 渠道
+    deny_tg = client.post(
+        "/api/im/connectors",
+        headers=h_b,
+        json={"provider": "telegram", "mode": "app", "name": "被禁用的TG", "config": {"bot_token": "123:abc"}},
+    )
+    assert deny_tg.status_code == 403
+    # 恢复全渠道开放
+    client.put(
+        "/api/im/connectors/policy",
+        headers=auth_headers,
+        json={"allow_personal_connectors": True, "allowed_providers": ["feishu", "wecom", "dingtalk", "telegram", "slack", "discord", "custom"]},
+    )

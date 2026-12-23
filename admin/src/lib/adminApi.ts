@@ -581,6 +581,24 @@ export const adminApi = {
   broadcastNotification: (body: { title: string; body: string; kind?: string; link?: string; tenant_id?: string }) =>
     req<{ item: any }>('/api/notifications/broadcast', { method: 'POST', body: JSON.stringify(body) }),
 
+  // 外部 IM 渠道治理（飞书 / 企微 / 钉钉 / Telegram / Slack / Discord / 自定义）
+  getImConnectorPolicy: () => req<{ policy: any; providers: any[] }>('/api/im/connectors/policy'),
+  updateImConnectorPolicy: (body: { allow_personal_connectors: boolean; allowed_providers: string[] }) =>
+    req<{ policy: any }>('/api/im/connectors/policy', { method: 'PUT', body: JSON.stringify(body) }),
+  listImConnectors: (tenant_id?: string, include_all_personal = true) =>
+    req<{ items: any[]; total: number; policy?: any }>(
+      `/api/im/connectors${qs({ tenant_id, include_all_personal: include_all_personal ? '1' : undefined })}`,
+    ),
+  createImConnector: (body: any) => req<{ item: any }>('/api/im/connectors', { method: 'POST', body: JSON.stringify(body) }),
+  updateImConnector: (cid: string, body: any) =>
+    req<{ item: any }>(`/api/im/connectors/${encodeURIComponent(cid)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteImConnector: (cid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/im/connectors/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
+  testImConnector: (cid: string, body?: any) =>
+    req<any>(`/api/im/connectors/${encodeURIComponent(cid)}/test`, { method: 'POST', body: JSON.stringify(body || {}) }),
+  listImConnectorLogs: (cid: string, limit = 40) =>
+    req<{ items: any[]; total: number }>(`/api/im/connectors/${encodeURIComponent(cid)}/logs?limit=${limit}`),
+
   // ==================== 三期：知识库/飞书、邮件管家、Odoo ERP、进化实验室 ====================
   getFeishuConfig: () => req<{ config: any }>('/api/kb/feishu-config'),
   saveFeishuConfig: (body: any) => req<{ config: any }>('/api/kb/feishu-config', { method: 'PUT', body: JSON.stringify(body) }),

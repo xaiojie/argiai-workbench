@@ -729,6 +729,7 @@ class PlatformStoreMixin:
         cron_expr: str,
         prompt: str,
         target_channel_id: str = "",
+        target_connector_id: str = "",
         target_bot_handle: str = "argi",
         webhook_url: str = "",
         enabled: bool = True,
@@ -739,9 +740,9 @@ class PlatformStoreMixin:
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO scheduled_jobs(id, tenant_id, name, cron_expr, prompt, target_channel_id, target_bot_handle, "
+                "INSERT INTO scheduled_jobs(id, tenant_id, name, cron_expr, prompt, target_channel_id, target_connector_id, target_bot_handle, "
                 "webhook_url, enabled, last_run_at, next_run_at, last_status, last_summary, run_count, created_by, "
-                "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     jid,
                     tenant_id,
@@ -749,6 +750,7 @@ class PlatformStoreMixin:
                     cron_expr.strip(),
                     prompt.strip(),
                     target_channel_id.strip(),
+                    target_connector_id.strip(),
                     target_bot_handle.strip().lstrip("@") or "argi",
                     webhook_url.strip(),
                     1 if enabled else 0,
@@ -768,7 +770,7 @@ class PlatformStoreMixin:
 
     def update_scheduled_job(self, jid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
         cols: dict[str, Any] = {}
-        for k in ("name", "cron_expr", "prompt", "target_channel_id", "target_bot_handle", "webhook_url", "last_run_at", "next_run_at", "last_status", "last_summary"):
+        for k in ("name", "cron_expr", "prompt", "target_channel_id", "target_connector_id", "target_bot_handle", "webhook_url", "last_run_at", "next_run_at", "last_status", "last_summary"):
             if k in patch and patch[k] is not None:
                 cols[k] = str(patch[k]).strip()
         if "enabled" in patch and patch["enabled"] is not None:
@@ -783,6 +785,243 @@ class PlatformStoreMixin:
             if self.dialect == "mysql":
                 cur.close()
         return self.get_scheduled_job(jid)
+
+    # ---------------- External IM Connectors (Per-User & Tenant Self-Service) ----------------
+    @staticmethod
+    def _decode_connector(r: Any) -> dict[str, Any] | None:
+        if not r:
+            return None
+        d = dict(r)
+        try:
+            cfg = json.loads(d.pop("config_json", "{}") or "{}")
+            d["config"] = cfg if isinstance(cfg, dict) else {}
+        except Exception:
+            d["config"] = {}
+        d["enabled"] = bool(d.get("enabled"))
+        d["sync_to_session"] = bool(d.get("sync_to_session", 1))
+        d["scope"] = (d.get("scope") or "personal").strip().lower()
+        d["owner_id"] = (d.get("owner_id") or "").strip()
+        d["inbound_count"] = int(d.get("inbound_count") or 0)
+        d["outbound_count"] = int(d.get("outbound_count") or 0)
+        return d
+
+    def list_im_connectors(
+        self,
+        *,
+        tenant_id: str | None = None,
+        owner_id: str = "",
+        scope: str = "",
+        provider: str = "",
+        include_all_personal: bool = False,
+    ) -> list[dict[str, Any]]:
+        sc = _scope(tenant_id)
+        scope_val = (scope or "").strip().lower()
+        owner_val = (owner_id or "").strip()
+        prov_val = (provider or "").strip().lower()
+        sql = "SELECT * FROM im_connectors WHERE 1=1"
+        args: list[Any] = []
+        if sc:
+            sql += " AND tenant_id=?"
+            args.append(sc)
+        if prov_val:
+            sql += " AND provider=?"
+            args.append(prov_val)
+        if scope_val == "personal":
+            sql += " AND scope='personal'"
+            if not include_all_personal:
+                sql += " AND owner_id=?"
+                args.append(owner_val)
+        elif scope_val == "tenant":
+            sql += " AND scope='tenant'"
+        else:
+            if not include_all_personal:
+                sql += " AND (scope='tenant' OR (scope='personal' AND owner_id=?))"
+                args.append(owner_val)
+        sql += " ORDER BY CASE scope WHEN 'personal' THEN 0 ELSE 1 END, updated_at DESC LIMIT 200"
+        with self._conn() as conn:
+            rows = self._fetchall(conn, sql, args)
+        return [c for c in (self._decode_connector(r) for r in rows) if c]
+
+    def get_im_connector(self, cid: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            r = self._fetchone(conn, "SELECT * FROM im_connectors WHERE id=?", (cid,))
+        return self._decode_connector(r)
+
+    def create_im_connector(
+        self,
+        *,
+        tenant_id: str = DEFAULT_TENANT_ID,
+        scope: str = "personal",
+        owner_id: str = "owner",
+        provider: str,
+        mode: str = "webhook",
+        name: str,
+        description: str = "",
+        config: dict[str, Any] | None = None,
+        bot_handle: str = "argi",
+        model_key: str = "",
+        kb_scope: str = "all",
+        sync_to_session: bool = True,
+        enabled: bool = True,
+        created_by: str = "owner",
+    ) -> dict[str, Any]:
+        cid = f"IMC-{uuid.uuid4().hex[:10]}"
+        wh_secret = secrets.token_urlsafe(24)
+        sc_val = scope.strip().lower() if scope.strip().lower() in ("personal", "tenant") else "personal"
+        ow_val = owner_id.strip() if sc_val == "personal" else ""
+        now = _utcnow()
+        with self._lock, self._conn() as conn:
+            cur = self._exec(
+                conn,
+                "INSERT INTO im_connectors(id, tenant_id, scope, owner_id, provider, mode, name, description, "
+                "config_json, webhook_secret, bot_handle, model_key, kb_scope, sync_to_session, enabled, "
+                "last_status, last_error, last_active_at, inbound_count, outbound_count, created_by, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    cid,
+                    tenant_id,
+                    sc_val,
+                    ow_val,
+                    provider.strip().lower(),
+                    mode.strip().lower() or "webhook",
+                    name.strip(),
+                    description.strip(),
+                    json.dumps(config or {}, ensure_ascii=False),
+                    wh_secret,
+                    bot_handle.strip().lstrip("@") or "argi",
+                    model_key.strip(),
+                    kb_scope.strip().lower() or "all",
+                    1 if sync_to_session else 0,
+                    1 if enabled else 0,
+                    "idle",
+                    "",
+                    "",
+                    0,
+                    0,
+                    created_by,
+                    now,
+                    now,
+                ),
+            )
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_im_connector(cid)  # type: ignore[return-value]
+
+    def update_im_connector(self, cid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        cols: dict[str, Any] = {}
+        for k in ("mode", "name", "description", "bot_handle", "model_key", "kb_scope", "last_status", "last_error", "last_active_at", "webhook_secret"):
+            if k in patch and patch[k] is not None:
+                val = str(patch[k]).strip()
+                if k == "bot_handle":
+                    val = val.lstrip("@") or "argi"
+                cols[k] = val
+        if "config" in patch and isinstance(patch["config"], dict):
+            cols["config_json"] = json.dumps(patch["config"], ensure_ascii=False)
+        if "enabled" in patch and patch["enabled"] is not None:
+            cols["enabled"] = 1 if patch["enabled"] else 0
+        if "sync_to_session" in patch and patch["sync_to_session"] is not None:
+            cols["sync_to_session"] = 1 if patch["sync_to_session"] else 0
+        if "inbound_count" in patch and patch["inbound_count"] is not None:
+            cols["inbound_count"] = int(patch["inbound_count"])
+        if "outbound_count" in patch and patch["outbound_count"] is not None:
+            cols["outbound_count"] = int(patch["outbound_count"])
+        if not cols:
+            return self.get_im_connector(cid)
+        sets = ", ".join(f"{k}=?" for k in cols)
+        with self._lock, self._conn() as conn:
+            cur = self._exec(conn, f"UPDATE im_connectors SET {sets}, updated_at=? WHERE id=?", (*cols.values(), _utcnow(), cid))
+            if self.dialect == "mysql":
+                cur.close()
+        return self.get_im_connector(cid)
+
+    def delete_im_connector(self, cid: str) -> bool:
+        with self._lock, self._conn() as conn:
+            c1 = self._exec(conn, "DELETE FROM im_connector_logs WHERE connector_id=?", (cid,))
+            c2 = self._exec(conn, "DELETE FROM im_connectors WHERE id=?", (cid,))
+            affected = c2.rowcount
+            if self.dialect == "mysql":
+                c1.close()
+                c2.close()
+        return affected > 0
+
+    def add_im_connector_log(
+        self,
+        *,
+        tenant_id: str,
+        connector_id: str,
+        owner_id: str = "",
+        provider: str = "",
+        direction: str = "outbound",
+        status: str = "ok",
+        external_user: str = "",
+        request_preview: str = "",
+        response_preview: str = "",
+        error: str = "",
+        latency_ms: int = 0,
+    ) -> dict[str, Any]:
+        lid = f"IML-{uuid.uuid4().hex[:10]}"
+        now = _utcnow()
+        with self._lock, self._conn() as conn:
+            cur = self._exec(
+                conn,
+                "INSERT INTO im_connector_logs(id, tenant_id, connector_id, owner_id, provider, direction, status, "
+                "external_user, request_preview, response_preview, error, latency_ms, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    lid,
+                    tenant_id,
+                    connector_id,
+                    owner_id,
+                    provider,
+                    direction,
+                    status,
+                    external_user[:180],
+                    request_preview[:2000],
+                    response_preview[:2000],
+                    error[:1000],
+                    max(0, int(latency_ms)),
+                    now,
+                ),
+            )
+            if self.dialect == "mysql":
+                cur.close()
+        return {
+            "id": lid,
+            "tenant_id": tenant_id,
+            "connector_id": connector_id,
+            "owner_id": owner_id,
+            "provider": provider,
+            "direction": direction,
+            "status": status,
+            "external_user": external_user,
+            "request_preview": request_preview[:2000],
+            "response_preview": response_preview[:2000],
+            "error": error[:1000],
+            "latency_ms": max(0, int(latency_ms)),
+            "created_at": now,
+        }
+
+    def list_im_connector_logs(
+        self,
+        *,
+        connector_id: str = "",
+        tenant_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        sc = _scope(tenant_id)
+        sql = "SELECT * FROM im_connector_logs WHERE 1=1"
+        args: list[Any] = []
+        if connector_id:
+            sql += " AND connector_id=?"
+            args.append(connector_id)
+        if sc:
+            sql += " AND tenant_id=?"
+            args.append(sc)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        args.append(max(1, min(200, int(limit))))
+        with self._conn() as conn:
+            rows = self._fetchall(conn, sql, args)
+        return [dict(r) for r in rows]
 
     def delete_scheduled_job(self, jid: str) -> bool:
         with self._lock, self._conn() as conn:

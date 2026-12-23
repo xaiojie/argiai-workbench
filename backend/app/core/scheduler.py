@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from app.core.im_connectors import send_connector_message
+
 logger = logging.getLogger("argiai.scheduler")
 
 
@@ -181,7 +183,38 @@ class CronScheduler:
             link=f"/workbench/?tab=im&channel={ch_id}" if ch_id else "/workbench/?tab=im",
         )
 
-        # 3. 可选外部 Webhook（兼容飞书 / 钉钉 / 企微 / 自定义）
+        # 3. 推送至绑定的外部 IM 渠道（用户/租户配置的飞书/企微/钉钉/Telegram/Slack/Discord/自定义通道）
+        connector_status = ""
+        conn_id = (job.get("target_connector_id") or "").strip()
+        if conn_id:
+            connector = self.ctn.store.get_im_connector(conn_id)
+            if connector and connector.get("enabled"):
+                res = send_connector_message(connector, title=job["name"], text=reply_text)
+                connector_status = "OK" if res.get("ok") else f"ERR: {res.get('detail', '')}"
+                self.ctn.store.add_im_connector_log(
+                    tenant_id=connector["tenant_id"],
+                    connector_id=connector["id"],
+                    owner_id=connector.get("owner_id") or job.get("created_by") or "owner",
+                    provider=connector["provider"],
+                    direction="outbound",
+                    status="ok" if res.get("ok") else "error",
+                    external_user=f"cron:{job['id']}",
+                    request_preview=f"[{job['name']}] {reply_text[:400]}",
+                    response_preview=str(res.get("detail") or "")[:400],
+                    error="" if res.get("ok") else str(res.get("detail") or ""),
+                    latency_ms=int(res.get("ms") or 0),
+                )
+                self.ctn.store.update_im_connector(
+                    connector["id"],
+                    {
+                        "last_status": "ok" if res.get("ok") else "error",
+                        "last_error": "" if res.get("ok") else str(res.get("detail") or "")[:300],
+                        "last_active_at": now_iso,
+                        "outbound_count": int(connector.get("outbound_count") or 0) + (1 if res.get("ok") else 0),
+                    },
+                )
+
+        # 4. 可选外部裸 Webhook（向后兼容旧配置）
         webhook_status = ""
         wh = (job.get("webhook_url") or "").strip()
         if wh.startswith(("http://", "https://")):
@@ -215,5 +248,6 @@ class CronScheduler:
             "job": updated,
             "message": posted_msg,
             "output": reply_text,
+            "connector_status": connector_status,
             "webhook_status": webhook_status,
         }

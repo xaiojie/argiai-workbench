@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   Bell,
   Bot,
   Clock,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   Send,
   Trash2,
+  Webhook,
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader, ToggleSwitch } from './UiKit';
@@ -25,10 +27,18 @@ export const ImOpsSection: React.FC<{
   scopeTenant: string;
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({ me, scopeTenant, onToast }) => {
-  const [tab, setTab] = useState<'bots' | 'cron' | 'channels'>('bots');
+  const [tab, setTab] = useState<'bots' | 'connectors' | 'cron' | 'channels'>('bots');
   const [bots, setBots] = useState<any[]>([]);
   const [channels, setChannels] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
+  const [connectors, setConnectors] = useState<any[]>([]);
+  const [connProviders, setConnProviders] = useState<any[]>([]);
+  const [connPolicy, setConnPolicy] = useState<{ allow_personal_connectors: boolean; allowed_providers: string[] }>({
+    allow_personal_connectors: true,
+    allowed_providers: [],
+  });
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [logsModal, setLogsModal] = useState<{ conn: any; items: any[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [runningJobId, setRunningJobId] = useState('');
 
@@ -60,14 +70,19 @@ export const ImOpsSection: React.FC<{
     setLoading(true);
     const tid = scopeTenant !== '*' ? scopeTenant : undefined;
     try {
-      const [bRes, cRes, jRes] = await Promise.all([
+      const [bRes, cRes, jRes, connRes, polRes] = await Promise.all([
         adminApi.listImBots(tid),
         adminApi.listImChannels(tid),
         adminApi.listScheduledJobs(tid),
+        adminApi.listImConnectors(tid, true).catch(() => ({ items: [] })),
+        adminApi.getImConnectorPolicy().catch(() => ({ policy: null, providers: [] })),
       ]);
       setBots(bRes.items || []);
       setChannels(cRes.items || []);
       setJobs(jRes.items || []);
+      setConnectors(connRes.items || []);
+      if (polRes.policy) setConnPolicy(polRes.policy);
+      if (polRes.providers?.length) setConnProviders(polRes.providers);
       if (!jobCh && cRes.items?.length) setJobCh(cRes.items[0].id);
     } catch (err: any) {
       onToast(err?.message || '加载 IM 与定时推送运维数据失败', false);
@@ -139,6 +154,7 @@ export const ImOpsSection: React.FC<{
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'bots' as const, label: `群聊机器人 (${bots.length})`, icon: Bot },
+          { id: 'connectors' as const, label: `外部 IM 渠道与治理 (${connectors.length})`, icon: Webhook },
           { id: 'cron' as const, label: `Cron 定时推送 (${jobs.length})`, icon: Clock },
           { id: 'channels' as const, label: `群聊频道与广播 (${channels.length})`, icon: Bell },
         ].map((t) => {
@@ -219,6 +235,167 @@ export const ImOpsSection: React.FC<{
             ))}
           </div>
         </Card>
+      )}
+
+      {/* External IM Connectors Governance */}
+      {tab === 'connectors' && (
+        <div className="space-y-4">
+          <Card
+            title="外部 IM 渠道开放策略（全站治理开关）"
+            subtitle="控制是否允许用户在工作台自助配置个人飞书 / 企微 / 钉钉 / Telegram / Slack / Discord / 自定义渠道，并配置平台白名单"
+            right={
+              canWrite && (
+                <button
+                  type="button"
+                  disabled={savingPolicy}
+                  onClick={async () => {
+                    setSavingPolicy(true);
+                    try {
+                      await adminApi.updateImConnectorPolicy(connPolicy);
+                      onToast('外部 IM 渠道治理策略已保存生效');
+                    } catch (err: any) {
+                      onToast(err?.message || '保存策略失败', false);
+                    } finally {
+                      setSavingPolicy(false);
+                    }
+                  }}
+                  className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingPolicy ? '保存中...' : '保存渠道策略'}
+                </button>
+              )
+            }
+          >
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-panel border border-line">
+                <div>
+                  <div className="text-xs font-semibold text-ink">允许成员自助接入个人私有 IM 渠道</div>
+                  <div className="text-[11px] text-muted mt-0.5">
+                    开启后，每个登录用户可在工作台「群聊协作 → 我的 IM 渠道」中自助绑定自己的飞书、企微、钉钉等机器人（密钥严格个人隔离）
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={Boolean(connPolicy.allow_personal_connectors)}
+                  disabled={!canWrite}
+                  onChange={(v) => setConnPolicy((prev) => ({ ...prev, allow_personal_connectors: v }))}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-ink">开放接入的外部 IM 渠道白名单</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {connProviders.map((p) => {
+                    const checked = connPolicy.allowed_providers.includes(p.id);
+                    return (
+                      <label
+                        key={p.id}
+                        className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs transition ${
+                          checked ? 'bg-brand-soft/40 border-brand/35 text-ink' : 'bg-panel border-line text-muted'
+                        } ${canWrite ? 'cursor-pointer' : 'opacity-60'}`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: p.color || '#7C3AED' }} />
+                          <span className="font-medium truncate">{p.name}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!canWrite}
+                          onChange={(e) => {
+                            const on = e.target.checked;
+                            setConnPolicy((prev) => ({
+                              ...prev,
+                              allowed_providers: on
+                                ? Array.from(new Set([...prev.allowed_providers, p.id]))
+                                : prev.allowed_providers.filter((x) => x !== p.id),
+                            }));
+                          }}
+                          className="accent-[var(--brand-purple)]"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <Card
+            title={`全站已接入外部 IM 渠道总览（${connectors.length}）`}
+            subtitle="所有平台密钥已自动脱敏；个人私有渠道按账号严格隔离，支持管理员应急停用、查看回调日志与删除"
+          >
+            {connectors.length === 0 ? (
+              <EmptyState text="暂无已配置的外部 IM 渠道。用户可在工作台「群聊协作 → 我的 IM 渠道」自助添加飞书 / 企微 / 钉钉 / Telegram 等渠道。" />
+            ) : (
+              <div className="space-y-2.5">
+                {connectors.map((c) => (
+                  <div key={c.id} className="p-3.5 rounded-2xl bg-panel border border-line flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: c.provider_color || '#7C3AED' }} />
+                        <span className="text-xs font-bold text-ink">{c.name}</span>
+                        <Badge tone="default">{c.provider_name}</Badge>
+                        <Badge tone={c.bidirectional ? 'brand' : 'default'}>{c.bidirectional ? '双向对话' : '群推送'}</Badge>
+                        <Badge tone={c.scope === 'personal' ? 'green' : 'amber'}>
+                          {c.scope === 'personal' ? `个人 · @${c.owner_id}` : '团队共享'}
+                        </Badge>
+                        <Badge tone={c.last_status === 'ok' ? 'green' : c.last_status === 'error' ? 'red' : 'default'}>
+                          {c.last_status || 'idle'}
+                        </Badge>
+                      </div>
+                      <div className="text-[11px] text-muted font-mono flex flex-wrap gap-3">
+                        <span>ID: {c.id}</span>
+                        <span>租户: {c.tenant_id}</span>
+                        <span>机器人: @{c.bot_handle}</span>
+                        <span>入站 {c.inbound_count || 0} / 出站 {c.outbound_count || 0}</span>
+                        {c.last_active_at && <span>活跃: {formatTime(c.last_active_at)}</span>}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const r = await adminApi.listImConnectorLogs(c.id, 30);
+                            setLogsModal({ conn: c, items: r.items || [] });
+                          } catch (err: any) {
+                            onToast(err?.message || '读取日志失败', false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-line bg-surface text-ink hover:border-brand cursor-pointer"
+                      >
+                        <Activity className="w-3.5 h-3.5 text-brand" /> 日志
+                      </button>
+                      <ToggleSwitch
+                        checked={Boolean(c.enabled)}
+                        disabled={!canWrite}
+                        onChange={async (v) => {
+                          await adminApi.updateImConnector(c.id, { enabled: v });
+                          onToast(`渠道「${c.name}」已${v ? '启用' : '停用'}`);
+                          await load();
+                        }}
+                      />
+                      {canWrite && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`确认删除外部 IM 渠道「${c.name}」？`)) return;
+                            await adminApi.deleteImConnector(c.id);
+                            onToast(`已删除外部渠道「${c.name}」`);
+                            await load();
+                          }}
+                          className="p-1.5 rounded-lg text-muted hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* Scheduled Cron Push */}
@@ -385,6 +562,37 @@ export const ImOpsSection: React.FC<{
           </Card>
         </div>
       )}
+
+      {/* Modal: Connector Logs */}
+      <Modal
+        open={Boolean(logsModal)}
+        title={`外部 IM 渠道收发审计日志：${logsModal?.conn?.name || ''}`}
+        subtitle={`${logsModal?.conn?.provider_name || ''} · 回调 URL: ${logsModal?.conn?.callback_url || ''}`}
+        onClose={() => setLogsModal(null)}
+        wide
+      >
+        <div className="space-y-2">
+          {(logsModal?.items || []).length === 0 ? (
+            <EmptyState text="暂无收发记录" />
+          ) : (
+            (logsModal?.items || []).map((lg: any) => (
+              <div key={lg.id} className="p-3 rounded-xl bg-panel border border-line text-xs space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <Badge tone={lg.status === 'ok' ? 'green' : 'red'}>{lg.direction} · {lg.status}</Badge>
+                    {lg.external_user && <span className="text-muted">{lg.external_user}</span>}
+                    <span className="font-mono text-muted">{lg.latency_ms}ms</span>
+                  </div>
+                  <span className="font-mono text-muted">{formatTime(lg.created_at)}</span>
+                </div>
+                {lg.request_preview && <div className="text-ink">入：{lg.request_preview}</div>}
+                {lg.response_preview && <div className="text-muted">出：{lg.response_preview}</div>}
+                {lg.error && <div className="text-red-500">错：{lg.error}</div>}
+              </div>
+            ))
+          )}
+        </div>
+      </Modal>
 
       {/* Modal: New Bot */}
       <Modal open={botModal} title="新增群聊 AI 机器人" onClose={() => setBotModal(false)}>

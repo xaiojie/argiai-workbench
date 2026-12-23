@@ -17,6 +17,7 @@ import {
 import { api, streamImMessage } from '../lib/api';
 import { SmoothTypewriter } from '../lib/smoothTypewriter';
 import { MarkdownContent } from './MarkdownContent';
+import { ImConnectorsPanel } from './ImConnectorsPanel';
 
 interface LiveBotBubble {
   tempId: string;
@@ -48,9 +49,10 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
   onPromotedToTask,
   onNotificationsChanged,
 }) => {
-  const [subTab, setSubTab] = useState<'chat' | 'cron' | 'inbox'>('chat');
+  const [subTab, setSubTab] = useState<'chat' | 'connectors' | 'cron' | 'inbox'>('chat');
   const [bots, setBots] = useState<any[]>([]);
   const [channels, setChannels] = useState<any[]>([]);
+  const [connectors, setConnectors] = useState<any[]>([]);
   const [activeChannelId, setActiveChannelId] = useState(initialChannelId);
   const [messages, setMessages] = useState<any[]>([]);
   const [liveBots, setLiveBots] = useState<LiveBotBubble[]>([]);
@@ -67,6 +69,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
   const [jobName, setJobName] = useState('');
   const [jobCron, setJobCron] = useState('0 9 * * *');
   const [jobChannel, setJobChannel] = useState('');
+  const [jobConnector, setJobConnector] = useState('');
   const [jobBot, setJobBot] = useState('argi');
   const [jobPrompt, setJobPrompt] = useState('');
   const [jobWebhook, setJobWebhook] = useState('');
@@ -106,14 +109,16 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
 
   const loadBase = async () => {
     try {
-      const [bRes, cRes, nRes] = await Promise.all([
+      const [bRes, cRes, nRes, connRes] = await Promise.all([
         api.listImBots(),
         api.listImChannels(),
         api.listNotifications(),
+        api.listImConnectors().catch(() => ({ items: [] })),
       ]);
       setBots(bRes.items || []);
       const chs = cRes.items || [];
       setChannels(chs);
+      setConnectors(connRes.items || []);
       setNotifications(nRes.items || []);
       setUnreadCount(nRes.unread || 0);
       if (initialChannelId && chs.some((c: any) => c.id === initialChannelId)) {
@@ -348,6 +353,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
         name: jobName.trim(),
         cron_expr: jobCron.trim() || '0 9 * * *',
         target_channel_id: jobChannel || activeChannelId,
+        target_connector_id: jobConnector || '',
         target_bot_handle: jobBot || 'argi',
         prompt: jobPrompt.trim(),
         webhook_url: jobWebhook.trim(),
@@ -355,6 +361,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
       });
       setJobName('');
       setJobPrompt('');
+      setJobConnector('');
       setJobWebhook('');
       setNotice('定时推送任务已创建，将按 Cron 计划自动执行');
       await loadJobs();
@@ -393,6 +400,19 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
               }`}
             >
               多机器人群聊
+            </button>
+            <button
+              onClick={() => setSubTab('connectors')}
+              className={`px-3 py-1 rounded-full transition cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
+                subTab === 'connectors' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
+              }`}
+            >
+              <span>我的 IM 渠道</span>
+              {connectors.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-surface border border-line text-brand">
+                  {connectors.length}
+                </span>
+              )}
             </button>
             {scheduledPushEnabled && (
               <button
@@ -716,6 +736,19 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
         </div>
       )}
 
+      {subTab === 'connectors' && (
+        <ImConnectorsPanel
+          bots={bots}
+          onNotice={(m) => setNotice(m)}
+          onConnectorsChanged={() => {
+            api
+              .listImConnectors()
+              .then((res) => setConnectors(res.items || []))
+              .catch(() => {});
+          }}
+        />
+      )}
+
       {subTab === 'cron' && (
         <div className="flex-1 overflow-y-auto p-4 md:p-6">
           <div className="max-w-4xl mx-auto space-y-5">
@@ -764,7 +797,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <select
                   value={jobBot}
                   onChange={(e) => setJobBot(e.target.value)}
@@ -776,10 +809,24 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                     </option>
                   ))}
                 </select>
+                <select
+                  value={jobConnector}
+                  onChange={(e) => setJobConnector(e.target.value)}
+                  className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
+                >
+                  <option value="">不绑定外部 IM 渠道（仅站内）</option>
+                  {connectors
+                    .filter((c) => c.enabled)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        同步推至：{c.name}（{c.provider_name}）
+                      </option>
+                    ))}
+                </select>
                 <input
                   value={jobWebhook}
                   onChange={(e) => setJobWebhook(e.target.value)}
-                  placeholder="外部飞书/企微/钉钉 Webhook URL（可选）"
+                  placeholder="额外自定义 Webhook URL（可选）"
                   className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
                 />
               </div>

@@ -671,6 +671,7 @@ export const api = {
     name: string;
     cron_expr: string;
     target_channel_id?: string;
+    target_connector_id?: string;
     target_bot_handle?: string;
     prompt: string;
     webhook_url?: string;
@@ -684,9 +685,57 @@ export const api = {
   deleteScheduledJob: (jid: string) =>
     request<{ id: string; deleted: boolean }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}`, { method: 'DELETE' }),
   runScheduledJobNow: (jid: string) =>
-    request<{ ok: boolean; output?: string; error?: string; message?: any }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}/run-now`, {
+    request<{ ok: boolean; output?: string; error?: string; message?: any; connector_status?: string }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}/run-now`, {
       method: 'POST',
     }),
+
+  // External IM Connectors (Per-User Self-Service: Feishu / WeCom / DingTalk / Telegram / Slack / Discord / Custom)
+  listImConnectorProviders: () =>
+    request<{ items: any[]; policy: { allow_personal_connectors: boolean; allowed_providers: string[] } }>('/api/im/connectors/providers'),
+  listImConnectors: (scope = '', provider = '') => {
+    const qs = new URLSearchParams();
+    if (scope) qs.set('scope', scope);
+    if (provider) qs.set('provider', provider);
+    const s = qs.toString();
+    return request<{ items: any[]; total: number; policy?: any }>(`/api/im/connectors${s ? `?${s}` : ''}`);
+  },
+  createImConnector: (body: {
+    provider: string;
+    mode: string;
+    scope?: 'personal' | 'tenant';
+    name: string;
+    description?: string;
+    config: Record<string, any>;
+    bot_handle?: string;
+    model_key?: string;
+    kb_scope?: string;
+    sync_to_session?: boolean;
+    enabled?: boolean;
+  }) => request<{ item: any }>('/api/im/connectors', { method: 'POST', body: JSON.stringify(body) }),
+  updateImConnector: (cid: string, patch: Record<string, any>) =>
+    request<{ item: any }>(`/api/im/connectors/${encodeURIComponent(cid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteImConnector: (cid: string) =>
+    request<{ id: string; deleted: boolean }>(`/api/im/connectors/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
+  testImConnector: (cid: string, body?: { title?: string; text?: string; target_chat_id?: string }) =>
+    request<{ ok: boolean; status_code?: number; detail?: string; ms?: number }>(
+      `/api/im/connectors/${encodeURIComponent(cid)}/test`,
+      { method: 'POST', body: JSON.stringify(body || {}) },
+    ),
+  simulateImConnectorInbound: (cid: string, body: { text: string; sender?: string; send_outbound?: boolean }) =>
+    request<{ ok: boolean; reply: string; model?: string; kb_sources?: any[]; session_id?: string; latency_ms?: number }>(
+      `/api/im/connectors/${encodeURIComponent(cid)}/simulate-inbound`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  registerTelegramWebhook: (cid: string) =>
+    request<{ ok: boolean; detail?: string; url?: string }>(
+      `/api/im/connectors/${encodeURIComponent(cid)}/register-telegram`,
+      { method: 'POST' },
+    ),
+  listImConnectorLogs: (cid: string, limit = 40) =>
+    request<{ items: any[]; total: number }>(`/api/im/connectors/${encodeURIComponent(cid)}/logs?limit=${limit}`),
 
   listNotifications: (unreadOnly = false) =>
     request<{ items: any[]; total: number; unread: number }>(
