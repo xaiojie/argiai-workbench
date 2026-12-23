@@ -9,14 +9,15 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.core.container import build_container  # noqa: E402
-from app.store.sqlite_store import utcnow  # noqa: E402
+from app.core.config import Config  # noqa: E402
+from app.store.sqlite_store import SqliteStore, utcnow  # noqa: E402
 
 SEED_PATH = ROOT / "backend" / "app" / "core" / "community_seed.json"
 
@@ -45,11 +46,14 @@ ANNOUNCEMENT_HTML = """<blockquote><p>ArgiAI 一体化平台已完成全栈升�
 
 
 def main() -> None:
-    ctn = build_container()
+    cfg = Config(ROOT)
+    db_url = (os.environ.get("ARGI_DB_URL") or str(cfg.get("database.url") or "")).strip()
+    db_target: str | Path = db_url if (db_url.startswith("mysql://") or db_url.startswith("mysql+pymysql://")) else cfg.path("db", "var/argiai.db")
+    store = SqliteStore(db_target)
     seed_items = json.loads(SEED_PATH.read_text(encoding="utf-8"))
     by_route = {str(it.get("source_route") or "").strip(): it for it in seed_items if it.get("source_route")}
 
-    existing = ctn.store.list_community_contents(limit=1000, include_body=False)
+    existing = store.list_community_contents(limit=1000, include_body=False)
     by_existing_route = {str(r.get("source_route") or "").strip(): r for r in existing if r.get("source_route")}
 
     updated = 0
@@ -57,7 +61,7 @@ def main() -> None:
     for sr, it in by_route.items():
         cur = by_existing_route.get(sr)
         if cur:
-            ctn.store.update_community_content(
+            store.update_community_content(
                 cur["id"],
                 {
                     "summary": it.get("summary") or "",
@@ -69,7 +73,7 @@ def main() -> None:
             )
             updated += 1
         else:
-            ctn.store.create_community_content(
+            store.create_community_content(
                 {
                     "module": it.get("module") or "community",
                     "section_route": it.get("section_route") or "",
@@ -95,7 +99,7 @@ def main() -> None:
     ann_updated = 0
     for r in existing:
         if not (r.get("source_route") or "").strip() and r.get("id") == "CMS-4a38168f50":
-            ctn.store.update_community_content(
+            store.update_community_content(
                 r["id"],
                 {
                     "title": "ArgiAI 社区与智能工作台全栈升级：五大板块 282 篇内容焕新上线",
@@ -109,7 +113,7 @@ def main() -> None:
             ann_updated += 1
 
     # Verify post-sync state
-    after = ctn.store.list_community_contents(limit=1000, include_body=False)
+    after = store.list_community_contents(limit=1000, include_body=False)
     unsplash_cnt = sum(1 for x in after if "unsplash.com" in str(x.get("cover_url") or ""))
     print(
         f"SYNC_OK at {utcnow()}: updated={updated}, created={created}, ann_updated={ann_updated}, "
