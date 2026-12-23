@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, downloadFileUrl } from '../lib/api';
+import { FeishuBrandIcon, FileTypeIcon } from './EcosystemIcons';
 import type { FileItem, MemoryItem } from '../types/api';
 
 interface BrainViewProps {
@@ -514,11 +515,7 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      {item.is_dir ? (
-                        <Folder className="w-4 h-4 text-amber-500 shrink-0" />
-                      ) : (
-                        <FileText className="w-4 h-4 text-muted shrink-0" />
-                      )}
+                      <FileTypeIcon name={item.name} isDir={item.is_dir} size={18} />
                       <span className="truncate">{item.name}</span>
                     </div>
                     <button
@@ -860,10 +857,10 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
                         <button
                           onClick={handleSyncFeishu}
                           disabled={syncingFeishu}
-                          className="px-2.5 py-1.5 rounded-full border border-line bg-surface text-xs text-brand hover:border-brand/40 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-full border border-line bg-surface text-xs text-brand hover:border-brand/40 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1.5"
                           title="同步飞书开放平台知识库/云文档"
                         >
-                          <CloudDownload className="w-3.5 h-3.5" />
+                          <FeishuBrandIcon size={14} />
                           飞书
                         </button>
                       )}
@@ -992,7 +989,8 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
                           <BookOpen className="w-3.5 h-3.5 text-brand shrink-0" />
                           <span className="text-xs font-medium text-ink truncate">{d.title}</span>
                         </div>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-panel text-muted shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-panel text-muted shrink-0">
+                          {d.source_type === 'feishu' && <FeishuBrandIcon size={11} />}
                           {d.source_type === 'feishu' ? '飞书' : d.source_type === 'community' ? '社区收藏' : '本地'}
                         </span>
                       </div>

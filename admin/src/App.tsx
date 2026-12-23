@@ -35,6 +35,7 @@ import {
 } from './lib/adminApi';
 import { AdminLogin } from './components/AdminLogin';
 import { BrandMark } from './components/BrandMark';
+import { InfraIcon } from './components/EcosystemIcons';
 import { OverviewSection } from './components/OverviewSection';
 import { TenantsSection } from './components/TenantsSection';
 import { RolesSection, UsersSection } from './components/UsersRolesSection';
@@ -375,7 +376,7 @@ export const App: React.FC = () => {
             )}
 
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium border border-emerald-500/20">
-              <Database className="w-3 h-3" />
+              <InfraIcon kind="mysql" size={14} />
               {dbBadge}
             </span>
           </div>

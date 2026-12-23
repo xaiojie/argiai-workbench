@@ -18,6 +18,8 @@ import { api, streamImMessage } from '../lib/api';
 import { SmoothTypewriter } from '../lib/smoothTypewriter';
 import { MarkdownContent } from './MarkdownContent';
 import { ImConnectorsPanel } from './ImConnectorsPanel';
+import { ImProviderIcon } from './ImProviderIcon';
+import { BotRoleAvatar } from './EcosystemIcons';
 
 interface LiveBotBubble {
   tempId: string;
@@ -524,12 +526,9 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                         type="button"
                         onClick={() => insertMention(b.handle)}
                         title={b.role_title || b.system_prompt}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink transition cursor-pointer"
+                        className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink transition cursor-pointer"
                       >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: b.avatar_color || '#7C3AED' }}
-                        />
+                        <BotRoleAvatar handle={b.handle} name={b.name} color={b.avatar_color} size={16} />
                         <span className="font-mono text-brand">@{b.handle}</span>
                       </button>
                   ))}
@@ -578,24 +577,19 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                         key={m._clientKey || m.id}
                         className={`group flex gap-3 ${isBot ? '' : 'flex-row-reverse'}`}
                       >
-                        <div
-                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 border ${
-                            isBot
-                              ? 'text-white border-transparent'
-                              : 'bg-user-bubble text-user-bubble-ink border-user-bubble-line'
-                          }`}
-                          style={isBot ? { backgroundColor: avatarColor || '#7C3AED' } : undefined}
-                        >
-                          {senderType === 'bot' ? (
-                            <Bot className="w-4 h-4 text-white" />
-                          ) : senderType === 'cron' ? (
-                            <Clock className="w-4 h-4 text-white" />
-                          ) : senderType === 'system' ? (
-                            <Sparkles className="w-3.5 h-3.5 text-white" />
-                          ) : (
-                            String(m.sender_name || '我').slice(0, 1).toUpperCase()
-                          )}
-                        </div>
+                        {isBot ? (
+                          <BotRoleAvatar
+                            handle={botHandle || m.sender_id || m.sender_name}
+                            name={m.sender_name}
+                            senderType={senderType}
+                            color={avatarColor}
+                            size={32}
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 border bg-user-bubble text-user-bubble-ink border-user-bubble-line">
+                            {String(m.sender_name || '我').slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
                         <div className={`max-w-[80%] space-y-1 ${isBot ? '' : 'items-end flex flex-col'}`}>
                           <div className="flex items-center gap-2 text-[11px] text-muted">
                             <span className="font-semibold text-ink">{m.sender_name || '成员'}</span>
@@ -647,12 +641,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                   {/* Live Streaming Bot Bubbles (60fps typewriter + breathing caret, zero-flicker atomic commit) */}
                   {liveBots.map((lb) => (
                     <div key={lb.tempId} className="group flex gap-3">
-                      <div
-                        className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 text-white"
-                        style={{ backgroundColor: lb.avatarColor || '#7C3AED' }}
-                      >
-                        <Bot className="w-4 h-4 text-white" />
-                      </div>
+                      <BotRoleAvatar handle={lb.handle} name={lb.name} color={lb.avatarColor} size={32} />
                       <div className="max-w-[80%] space-y-1">
                         <div className="flex items-center gap-2 text-[11px] text-muted">
                           <span className="font-semibold text-ink">{lb.name}</span>
@@ -697,12 +686,9 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                       key={b.id}
                       type="button"
                       onClick={() => insertMention(b.handle)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink cursor-pointer"
+                      className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink cursor-pointer"
                     >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: b.avatar_color || '#7C3AED' }}
-                      />
+                      <BotRoleAvatar handle={b.handle} name={b.name} color={b.avatar_color} size={16} />
                       @{b.handle} · {b.name}
                     </button>
                   ))}
@@ -855,14 +841,23 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                   暂无定时推送任务，在上方创建后将由后端调度引擎按 Cron 自动执行
                 </div>
               ) : (
-                jobs.map((j) => (
+                jobs.map((j) => {
+                  const targetConn = connectors.find((c) => c.id === j.target_connector_id);
+                  return (
                   <div key={j.id} className="p-4 rounded-2xl bg-panel/60 border border-line space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <BotRoleAvatar handle={j.target_bot_handle || 'cron'} senderType="cron" size={24} />
                         <span className="text-sm font-semibold text-ink">{j.name}</span>
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-surface border border-line text-brand">
                           {j.cron_expr}
                         </span>
+                        {targetConn && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-surface border border-line text-ink">
+                            <ImProviderIcon provider={targetConn.provider} size={13} />
+                            <span>{targetConn.name}</span>
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
                             j.enabled ? 'bg-emerald-500/15 text-emerald-600' : 'bg-subtle text-muted'
@@ -908,7 +903,8 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                       </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

@@ -33,6 +33,7 @@ import { EventDetail } from "./EventDetail";
 import { MODULE_LABEL, MODULE_MENU, normalize, statusOf } from "./wayLang";
 import { bodyImage, heroImage, TINT_BY_TMPL } from "./wayImages";
 import { TypeIcon } from "./TypeIcon";
+import { ToolBrandBadge } from "./BrandIcons";
 import { toRenderableHtml } from "./cmsCatalog";
 import { ArgiTryBanner } from "./CmsRichBlock";
 import { fetchCmsContentByRoute, getAuthToken, toggleBackendBookmark, type PublicCmsItem } from "./workbenchBridge";
@@ -1867,7 +1868,12 @@ export function WayDetail({
         />
 
         <div className="way-detail-head">
-          <h1>{isKnowledge ? kbTitle : normalize(item.title)}</h1>
+          <h1 style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            {config.route.startsWith("/capabilities/") && (
+              <ToolBrandBadge route={config.route} title={item.title} size={24} />
+            )}
+            <span>{isKnowledge ? kbTitle : normalize(item.title)}</span>
+          </h1>
           {isKnowledge ? (
             <div className="acts">
               <button

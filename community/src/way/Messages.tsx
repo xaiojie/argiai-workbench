@@ -17,6 +17,7 @@ import {
   workbenchUrl,
 } from "./workbenchBridge";
 import { CommunityMarkdown } from "./CommunityMarkdown";
+import { BotRoleAvatar } from "./BrandIcons";
 import { SmoothTypewriter } from "./smoothTypewriter";
 
 interface LiveCommunityBot {
@@ -452,8 +453,15 @@ export function MessagesPage({
                             key={m._clientKey || m.id}
                             className={`msg-bubble${isBot ? "" : " mine"}`}
                           >
-                            <div style={{ fontSize: 11, opacity: 0.78, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
-                              {isBot ? <Bot size={12} /> : null}
+                            <div style={{ fontSize: 11, opacity: 0.85, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                              {isBot ? (
+                                <BotRoleAvatar
+                                  handle={m.meta?.bot_handle || m.sender_id || m.sender_name}
+                                  name={m.sender_name}
+                                  senderType={st}
+                                  size={18}
+                                />
+                              ) : null}
                               <b>{m.sender_name || "成员"}</b>
                               <span>{String(m.created_at || "").slice(11, 16)}</span>
                             </div>
@@ -468,7 +476,7 @@ export function MessagesPage({
                       {liveBots.map((lb) => (
                         <div key={lb.tempId} className="msg-bubble">
                           <div style={{ fontSize: 11, opacity: 0.85, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
-                            <Bot size={12} />
+                            <BotRoleAvatar handle={lb.handle} name={lb.name} size={18} />
                             <b>{lb.name}</b>
                             <span style={{ color: "var(--w-purple)", fontWeight: 600 }}>实时生成中</span>
                           </div>
@@ -492,10 +500,10 @@ export function MessagesPage({
                           key={b.id}
                           type="button"
                           className="way-btn way-btn-ghost"
-                          style={{ padding: "3px 10px", fontSize: 12 }}
+                          style={{ padding: "3px 10px 3px 5px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 }}
                           onClick={() => setDraft((prev) => (prev ? `${prev.trimEnd()} @${b.handle} ` : `@${b.handle} `))}
                         >
-                          <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: b.avatar_color || "#7C3AED", marginRight: 4 }} />
+                          <BotRoleAvatar handle={b.handle} name={b.name} size={16} />
                           @{b.handle}
                         </button>
                       ))}

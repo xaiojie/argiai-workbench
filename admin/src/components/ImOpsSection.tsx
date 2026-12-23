@@ -15,6 +15,7 @@ import {
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader, ToggleSwitch } from './UiKit';
 import { ImProviderIcon } from './ImProviderIcon';
+import { BotRoleAvatar } from './EcosystemIcons';
 
 const CRON_PRESETS = [
   { label: '工作日早 9:00', expr: '0 9 * * 1-5' },
@@ -194,9 +195,7 @@ export const ImOpsSection: React.FC<{
               <div key={b.id} className="p-4 rounded-2xl bg-panel border border-line space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-9 h-9 rounded-xl text-white font-bold text-xs flex items-center justify-center shrink-0" style={{ background: b.avatar_color || '#7C3AED' }}>
-                      {b.name.slice(0, 1)}
-                    </span>
+                    <BotRoleAvatar handle={b.handle} name={b.name} color={b.avatar_color} size={36} rounded="xl" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-sm font-bold text-ink">{b.name}</span>
@@ -416,12 +415,21 @@ export const ImOpsSection: React.FC<{
             <EmptyState text="尚未创建定时推送任务，点击右上角可配置每日早报/巡检推送" />
           ) : (
             <div className="space-y-3">
-              {jobs.map((j) => (
+              {jobs.map((j) => {
+                const targetConn = connectors.find((c) => c.id === j.target_connector_id);
+                return (
                 <div key={j.id} className="p-4 rounded-2xl bg-panel border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
+                      <BotRoleAvatar handle={j.target_bot_handle || 'argi'} size={24} rounded="full" />
                       <span className="text-sm font-bold text-ink">{j.name}</span>
                       <Badge tone="brand">{j.cron_expr}</Badge>
+                      {targetConn && (
+                        <Badge tone="default">
+                          <ImProviderIcon provider={targetConn.provider} size={13} />
+                          <span>{targetConn.name}</span>
+                        </Badge>
+                      )}
                       <Badge tone={j.last_status === 'succeeded' ? 'green' : j.last_status === 'failed' ? 'red' : 'default'}>
                         {j.last_status || 'idle'} · 已运行 {j.run_count || 0} 次
                       </Badge>
@@ -463,7 +471,7 @@ export const ImOpsSection: React.FC<{
                       <Play className="w-3 h-3" />
                       {runningJobId === j.id ? '推送中...' : '立即试跑'}
                     </button>
-                    {canWrite && (
+                      {canWrite && (
                       <button
                         type="button"
                         onClick={async () => {
@@ -478,7 +486,8 @@ export const ImOpsSection: React.FC<{
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>

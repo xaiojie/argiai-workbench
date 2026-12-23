@@ -17,6 +17,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { ModelIcon } from './ModelIcon';
+import { HermesIcon, McpSkillIcon } from './EcosystemIcons';
 import type { HermesParamItem, HermesStatus, McpServerItem, ModelConfig, ModelPreset, SkillItem } from '../types/api';
 
 interface SettingsViewProps {
@@ -299,8 +301,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
                         providerId === p.id ? 'border-brand bg-brand-soft/60 shadow-2xs' : 'border-line bg-surface hover:bg-panel/60'
                       }`}
                     >
-                      <div className="text-xs font-semibold text-ink">{p.name}</div>
-                      <div className="text-[11px] text-muted mt-1 line-clamp-2">{p.note}</div>
+                      <div className="flex items-center gap-2">
+                        <ModelIcon icon={p.id} size={18} />
+                        <div className="text-xs font-semibold text-ink truncate">{p.name}</div>
+                      </div>
+                      <div className="text-[11px] text-muted mt-1.5 line-clamp-2">{p.note}</div>
                     </button>
                   ))}
                 </div>
@@ -465,12 +470,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
                 ) : (
                   filteredSkills.map((s) => (
                     <div key={s.id} className="p-4 rounded-2xl bg-panel/60 border border-line flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-ink truncate">{s.display_name}</span>
-                          <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] text-muted shrink-0">{s.source}</span>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <McpSkillIcon name={`${s.name} ${s.display_name}`} kind="skill" size={16} className="mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium text-ink truncate">{s.display_name}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] text-muted shrink-0">{s.source}</span>
+                          </div>
+                          <p className="text-xs text-muted mt-1 line-clamp-2">{s.description || '已启用的智能技能'}</p>
                         </div>
-                        <p className="text-xs text-muted mt-1 line-clamp-2">{s.description || '已启用的智能技能'}</p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
@@ -596,15 +604,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
                     return (
                       <div key={s.name} className="p-4 rounded-2xl bg-panel/60 border border-line space-y-2">
                         <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium text-ink">{s.name}</span>
-                              <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] font-mono text-muted">
-                                {s.transport}
-                              </span>
-                            </div>
-                            <div className="text-xs font-mono text-muted truncate mt-0.5">
-                              {s.transport === 'http' ? s.url : `${s.command} ${(s.args || []).join(' ')}`}
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <McpSkillIcon name={`${s.name} ${s.url || s.command || ''}`} kind="mcp" size={18} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-medium text-ink">{s.name}</span>
+                                <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] font-mono text-muted">
+                                  {s.transport}
+                                </span>
+                              </div>
+                              <div className="text-xs font-mono text-muted truncate mt-0.5">
+                                {s.transport === 'http' ? s.url : `${s.command} ${(s.args || []).join(' ')}`}
+                              </div>
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -655,20 +666,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
             <div className="space-y-5">
               {/* Status Card */}
               <div className="bg-panel border border-line rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${hermesStatus?.gateway_ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                    <span className="text-sm font-semibold text-ink">
-                      Hermes Agent 引擎（{hermesStatus?.gateway_ok ? '在线' : '未运行'}）
-                    </span>
-                    {hermesStatus?.version && (
-                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-surface border border-line text-muted">
-                        {/^\d/.test(hermesStatus.version) ? `v${hermesStatus.version}` : '运行中'}
+                <div className="flex items-center gap-3">
+                  <HermesIcon size={32} />
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full ${hermesStatus?.gateway_ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                      <span className="text-sm font-semibold text-ink">
+                        Hermes Agent 引擎（{hermesStatus?.gateway_ok ? '在线' : '未运行'}）
                       </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-muted font-mono">
-                    {hermesStatus?.endpoint} · {hermesStatus?.detail}
+                      {hermesStatus?.version && (
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-surface border border-line text-muted">
+                          {/^\d/.test(hermesStatus.version) ? `v${hermesStatus.version}` : '运行中'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-muted font-mono">
+                      {hermesStatus?.endpoint} · {hermesStatus?.detail}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

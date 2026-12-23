@@ -1532,11 +1532,11 @@
 .way-card-img {
   position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--w-bg-soft);
 }
-.way-card-img img {
+.way-card-img > img {
   width: 100%; height: 100%; object-fit: cover; display: block;
   transition: transform .35s var(--w-ease);
 }
-.way-card-media:hover .way-card-img img { transform: scale(1.045); }
+.way-card-media:hover .way-card-img > img { transform: scale(1.045); }
 .way-card-img .kind {
   position: absolute; left: 10px; top: 10px;
   font-size: 11px; font-weight: 700; color: #fff;

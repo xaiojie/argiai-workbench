@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, SectionHeader } from './UiKit';
+import { ModelIcon } from './ModelIcon';
+import { InfraIcon } from './EcosystemIcons';
 
 export const OverviewSection: React.FC<{
   me: AuthMe;
@@ -215,9 +217,12 @@ export const OverviewSection: React.FC<{
                     const pct = uSum.total_tokens ? Math.round((m.total_tokens / uSum.total_tokens) * 100) : 0;
                     return (
                       <div key={m.model} className="space-y-1">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="font-mono text-ink truncate">{m.model}</span>
-                          <span className="text-muted font-mono">{fmtTok(m.total_tokens)} · ¥{Number(m.cost_cny || 0).toFixed(4)} ({m.runs}次)</span>
+                        <div className="flex justify-between items-center text-[11px] gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-ink truncate">
+                            <ModelIcon icon={m.model} size={14} />
+                            <span className="truncate">{m.model}</span>
+                          </span>
+                          <span className="text-muted font-mono shrink-0">{fmtTok(m.total_tokens)} · ¥{Number(m.cost_cny || 0).toFixed(4)} ({m.runs}次)</span>
                         </div>
                         <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
                           <div className="h-full bg-brand rounded-full" style={{ width: `${Math.max(4, pct)}%` }} />
@@ -255,25 +260,25 @@ export const OverviewSection: React.FC<{
         subtitle="实时探测数据库、Hermes 内核网关、模型中转站、文件沙箱与扩展插件健康度"
         right={
           <Badge tone={h.db ? 'green' : 'red'}>
-            <Database className="w-3 h-3" />
+            <InfraIcon kind="mysql" size={14} />
             {dbInfo.engine || 'MySQL'} {dbInfo.version || ''} ({dbInfo.database || ''})
           </Badge>
         }
       >
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
           {[
-            { name: '关系数据库', ok: Boolean(h.db), detail: `${dbInfo.engine || ''} · Schema v${dbInfo.schema_version || '2'}`, icon: Database },
-            { name: 'Hermes 内核网关', ok: Boolean(h.hermes?.ok), detail: h.hermes?.detail || '检测中', icon: Cpu },
-            { name: '直连模型通道', ok: Boolean(h.direct?.ok), detail: h.direct?.detail || '未配置', icon: Activity },
-            { name: '工作区沙箱存储', ok: Boolean(h.files?.ok), detail: h.files?.detail || '', icon: FolderOpen },
-            { name: 'Skills / MCP 扩展', ok: true, detail: `Skills ${h.skills?.enabled ?? 0}/${h.skills?.total ?? 0} · MCP ${h.mcp?.enabled_servers ?? 0}/${h.mcp?.total_servers ?? 0}`, icon: FileText },
+            { name: '关系数据库', ok: Boolean(h.db), detail: `${dbInfo.engine || ''} · Schema v${dbInfo.schema_version || '2'}`, icon: Database, infra: 'mysql' as const },
+            { name: 'Hermes 内核网关', ok: Boolean(h.hermes?.ok), detail: h.hermes?.detail || '检测中', icon: Cpu, infra: 'hermes' as const },
+            { name: '直连模型通道', ok: Boolean(h.direct?.ok), detail: h.direct?.detail || '未配置', icon: Activity, infra: null },
+            { name: '工作区沙箱存储', ok: Boolean(h.files?.ok), detail: h.files?.detail || '', icon: FolderOpen, infra: 'local' as const },
+            { name: 'Skills / MCP 扩展', ok: true, detail: `Skills ${h.skills?.enabled ?? 0}/${h.skills?.total ?? 0} · MCP ${h.mcp?.enabled_servers ?? 0}/${h.mcp?.total_servers ?? 0}`, icon: FileText, infra: null },
           ].map((item) => {
             const Icon = item.icon;
             return (
               <div key={item.name} className="p-3.5 rounded-xl bg-panel border border-line space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <Icon className="w-3.5 h-3.5 text-brand" />
+                    {item.infra ? <InfraIcon kind={item.infra} size={16} /> : <Icon className="w-3.5 h-3.5 text-brand" />}
                     {item.name}
                   </span>
                   <span className={`w-2 h-2 rounded-full ${item.ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, SectionHeader } from './UiKit';
+import { FeishuBrandIcon, MailProviderIcon, OdooIcon } from './EcosystemIcons';
 
 export const IndustryToolsSection: React.FC<{
   me: AuthMe;
@@ -98,12 +99,10 @@ export const IndustryToolsSection: React.FC<{
 
       <div className="flex flex-wrap gap-2">
         {[
-          { id: 'kb' as const, label: `知识库与飞书同步 (${docs.length})`, icon: BookOpen },
-          { id: 'mail' as const, label: `邮件管家 (${mailAccs.length} 邮箱)`, icon: Mail },
-          { id: 'odoo' as const, label: `Odoo ERP 与写回审批 (${odooApprovals.filter((a) => a.status === 'PENDING').length} 待审)`, icon: Database },
-        ].map((t) => {
-          const Icon = t.icon;
-          return (
+          { id: 'kb' as const, label: `知识库与飞书同步 (${docs.length})`, icon: <FeishuBrandIcon size={15} /> },
+          { id: 'mail' as const, label: `邮件管家 (${mailAccs.length} 邮箱)`, icon: <Mail className="w-3.5 h-3.5" /> },
+          { id: 'odoo' as const, label: `Odoo ERP 与写回审批 (${odooApprovals.filter((a) => a.status === 'PENDING').length} 待审)`, icon: <OdooIcon size={14} /> },
+        ].map((t) => (
             <button
               key={t.id}
               type="button"
@@ -112,11 +111,10 @@ export const IndustryToolsSection: React.FC<{
                 tab === t.id ? 'bg-brand text-white border-brand' : 'bg-surface text-ink border-line hover:border-brand/40'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              {t.icon}
               {t.label}
             </button>
-          );
-        })}
+          ))}
       </div>
 
       {/* TAB 1: Knowledge Base & Feishu */}
@@ -360,9 +358,12 @@ export const IndustryToolsSection: React.FC<{
               <div className="space-y-2">
                 {mailAccs.map((a) => (
                   <div key={a.id} className="p-3 rounded-xl bg-panel border border-line flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-ink">{a.label} <span className="font-mono text-muted">({a.email})</span></div>
-                      <div className="text-[11px] text-muted">IMAP: {a.imap_host || '未填'} · SMTP: {a.smtp_host || '未填'} · 上次同步: {formatTime(a.last_sync_at)}</div>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <MailProviderIcon email={a.email} imapHost={a.imap_host} size={18} withBadge />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-ink">{a.label} <span className="font-mono text-muted">({a.email})</span></div>
+                        <div className="text-[11px] text-muted">IMAP: {a.imap_host || '未填'} · SMTP: {a.smtp_host || '未填'} · 上次同步: {formatTime(a.last_sync_at)}</div>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <button type="button" onClick={async () => { const r = await adminApi.testMailAccount(a.id); onToast(r.ok ? '邮箱连通测试通过' : '连通失败，请检查主机构造或授权码', r.ok); }} className="px-2.5 py-1 rounded-lg text-[11px] bg-surface border border-line text-ink cursor-pointer">测通</button>
@@ -384,6 +385,7 @@ export const IndustryToolsSection: React.FC<{
                   <div key={m.id} className="p-3 rounded-xl bg-panel border border-line flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
+                        <MailProviderIcon email={m.to_addrs || m.from_addr} size={14} withBadge={false} />
                         <Badge tone={m.status === 'pending_approval' ? 'amber' : m.status === 'sent' ? 'green' : 'default'}>{m.status}</Badge>
                         <span className="text-xs font-bold text-ink">{m.subject}</span>
                         <span className="text-[11px] text-muted">→ {m.to_addrs || m.from_addr}</span>

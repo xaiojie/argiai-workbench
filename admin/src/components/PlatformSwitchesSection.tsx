@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { adminApi, type AuthMe, type TenantItem } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, SectionHeader, ToggleSwitch } from './UiKit';
+import { InfraIcon, StorageProviderIcon } from './EcosystemIcons';
 
 type SubTab = 'auth' | 'storage' | 'sandbox';
 
@@ -313,7 +314,11 @@ export const PlatformSwitchesSection: React.FC<{
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-muted mb-1">短信通道驱动</label>
+                <label className="block text-[11px] font-medium text-muted mb-1 flex items-center gap-1.5">
+                  <span>短信通道驱动</span>
+                  {authCfg.sms_provider === 'aliyun' && <InfraIcon kind="aliyun" size={14} />}
+                  {authCfg.sms_provider === 'tencent' && <InfraIcon kind="tencent" size={14} />}
+                </label>
                 <select
                   value={authCfg.sms_provider || 'debug'}
                   disabled={!canManage}
@@ -530,11 +535,12 @@ export const PlatformSwitchesSection: React.FC<{
                       region: p.region || stCfg.region,
                     })
                   }
-                  className={`px-3 py-2 rounded-xl text-xs font-medium border text-left transition cursor-pointer ${
-                    active ? 'bg-brand-soft text-brand border-brand/40 font-semibold' : 'bg-panel text-ink border-line hover:border-brand/30'
+                  className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-medium border text-left transition cursor-pointer ${
+                    active ? 'bg-brand-soft text-brand border-brand/40 font-semibold shadow-2xs' : 'bg-panel text-ink border-line hover:border-brand/30'
                   }`}
                 >
-                  {p.label}
+                  <StorageProviderIcon provider={p.id} size={18} />
+                  <span className="truncate">{p.label}</span>
                 </button>
               );
             })}
@@ -609,8 +615,8 @@ export const PlatformSwitchesSection: React.FC<{
             }
           >
             <div className="p-3.5 rounded-xl bg-panel border border-line flex items-center justify-between gap-3 mb-4">
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-brand" />
+              <div className="flex items-center gap-3">
+                <InfraIcon kind="docker" size={20} withBadge />
                 <div>
                   <div className="text-xs font-semibold text-ink">启用每用户独立短生命周期沙箱容器（方案 B）</div>
                   <div className="text-[11px] text-muted">

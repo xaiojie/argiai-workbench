@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { adminApi, type AuthMe, type TenantItem } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatBytes, formatTime, Modal, SectionHeader } from './UiKit';
+import { InfraIcon } from './EcosystemIcons';
 
 export const DataAssetsSection: React.FC<{
   me: AuthMe;
@@ -475,7 +476,7 @@ export const SystemSection: React.FC<{
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <Card title="数据库引擎与持久化状态" right={<Badge tone="green"><Database className="w-3 h-3" />{db.engine || 'MySQL'} {db.version || ''}</Badge>}>
+        <Card title="数据库引擎与持久化状态" right={<Badge tone="green"><InfraIcon kind="mysql" size={14} />{db.engine || 'MySQL'} {db.version || ''}</Badge>}>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="p-3 rounded-xl bg-panel border border-line">
               <div className="text-[11px] text-muted">数据库引擎</div>

@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, streamMailAiAssist } from '../lib/api';
+import { MAIL_PROVIDER_PRESETS, MailProviderIcon, OdooIcon } from './EcosystemIcons';
 import { SmoothTypewriter } from '../lib/smoothTypewriter';
 import { MarkdownContent } from './MarkdownContent';
 
@@ -351,7 +352,7 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                   subTab === 'odoo' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
                 }`}
               >
-                <Database className="w-3.5 h-3.5" />
+                <OdooIcon size={15} />
                 Odoo ERP
               </button>
             )}
@@ -438,6 +439,28 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
             {showBindAcc && (
               <form onSubmit={handleBindAccount} className="p-3 border-b border-line bg-surface space-y-2">
                 <div className="text-xs font-semibold text-ink">绑定企业邮箱账号</div>
+                <div className="grid grid-cols-4 gap-1">
+                  {MAIL_PROVIDER_PRESETS.slice(0, 7).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        if (!accLabel.trim()) setAccLabel(p.label);
+                        setAccImap(p.imap);
+                        setAccSmtp(p.smtp);
+                      }}
+                      title={`${p.label}（一键填入 ${p.imap}）`}
+                      className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-lg border text-[10px] transition cursor-pointer ${
+                        accImap === p.imap
+                          ? 'bg-brand-soft/70 border-brand/40 text-brand font-semibold'
+                          : 'bg-panel/60 border-line text-muted hover:text-ink hover:border-brand/30'
+                      }`}
+                    >
+                      <MailProviderIcon presetId={p.id} size={15} />
+                      <span className="truncate max-w-full">{p.label.replace('邮箱', '')}</span>
+                    </button>
+                  ))}
+                </div>
                 <input
                   value={accLabel}
                   onChange={(e) => setAccLabel(e.target.value)}
@@ -558,8 +581,9 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                               : m.folder}
                       </span>
                     </div>
-                    <div className="text-[11px] text-muted truncate">
-                      {m.from_addr || m.to_addrs}
+                    <div className="text-[11px] text-muted truncate flex items-center gap-1.5">
+                      <MailProviderIcon email={m.from_addr || m.to_addrs} size={13} />
+                      <span className="truncate">{m.from_addr || m.to_addrs}</span>
                     </div>
                   </button>
                 ))
@@ -576,7 +600,10 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
             ) : (
               <div className="max-w-3xl mx-auto space-y-5">
                 <div className="space-y-1.5 pb-4 border-b border-line">
-                  <h3 className="text-base font-semibold text-ink">{activeMail.subject}</h3>
+                  <div className="flex items-center gap-2.5">
+                    <MailProviderIcon email={activeMail.from_addr || activeMail.to_addrs} size={18} withBadge />
+                    <h3 className="text-base font-semibold text-ink">{activeMail.subject}</h3>
+                  </div>
                   <div className="text-xs text-muted flex flex-wrap gap-4">
                     {activeMail.from_addr && <span>发件人：{activeMail.from_addr}</span>}
                     {activeMail.to_addrs && <span>收件人：{activeMail.to_addrs}</span>}
@@ -680,11 +707,14 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
         <div className="flex-1 overflow-y-auto p-4 md:p-6">
           <div className="max-w-5xl mx-auto space-y-5">
             <div className="p-4 rounded-2xl bg-panel border border-line flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div>
-                <span className="font-semibold text-ink">Odoo ERP 集成状态：</span>
-                <span className="text-muted">
-                  {odooCfg?.url ? `${odooCfg.url} / DB: ${odooCfg.db}` : '未配置 Odoo 服务器地址（可由管理员在后台完成配置）'}
-                </span>
+              <div className="flex items-center gap-2.5">
+                <OdooIcon size={20} withBadge />
+                <div>
+                  <span className="font-semibold text-ink">Odoo ERP 集成状态：</span>
+                  <span className="text-muted">
+                    {odooCfg?.url ? `${odooCfg.url} / DB: ${odooCfg.db}` : '未配置 Odoo 服务器地址（可由管理员在后台完成配置）'}
+                  </span>
+                </div>
               </div>
               <div className="flex flex-wrap gap-1">
                 {(odooCfg?.allowed_models || []).map((m: string) => (

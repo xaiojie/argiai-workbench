@@ -9,6 +9,7 @@ import {
 } from "./wayLang";
 import { imageOf, tintOf } from "./wayImages";
 import { TypeIcon } from "./TypeIcon";
+import { ToolBrandBadge } from "./BrandIcons";
 import { providerLabel } from "../data/dataNature";
 
 export type Nav = (path: string) => void;
@@ -135,6 +136,14 @@ export function ItemCard({
           <TypeIcon type={item.type} />
           {normalize(item.type)}
         </span>
+        {item.route.startsWith("/capabilities/") && (
+          <ToolBrandBadge
+            route={item.route}
+            title={item.title}
+            size={18}
+            style={{ position: "absolute", top: 10, right: 10, zIndex: 2 }}
+          />
+        )}
       </div>
       <div className="way-card-body">
         <div className="way-card-top">

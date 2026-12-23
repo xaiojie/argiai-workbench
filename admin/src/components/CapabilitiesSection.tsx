@@ -16,6 +16,7 @@ import {
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, Modal, SectionHeader, ToggleSwitch } from './UiKit';
 import { ModelManagementView } from './ModelManagementView';
+import { InfraIcon, McpSkillIcon } from './EcosystemIcons';
 
 export const CapabilitiesSection: React.FC<{
   me: AuthMe;
@@ -220,7 +221,10 @@ export const CapabilitiesSection: React.FC<{
                 <div key={s.name} className="p-3.5 rounded-xl bg-panel border border-line flex flex-col justify-between gap-3">
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-ink font-mono truncate">{s.name}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <McpSkillIcon name={`${s.name} ${s.description || ''}`} kind="skill" size={16} />
+                        <span className="text-xs font-bold text-ink font-mono truncate">{s.name}</span>
+                      </div>
                       <ToggleSwitch
                         checked={Boolean(s.enabled)}
                         disabled={!canManage}
@@ -302,14 +306,17 @@ export const CapabilitiesSection: React.FC<{
                 return (
                   <div key={m.name} className="p-3.5 rounded-xl bg-panel border border-line space-y-2">
                     <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-ink font-mono">{m.name}</span>
-                          <Badge tone="blue">{m.transport}</Badge>
-                          <Badge tone={m.enabled ? 'green' : 'default'}>{m.enabled ? '已启用' : '已停用'}</Badge>
-                        </div>
-                        <div className="text-[11px] text-muted font-mono mt-1">
-                          {m.transport === 'http' ? m.url : `${m.command} ${(m.args || []).join(' ')}`}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <McpSkillIcon name={`${m.name} ${m.url || m.command || ''}`} kind="mcp" size={18} />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-ink font-mono">{m.name}</span>
+                            <Badge tone="blue">{m.transport}</Badge>
+                            <Badge tone={m.enabled ? 'green' : 'default'}>{m.enabled ? '已启用' : '已停用'}</Badge>
+                          </div>
+                          <div className="text-[11px] text-muted font-mono mt-1">
+                            {m.transport === 'http' ? m.url : `${m.command} ${(m.args || []).join(' ')}`}
+                          </div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -373,6 +380,7 @@ export const CapabilitiesSection: React.FC<{
           subtitle={`网关状态：${hermesStatus?.available ? '在线' : '未连通'} · ${hermesStatus?.endpoint || ''}`}
           right={
             <div className="flex items-center gap-2">
+              <InfraIcon kind="hermes" size={20} withBadge />
               <button type="button" onClick={loadHermes} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs border border-line text-ink hover:bg-subtle cursor-pointer">
                 <RefreshCw className="w-3.5 h-3.5" />
                 刷新

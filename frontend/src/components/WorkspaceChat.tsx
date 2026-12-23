@@ -41,6 +41,7 @@ import type {
 } from '../types/api';
 import { MarkdownContent } from './MarkdownContent';
 import { ModelIcon } from './ModelIcon';
+import { FileTypeIcon } from './EcosystemIcons';
 
 interface WorkspaceChatProps {
   sessionId: string;
@@ -988,7 +989,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex items-start gap-2">
-                      <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                      <FileTypeIcon name={file.name || file.path} size={18} className="mt-0.5" />
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-ink truncate">{file.name}</div>
                         <div className="text-[11px] font-mono text-muted truncate">{file.path}</div>
@@ -1173,7 +1174,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                             className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/12 hover:bg-white/22 text-user-bubble-ink transition cursor-pointer"
                             title="点击预览该文件"
                           >
-                            <FileText className="w-3 h-3" />
+                            <FileTypeIcon name={r} size={13} />
                             {r}
                           </button>
                         ))}
@@ -1384,7 +1385,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
-                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <FileTypeIcon name={f.path} size={15} />
                         <span className="font-mono truncate">{f.path}</span>
                       </span>
                       <span className="text-[10px] text-muted shrink-0">{formatBytes(f.size)}</span>
@@ -1401,7 +1402,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     key={ref}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-soft border border-brand/20 text-xs text-brand font-medium"
                   >
-                    <FileText className="w-3 h-3" />
+                    <FileTypeIcon name={ref} size={13} />
                     <span className="font-mono">{ref}</span>
                     <button onClick={() => toggleFileRef(ref)} className="hover:opacity-70 cursor-pointer">
                       <X className="w-3 h-3" />
@@ -1427,12 +1428,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         <button
                           key={f.path}
                           onClick={() => toggleFileRef(f.path)}
-                          className={`px-2.5 py-1 rounded-full text-xs border transition cursor-pointer font-mono ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition cursor-pointer font-mono ${
                             checked
                               ? 'bg-brand text-white border-brand'
                               : 'bg-surface text-ink border-line hover:border-brand/40'
                           }`}
                         >
+                          <FileTypeIcon name={f.path} size={13} />
                           {f.path}
                         </button>
                       );
