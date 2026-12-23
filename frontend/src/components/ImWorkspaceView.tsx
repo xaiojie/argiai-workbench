@@ -145,7 +145,16 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
     setDraft('');
     try {
       const res = await api.sendImMessage(activeChannelId, text);
-      setMessages((prev) => [...prev, res.user_message, ...(res.bot_replies || [])]);
+      const sent = res.message || res.user_message;
+      const appended = [sent, ...(Array.isArray(res.bot_replies) ? res.bot_replies : [])].filter(Boolean);
+      if (appended.length > 0) {
+        setMessages((prev) => [...prev, ...appended]);
+      } else {
+        await loadMessages(activeChannelId);
+      }
+      if ((res.bot_replies || []).length > 0) {
+        loadNotifications();
+      }
       window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err: any) {
       setDraft(text);
@@ -171,7 +180,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
       const res = await api.createImChannel({
         name: newChName.trim(),
         description: newChDesc.trim(),
-        bot_handles: bots.map((b) => b.handle),
+        bot_ids: bots.map((b) => b.id),
       });
       setNewChName('');
       setNewChDesc('');
@@ -201,10 +210,10 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
       await api.createScheduledJob({
         name: jobName.trim(),
         cron_expr: jobCron.trim() || '0 9 * * *',
-        channel_id: jobChannel || activeChannelId,
-        bot_handle: jobBot || 'argi',
+        target_channel_id: jobChannel || activeChannelId,
+        target_bot_handle: jobBot || 'argi',
         prompt: jobPrompt.trim(),
-        target_webhook: jobWebhook.trim(),
+        webhook_url: jobWebhook.trim(),
         enabled: true,
       });
       setJobName('');
@@ -353,16 +362,19 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                 {bots
                   .filter((b) => b.enabled !== false)
                   .map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => insertMention(b.handle)}
-                      title={b.description || b.system_prompt}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink transition cursor-pointer"
-                    >
-                      <span>{b.avatar || '🤖'}</span>
-                      <span className="font-mono text-brand">@{b.handle}</span>
-                    </button>
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => insertMention(b.handle)}
+                        title={b.role_title || b.system_prompt}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink transition cursor-pointer"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: b.avatar_color || '#7C3AED' }}
+                        />
+                        <span className="font-mono text-brand">@{b.handle}</span>
+                      </button>
                   ))}
               </div>
             </div>
@@ -390,32 +402,45 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                   </p>
                 </div>
               ) : (
-                messages.map((m) => {
-                  const isBot = m.sender_type === 'bot' || m.sender_type === 'cron';
+                messages.filter(Boolean).map((m) => {
+                  const senderType = m.sender_type || 'user';
+                  const isBot = senderType === 'bot' || senderType === 'cron' || senderType === 'system';
+                  const avatarColor =
+                    typeof m.sender_avatar === 'string' && m.sender_avatar.startsWith('#') ? m.sender_avatar : '';
+                  const botHandle = m.meta?.bot_handle || '';
                   return (
                     <div
-                      key={m.id}
+                      key={m.id || Math.random().toString(36)}
                       className={`group flex gap-3 ${isBot ? '' : 'flex-row-reverse'}`}
                     >
                       <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center text-sm shrink-0 border ${
+                        className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 border ${
                           isBot
-                            ? 'bg-brand-soft border-brand/25 text-brand'
-                            : 'bg-accent text-surface border-transparent font-semibold text-xs'
+                            ? 'text-white border-transparent'
+                            : 'bg-accent text-surface border-transparent'
                         }`}
+                        style={isBot ? { backgroundColor: avatarColor || '#7C3AED' } : undefined}
                       >
-                        {isBot ? m.sender_avatar || '🤖' : (m.sender_name || '我').slice(0, 1).toUpperCase()}
+                        {senderType === 'bot' ? (
+                          <Bot className="w-4 h-4 text-white" />
+                        ) : senderType === 'cron' ? (
+                          <Clock className="w-4 h-4 text-white" />
+                        ) : senderType === 'system' ? (
+                          <Sparkles className="w-3.5 h-3.5 text-white" />
+                        ) : (
+                          String(m.sender_name || '我').slice(0, 1).toUpperCase()
+                        )}
                       </div>
                       <div className={`max-w-[78%] space-y-1 ${isBot ? '' : 'items-end flex flex-col'}`}>
                         <div className="flex items-center gap-2 text-[11px] text-muted">
-                          <span className="font-semibold text-ink">{m.sender_name}</span>
-                          {m.sender_type === 'cron' && (
+                          <span className="font-semibold text-ink">{m.sender_name || '成员'}</span>
+                          {senderType === 'cron' && (
                             <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px]">
                               定时推送
                             </span>
                           )}
-                          {m.sender_type === 'bot' && m.sender_id && (
-                            <span className="font-mono text-brand text-[10px]">@{m.sender_id}</span>
+                          {senderType === 'bot' && botHandle && (
+                            <span className="font-mono text-brand text-[10px]">@{botHandle}</span>
                           )}
                           <span>{String(m.created_at || '').slice(5, 16).replace('T', ' ')}</span>
                         </div>
@@ -429,21 +454,23 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                           {m.content}
                         </div>
                         <div className="flex items-center gap-2 opacity-80 group-hover:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => handlePromoteToTask(m)}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] border border-line bg-surface text-muted hover:text-brand hover:border-brand/40 transition cursor-pointer"
-                          >
-                            <ListTodo className="w-3 h-3" />
-                            一键转为正式任务
-                          </button>
-                          {m.promoted_task_id && (
+                          {senderType !== 'system' && (
                             <button
                               type="button"
-                              onClick={() => onPromotedToTask(m.promoted_task_id)}
+                              onClick={() => handlePromoteToTask(m)}
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] border border-line bg-surface text-muted hover:text-brand hover:border-brand/40 transition cursor-pointer"
+                            >
+                              <ListTodo className="w-3 h-3" />
+                              一键转为正式任务
+                            </button>
+                          )}
+                          {m.task_id && (
+                            <button
+                              type="button"
+                              onClick={() => onPromotedToTask(m.task_id)}
                               className="text-[11px] text-brand hover:underline cursor-pointer"
                             >
-                              查看已转任务 {m.promoted_task_id} →
+                              查看已转任务 {m.task_id} →
                             </button>
                           )}
                         </div>
@@ -472,9 +499,13 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                       key={b.id}
                       type="button"
                       onClick={() => insertMention(b.handle)}
-                      className="px-2 py-0.5 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink cursor-pointer"
                     >
-                      {b.avatar || '🤖'} @{b.handle} · {b.name}
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: b.avatar_color || '#7C3AED' }}
+                      />
+                      @{b.handle} · {b.name}
                     </button>
                   ))}
               </div>
@@ -687,16 +718,18 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {notifications.map((n) => (
+                {notifications.filter(Boolean).map((n) => {
+                  const isRead = Boolean(n.read ?? n.is_read);
+                  return (
                   <div
                     key={n.id}
                     className={`p-4 rounded-2xl border transition space-y-1.5 ${
-                      n.is_read ? 'bg-panel/40 border-line' : 'bg-brand-soft/40 border-brand/30'
+                      isRead ? 'bg-panel/40 border-line' : 'bg-brand-soft/40 border-brand/30'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        {!n.is_read && <span className="w-2 h-2 rounded-full bg-brand shrink-0" />}
+                        {!isRead && <span className="w-2 h-2 rounded-full bg-brand shrink-0" />}
                         <span className="text-xs font-semibold text-ink">{n.title}</span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] bg-surface border border-line text-muted">
                           {n.kind || 'system'}
@@ -706,7 +739,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                     </div>
                     <div className="text-xs text-muted whitespace-pre-wrap leading-relaxed">{n.body}</div>
                     <div className="flex items-center justify-end gap-3 pt-1">
-                      {!n.is_read && (
+                      {!isRead && (
                         <button
                           onClick={async () => {
                             await api.markNotificationsRead([n.id]);
@@ -724,7 +757,8 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

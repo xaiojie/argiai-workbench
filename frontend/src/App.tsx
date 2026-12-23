@@ -19,6 +19,44 @@ function readInitialTab(): NavTab {
   return 'chat';
 }
 
+class ModuleErrorBoundary extends React.Component<
+  { resetKey: string; children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { resetKey: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || '页面渲染遇到异常' };
+  }
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full p-6 rounded-2xl bg-panel border border-line text-center space-y-3">
+            <div className="text-sm font-semibold text-ink">当前页面模块渲染异常</div>
+            <p className="text-xs text-muted break-all">{this.state.message}</p>
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, message: '' })}
+              className="px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+            >
+              重新加载该模块
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => {
   const [authChecked, setAuthChecked] = useState(false);
   const [subject, setSubject] = useState('');
@@ -310,6 +348,7 @@ export const App: React.FC = () => {
         </div>
 
         <main className="flex-1 flex min-h-0 overflow-hidden">
+          <ModuleErrorBoundary resetKey={activeTab}>
           {activeTab === 'chat' && isFeatOn('chat') && (
             <WorkspaceChat
               sessionId={activeSessionId}
@@ -379,6 +418,7 @@ export const App: React.FC = () => {
               </div>
             </div>
           )}
+          </ModuleErrorBoundary>
         </main>
       </div>
     </div>

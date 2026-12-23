@@ -109,7 +109,14 @@ export function MessagesPage({
     setImError("");
     try {
       const res = await sendImChannelMessage(sel.slug, text);
-      setImMessages((prev) => [...prev, res.user_message, ...(res.bot_replies || [])]);
+      const sent = res.message || res.user_message;
+      const appended = [sent, ...(Array.isArray(res.bot_replies) ? res.bot_replies : [])].filter(Boolean);
+      if (appended.length > 0) {
+        setImMessages((prev) => [...prev, ...appended]);
+      } else {
+        const refreshed = await fetchImMessages(sel.slug);
+        setImMessages(refreshed);
+      }
     } catch (err: any) {
       setDraft(text);
       setImError(err?.message || "发送失败");
@@ -263,8 +270,10 @@ export function MessagesPage({
                       <span>工作台定时推送结果、高危审批提醒及平台广播会实时同步至此处。</span>
                     </div>
                   ) : (
-                    notifications.map((n) => (
-                      <div key={n.id} className={`msg-sys${n.is_read ? " quiet" : ""}`}>
+                    notifications.filter(Boolean).map((n) => {
+                      const isRead = Boolean(n.read ?? n.is_read);
+                      return (
+                      <div key={n.id} className={`msg-sys${isRead ? " quiet" : ""}`}>
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
                           <b>{n.title}</b>
                           <span style={{ fontSize: 11 }}>{String(n.created_at || "").slice(5, 16).replace("T", " ")}</span>
@@ -278,7 +287,8 @@ export function MessagesPage({
                           </div>
                         ) : null}
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </>
@@ -301,17 +311,18 @@ export function MessagesPage({
                       <span>试试发送 `@argi 总结今日工作重点` 或 `@analyst 梳理核心指标`，机器人将直接在此群回复。</span>
                     </div>
                   ) : (
-                    imMessages.map((m) => {
-                      const isBot = m.sender_type === "bot" || m.sender_type === "cron";
+                    imMessages.filter(Boolean).map((m) => {
+                      const st = m.sender_type || "user";
+                      const isBot = st === "bot" || st === "cron" || st === "system";
                       return (
                         <div
-                          key={m.id}
+                          key={m.id || Math.random().toString(36)}
                           className={`msg-bubble${isBot ? "" : " mine"}`}
                           style={{ whiteSpace: "pre-wrap" }}
                         >
                           <div style={{ fontSize: 11, opacity: 0.78, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
                             {isBot ? <Bot size={12} /> : null}
-                            <b>{m.sender_name}</b>
+                            <b>{m.sender_name || "成员"}</b>
                             <span>{String(m.created_at || "").slice(11, 16)}</span>
                           </div>
                           <div>{m.content}</div>
@@ -330,7 +341,8 @@ export function MessagesPage({
                           style={{ padding: "3px 10px", fontSize: 12 }}
                           onClick={() => setDraft((prev) => (prev ? `${prev.trimEnd()} @${b.handle} ` : `@${b.handle} `))}
                         >
-                          {b.avatar || "🤖"} @{b.handle}
+                          <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: b.avatar_color || "#7C3AED", marginRight: 4 }} />
+                          @{b.handle}
                         </button>
                       ))}
                     </div>

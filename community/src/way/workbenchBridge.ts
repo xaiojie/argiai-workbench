@@ -450,7 +450,7 @@ export async function fetchImMessages(channelId: string, limit = 80): Promise<an
   return Array.isArray(res?.items) ? res.items : [];
 }
 
-export async function sendImChannelMessage(channelId: string, content: string): Promise<{ user_message: any; bot_replies: any[] }> {
+export async function sendImChannelMessage(channelId: string, content: string): Promise<{ message: any; user_message?: any; bot_replies: any[] }> {
   return apiJson(`/api/im/channels/${encodeURIComponent(channelId)}/messages`, {
     method: "POST",
     body: JSON.stringify({ content }),

@@ -473,19 +473,19 @@ export const api = {
   // Phase 2: IM Multi-Bot Group Chat, Cron Scheduled Push & Notifications
   listImBots: () => request<{ items: any[]; total: number }>('/api/im/bots'),
   listImChannels: () => request<{ items: any[]; total: number }>('/api/im/channels'),
-  createImChannel: (body: { name: string; description?: string; bot_handles?: string[] }) =>
+  createImChannel: (body: { name: string; description?: string; bot_ids?: string[] }) =>
     request<{ item: any }>('/api/im/channels', { method: 'POST', body: JSON.stringify(body) }),
   listImMessages: (channelId: string, limit = 120) =>
-    request<{ channel: any; items: any[]; total: number }>(
+    request<{ channel: any; items: any[]; bots?: any[]; total: number }>(
       `/api/im/channels/${encodeURIComponent(channelId)}/messages?limit=${limit}`,
     ),
   sendImMessage: (channelId: string, content: string) =>
-    request<{ user_message: any; bot_replies: any[]; mentions: string[] }>(
+    request<{ message: any; user_message?: any; bot_replies: any[] }>(
       `/api/im/channels/${encodeURIComponent(channelId)}/messages`,
       { method: 'POST', body: JSON.stringify({ content }) },
     ),
   promoteImMessageToTask: (messageId: string, title?: string, run_immediately = false) =>
-    request<{ task: TaskItem; run: RunRecord | null }>(
+    request<{ task: TaskItem; run_id?: string; message_id?: string }>(
       `/api/im/messages/${encodeURIComponent(messageId)}/promote-task`,
       { method: 'POST', body: JSON.stringify({ title: title || '', run_immediately }) },
     ),
@@ -494,10 +494,10 @@ export const api = {
   createScheduledJob: (body: {
     name: string;
     cron_expr: string;
-    channel_id?: string;
-    bot_handle?: string;
+    target_channel_id?: string;
+    target_bot_handle?: string;
     prompt: string;
-    target_webhook?: string;
+    webhook_url?: string;
     enabled?: boolean;
   }) => request<{ item: any }>('/api/im/scheduled-jobs', { method: 'POST', body: JSON.stringify(body) }),
   updateScheduledJob: (jid: string, patch: Record<string, any>) =>
@@ -506,9 +506,9 @@ export const api = {
       body: JSON.stringify(patch),
     }),
   deleteScheduledJob: (jid: string) =>
-    request<{ ok: boolean }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}`, { method: 'DELETE' }),
+    request<{ id: string; deleted: boolean }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}`, { method: 'DELETE' }),
   runScheduledJobNow: (jid: string) =>
-    request<{ ok: boolean; output: string; message?: any }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}/run-now`, {
+    request<{ ok: boolean; output?: string; error?: string; message?: any }>(`/api/im/scheduled-jobs/${encodeURIComponent(jid)}/run-now`, {
       method: 'POST',
     }),
 
@@ -517,14 +517,14 @@ export const api = {
       `/api/notifications${unreadOnly ? '?unread_only=1' : ''}`,
     ),
   markNotificationsRead: (ids?: string[]) =>
-    request<{ ok: boolean; unread: number }>('/api/notifications/read', {
+    request<{ ok: boolean; affected?: number; unread?: number }>('/api/notifications/read', {
       method: 'POST',
       body: JSON.stringify({ ids: ids || [] }),
     }),
 
   // Phase 3: Knowledge Base + Feishu Sync
   listKbSpaces: () => request<{ items: any[]; total: number }>('/api/kb/spaces'),
-  createKbSpace: (body: { name: string; description?: string; source_type?: string }) =>
+  createKbSpace: (body: { name: string; description?: string; source_type?: string; feishu_space_id?: string }) =>
     request<{ item: any }>('/api/kb/spaces', { method: 'POST', body: JSON.stringify(body) }),
   listKbDocuments: (spaceId = '', q = '') => {
     const qs = new URLSearchParams();
@@ -533,42 +533,41 @@ export const api = {
     const s = qs.toString();
     return request<{ items: any[]; total: number }>(`/api/kb/documents${s ? `?${s}` : ''}`);
   },
-  createKbDocument: (body: { space_id: string; title: string; content: string; tags?: string[] }) =>
+  saveKbDocument: (body: { space_id: string; doc_id?: string; title: string; content: string; tags?: string[] }) =>
     request<{ item: any }>('/api/kb/documents', { method: 'POST', body: JSON.stringify(body) }),
-  updateKbDocument: (docId: string, patch: { title?: string; content?: string; tags?: string[] }) =>
-    request<{ item: any }>(`/api/kb/documents/${encodeURIComponent(docId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
   deleteKbDocument: (docId: string) =>
-    request<{ ok: boolean }>(`/api/kb/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' }),
-  uploadKbDocument: (spaceId: string, file: File, tags = '') => {
+    request<{ id: string; deleted: boolean }>(`/api/kb/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' }),
+  uploadKbDocument: (spaceId: string, file: File) => {
     const fd = new FormData();
     fd.append('space_id', spaceId);
     fd.append('file', file);
-    if (tags) fd.append('tags', tags);
     return request<{ item: any }>('/api/kb/documents/upload', { method: 'POST', body: fd });
   },
-  syncFeishuKb: (spaceId: string, folderToken = '') =>
-    request<{ ok: boolean; synced: number; detail?: string }>('/api/kb/feishu/sync', {
+  syncFeishuKb: (spaceId: string) =>
+    request<{ ok: boolean; synced: number; space?: any }>(`/api/kb/spaces/${encodeURIComponent(spaceId)}/sync-feishu`, {
       method: 'POST',
-      body: JSON.stringify({ space_id: spaceId, folder_token: folderToken }),
     }),
 
   // Phase 3: Mail Butler
   listMailAccounts: () => request<{ items: any[]; total: number }>('/api/mail/accounts'),
-  listMailMessages: (accountId = '', folder = '', q = '') => {
+  createMailAccount: (body: {
+    label: string;
+    email: string;
+    imap_host?: string;
+    smtp_host?: string;
+    password?: string;
+  }) => request<{ item: any }>('/api/mail/accounts', { method: 'POST', body: JSON.stringify(body) }),
+  listMailMessages: (accountId = '', folder = '') => {
     const qs = new URLSearchParams();
     if (accountId) qs.set('account_id', accountId);
     if (folder) qs.set('folder', folder);
-    if (q) qs.set('q', q);
     const s = qs.toString();
     return request<{ items: any[]; total: number }>(`/api/mail/messages${s ? `?${s}` : ''}`);
   },
   createMailDraft: (body: { account_id: string; to_addrs: string; subject: string; body: string }) =>
-    request<{ item: any }>('/api/mail/messages', { method: 'POST', body: JSON.stringify(body) }),
-  syncMailAccount: (accountId: string, limit = 20) =>
-    request<{ ok: boolean; imported: number }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/sync?limit=${limit}`, {
+    request<{ item: any }>('/api/mail/messages/draft', { method: 'POST', body: JSON.stringify(body) }),
+  syncMailAccount: (accountId: string) =>
+    request<{ ok: boolean; synced: number }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/sync`, {
       method: 'POST',
     }),
   aiAssistMail: (mid: string, instruction = '请总结核心要点并起草专业礼貌的中文回复') =>

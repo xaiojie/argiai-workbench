@@ -40,6 +40,12 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
   const [draftTo, setDraftTo] = useState('');
   const [draftSubject, setDraftSubject] = useState('');
   const [draftBody, setDraftBody] = useState('');
+  const [showBindAcc, setShowBindAcc] = useState(false);
+  const [accLabel, setAccLabel] = useState('');
+  const [accEmail, setAccEmail] = useState('');
+  const [accImap, setAccImap] = useState('');
+  const [accSmtp, setAccSmtp] = useState('');
+  const [accPwd, setAccPwd] = useState('');
 
   // ---------------- Odoo ERP ----------------
   const [odooCfg, setOdooCfg] = useState<any>(null);
@@ -107,18 +113,43 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
 
   const handleSyncMail = async () => {
     if (!selectedAccountId) {
-      setNotice('请先由管理员在后台绑定企业 IMAP/SMTP 邮箱账号');
+      setNotice('请先点击「绑定邮箱」添加企业 IMAP/SMTP 邮箱账号');
       return;
     }
     setSyncingMail(true);
     try {
-      const res = await api.syncMailAccount(selectedAccountId, 20);
-      setNotice(`IMAP 同步完成，拉取 ${res.imported} 封新邮件`);
+      const res = await api.syncMailAccount(selectedAccountId);
+      setNotice(`IMAP 同步完成，拉取 ${res.synced || 0} 封新邮件`);
       await loadMail(selectedAccountId, folder);
     } catch (err: any) {
       setNotice(err?.message || 'IMAP 同步失败');
     } finally {
       setSyncingMail(false);
+    }
+  };
+
+  const handleBindAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accEmail.trim()) return;
+    try {
+      const res = await api.createMailAccount({
+        label: accLabel.trim() || accEmail.trim(),
+        email: accEmail.trim(),
+        imap_host: accImap.trim(),
+        smtp_host: accSmtp.trim(),
+        password: accPwd,
+      });
+      setAccLabel('');
+      setAccEmail('');
+      setAccImap('');
+      setAccSmtp('');
+      setAccPwd('');
+      setShowBindAcc(false);
+      if (res.item?.id) setSelectedAccountId(res.item.id);
+      setNotice(`已绑定邮箱账号「${res.item?.label || res.item?.email}」`);
+      await loadMail(res.item?.id || '', folder);
+    } catch (err: any) {
+      setNotice(err?.message || '绑定邮箱失败');
     }
   };
 
@@ -299,10 +330,20 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                   <option value="">全部邮箱账号</option>
                   {mailAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.name} ({a.email})
+                      {a.label || a.email} ({a.email})
                     </option>
                   ))}
                 </select>
+                <button
+                  onClick={() => {
+                    setShowBindAcc((v) => !v);
+                    setShowCompose(false);
+                  }}
+                  className="px-2 py-1.5 rounded-xl border border-line bg-surface text-[11px] text-brand hover:border-brand/50 cursor-pointer shrink-0"
+                  title="绑定企业邮箱"
+                >
+                  绑定
+                </button>
                 <button
                   onClick={handleSyncMail}
                   disabled={syncingMail}
@@ -312,7 +353,10 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                   <RefreshCw className={`w-4 h-4 ${syncingMail ? 'animate-spin' : ''}`} />
                 </button>
                 <button
-                  onClick={() => setShowCompose((v) => !v)}
+                  onClick={() => {
+                    setShowCompose((v) => !v);
+                    setShowBindAcc(false);
+                  }}
                   className="p-1.5 rounded-xl bg-accent text-surface cursor-pointer"
                   title="写新邮件 / 草稿"
                 >
@@ -323,7 +367,7 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                 {[
                   { id: '', label: '全部' },
                   { id: 'INBOX', label: '收件箱' },
-                  { id: 'DRAFT', label: '草稿' },
+                  { id: 'DRAFTS', label: '草稿' },
                   { id: 'SENT', label: '已发送' },
                 ].map((f) => (
                   <button
@@ -338,6 +382,55 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                 ))}
               </div>
             </div>
+
+            {showBindAcc && (
+              <form onSubmit={handleBindAccount} className="p-3 border-b border-line bg-surface space-y-2">
+                <div className="text-xs font-semibold text-ink">绑定企业邮箱账号</div>
+                <input
+                  value={accLabel}
+                  onChange={(e) => setAccLabel(e.target.value)}
+                  placeholder="邮箱别名（如：商务邮箱）"
+                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                />
+                <input
+                  type="email"
+                  value={accEmail}
+                  onChange={(e) => setAccEmail(e.target.value)}
+                  placeholder="邮箱地址（如 sales@company.com）*"
+                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                  required
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    value={accImap}
+                    onChange={(e) => setAccImap(e.target.value)}
+                    placeholder="IMAP 主机（可选）"
+                    className="px-2 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                  />
+                  <input
+                    value={accSmtp}
+                    onChange={(e) => setAccSmtp(e.target.value)}
+                    placeholder="SMTP 主机（可选）"
+                    className="px-2 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                  />
+                </div>
+                <input
+                  type="password"
+                  value={accPwd}
+                  onChange={(e) => setAccPwd(e.target.value)}
+                  placeholder="授权码 / 密码（可选，留空仅草稿演练）"
+                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button type="button" onClick={() => setShowBindAcc(false)} className="px-2 py-1 text-xs text-muted cursor-pointer">
+                    取消
+                  </button>
+                  <button type="submit" className="px-3 py-1 rounded-full bg-accent text-surface text-xs cursor-pointer">
+                    保存绑定
+                  </button>
+                </div>
+              </form>
+            )}
 
             {showCompose && (
               <form onSubmit={handleCreateDraft} className="p-3 border-b border-line bg-surface space-y-2">

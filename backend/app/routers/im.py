@@ -339,7 +339,7 @@ def send_channel_message(
                 link=f"/workbench/?tab=im&channel={cid}",
             )
 
-    return {"message": user_msg, "bot_replies": bot_replies}
+    return {"message": user_msg, "user_message": user_msg, "bot_replies": bot_replies}
 
 
 @router.post("/messages/{mid}/promote-task")
@@ -507,14 +507,28 @@ def list_notifications(
     return {"items": items, "total": len(items), "unread": unread}
 
 
+class MarkReadBody(BaseModel):
+    nid: str = ""
+    ids: list[str] = Field(default_factory=list)
+
+
 @notifications_router.post("/read")
 def mark_notifications_read(
     nid: str = "",
+    body: MarkReadBody | None = None,
     principal: Principal = Depends(get_principal),
     ctn: Container = Depends(get_container),
 ):
-    affected = ctn.store.mark_notifications_read(tenant_id=principal.tenant_id, user_id=principal.user_id, nid=nid)
-    return {"ok": True, "affected": affected}
+    affected = 0
+    ids = list(body.ids) if (body and body.ids) else []
+    target_nid = nid or (body.nid if body else "")
+    if ids:
+        for item_id in ids:
+            affected += ctn.store.mark_notifications_read(tenant_id=principal.tenant_id, user_id=principal.user_id, nid=item_id)
+    else:
+        affected = ctn.store.mark_notifications_read(tenant_id=principal.tenant_id, user_id=principal.user_id, nid=target_nid)
+    rem = ctn.store.list_notifications(tenant_id=principal.tenant_id, user_id=principal.user_id, unread_only=True, limit=100)
+    return {"ok": True, "affected": affected, "unread": len(rem)}
 
 
 @notifications_router.post("/broadcast")

@@ -237,47 +237,33 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
       setNotice('请填写文档标题');
       return;
     }
+    const sid = activeSpaceId || kbSpaces[0]?.id;
+    if (!sid) {
+      setNotice('请先选择一个知识库空间');
+      return;
+    }
     const tags = activeDoc.tags
       .split(/[,，]/)
       .map((t) => t.trim())
       .filter(Boolean);
     try {
-      if (activeDoc.id) {
-        const res = await api.updateKbDocument(activeDoc.id, {
-          title: activeDoc.title.trim(),
-          content: activeDoc.content,
-          tags,
-        });
-        setActiveDoc({
-          id: res.item.id,
-          title: res.item.title,
-          content: res.item.content || '',
-          tags: (res.item.tags || []).join(', '),
-          dirty: false,
-        });
-        setNotice(`已更新知识库文档「${res.item.title}」`);
-      } else {
-        const sid = activeSpaceId || kbSpaces[0]?.id;
-        if (!sid) {
-          setNotice('请先选择一个知识库空间');
-          return;
-        }
-        const res = await api.createKbDocument({
-          space_id: sid,
-          title: activeDoc.title.trim(),
-          content: activeDoc.content,
-          tags,
-        });
-        setActiveDoc({
-          id: res.item.id,
-          title: res.item.title,
-          content: res.item.content || '',
-          tags: (res.item.tags || []).join(', '),
-          dirty: false,
-        });
-        setNotice(`已入库新文档「${res.item.title}」`);
-      }
-      await loadKb(activeSpaceId, kbQuery);
+      const isEdit = Boolean(activeDoc.id);
+      const res = await api.saveKbDocument({
+        space_id: sid,
+        doc_id: activeDoc.id || '',
+        title: activeDoc.title.trim(),
+        content: activeDoc.content,
+        tags,
+      });
+      setActiveDoc({
+        id: res.item.id,
+        title: res.item.title,
+        content: res.item.content || '',
+        tags: (res.item.tags || []).join(', '),
+        dirty: false,
+      });
+      setNotice(isEdit ? `已更新知识库文档「${res.item.title}」` : `已入库新文档「${res.item.title}」`);
+      await loadKb(sid, kbQuery);
     } catch (err: any) {
       setNotice(err?.message || '保存文档失败');
     }
@@ -316,10 +302,10 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
     setSyncingFeishu(true);
     try {
       const res = await api.syncFeishuKb(sid);
-      setNotice(res.detail || `飞书知识库同步完成（同步 ${res.synced} 篇）`);
+      setNotice(`飞书知识库同步完成（共同步 ${res.synced || 0} 篇文档）`);
       await loadKb(sid, kbQuery);
     } catch (err: any) {
-      setNotice(err?.message || '飞书同步失败（请先由管理员在后台配置飞书 App ID / Secret）');
+      setNotice(err?.message || '飞书同步失败（请先在后台绑定飞书 App 凭证与 Space ID）');
     } finally {
       setSyncingFeishu(false);
     }
