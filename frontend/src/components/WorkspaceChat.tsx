@@ -192,9 +192,66 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 
   const stopStreamRef = useRef<(() => void) | null>(null);
   const latestSessionIdRef = useRef<string>(sessionId);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const titleTimersRef = useRef<number[]>([]);
+
+  // 60fps 自适应平滑打字机队列 + 零闪烁原子切换状态
+  const streamBufRef = useRef<{
+    runId: string;
+    sessionId: string;
+    rawContent: string;
+    rawReasoning: string;
+    shownLen: number;
+    charAcc: number;
+    lastTs: number;
+    ended: boolean;
+    rafId: number | null;
+    prefetchedDetail: { session: Session; messages: ChatMessage[]; approvals: ApprovalItem[] } | null;
+    finalizing: boolean;
+  }>({
+    runId: '',
+    sessionId: '',
+    rawContent: '',
+    rawReasoning: '',
+    shownLen: 0,
+    charAcc: 0,
+    lastTs: 0,
+    ended: false,
+    rafId: null,
+    prefetchedDetail: null,
+    finalizing: false,
+  });
+
+  const scrollToBottom = (instant = true) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (instant) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  };
+
+  const cancelTypewriter = () => {
+    const buf = streamBufRef.current;
+    if (buf.rafId !== null) {
+      window.cancelAnimationFrame(buf.rafId);
+      buf.rafId = null;
+    }
+    buf.runId = '';
+    buf.sessionId = '';
+    buf.rawContent = '';
+    buf.rawReasoning = '';
+    buf.shownLen = 0;
+    buf.charAcc = 0;
+    buf.lastTs = 0;
+    buf.ended = false;
+    buf.prefetchedDetail = null;
+    buf.finalizing = false;
+  };
 
   const refreshModels = async () => {
     try {
@@ -372,18 +429,21 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   useEffect(() => {
     latestSessionIdRef.current = sessionId;
     stopStreamRef.current?.();
+    cancelTypewriter();
     titleTimersRef.current.forEach((t) => window.clearTimeout(t));
     titleTimersRef.current = [];
     setLive(null);
     setPreviewFile(null);
     setMessages([]);
     setApprovals([]);
+    isNearBottomRef.current = true;
     const matched = sessions.find((s) => s.id === sessionId) || null;
     setSession(matched);
     loadSession(sessionId);
     refreshTree();
     return () => {
       stopStreamRef.current?.();
+      cancelTypewriter();
       titleTimersRef.current.forEach((t) => window.clearTimeout(t));
       titleTimersRef.current = [];
     };
@@ -402,9 +462,12 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     }
   }, [initialPrompt, initialRefRoute, sessionId]);
 
+  // 仅在新消息入列或工具/审批块变化且用户位于底部时贴底滚动，绝不在每个 token 帧反复打断 smooth 滚动动画
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, live?.content, live?.tools.length, live?.confirmations.length]);
+    if (!isNearBottomRef.current) return;
+    const id = window.requestAnimationFrame(() => scrollToBottom(true));
+    return () => window.cancelAnimationFrame(id);
+  }, [messages.length, live?.tools.length, live?.confirmations.length]);
 
   const visibleWorkspaceFiles = useMemo(
     () => workspaceFiles.filter((f) => !f.path.startsWith('runs/')),
@@ -501,8 +564,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     setFileRefs([]);
     setShowFilePicker(false);
 
+    const tempId = `temp-${Date.now()}`;
     const tempUser: ChatMessage = {
-      id: `temp-${Date.now()}`,
+      id: tempId,
       session_id: sessionId,
       task_id: '',
       run_id: '',
@@ -511,7 +575,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       refs: refsToSend,
       created_at: new Date().toISOString(),
     };
+    isNearBottomRef.current = true;
     setMessages((prev) => [...prev, tempUser]);
+    window.requestAnimationFrame(() => scrollToBottom(true));
 
     try {
       const refRouteToSend = pendingRefRoute;
@@ -527,6 +593,11 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         kbScope,
         refRouteToSend,
       );
+      // 给刚发送的用户气泡绑定 run_id，后续同步后端消息时复用同一 React key，彻底消除刷新闪烁
+      setMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, run_id: started.run_id } : m)),
+      );
+
       const kbSources = Array.isArray(started.kb_sources) ? started.kb_sources : [];
       const initialTools = kbSources.length
         ? [
@@ -534,7 +605,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               tool: `知识库召回（命中 ${kbSources.length} 条）`,
               phase: 'done',
               ok: true,
-              summary: kbSources.map((s) => `[${s.scope_label}] 《${s.title}》`).join(' · '),
+              preview: kbSources.map((s) => `[${s.scope_label}] 《${s.title}》`).join(' · '),
             },
           ]
         : [];
@@ -547,7 +618,112 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         tools: initialTools,
         confirmations: [],
       };
+      cancelTypewriter();
+      streamBufRef.current.runId = started.run_id;
+      streamBufRef.current.sessionId = sessionId;
       setLive(initialLive);
+
+      const commitFinishedTurn = () => {
+        const buf = streamBufRef.current;
+        if (buf.finalizing) return;
+        buf.finalizing = true;
+        if (buf.rafId !== null) {
+          window.cancelAnimationFrame(buf.rafId);
+          buf.rafId = null;
+        }
+        const targetSid = buf.sessionId;
+        const targetRunId = buf.runId;
+        if (latestSessionIdRef.current !== targetSid) {
+          setLive(null);
+          return;
+        }
+        const prefetched = buf.prefetchedDetail;
+        const finalText = buf.rawContent.trim();
+        const finalReasoning = buf.rawReasoning.trim();
+
+        // 在同一 React 渲染帧内原子落盘消息并清除 live，彻底杜绝回复完成后消息消失/刷新闪烁
+        if (prefetched && prefetched.messages.some((m) => m.role === 'assistant' && m.run_id === targetRunId)) {
+          setSession(prefetched.session);
+          setMessages(prefetched.messages);
+          setApprovals(prefetched.approvals);
+          setLive(null);
+        } else {
+          if (finalText) {
+            const committedMsg: ChatMessage = {
+              id: `run-assistant-${targetRunId}`,
+              session_id: targetSid,
+              task_id: '',
+              run_id: targetRunId,
+              role: 'assistant',
+              content: finalText,
+              reasoning: finalReasoning,
+              created_at: new Date().toISOString(),
+            };
+            setMessages((prev) => {
+              if (prev.some((m) => m.role === 'assistant' && m.run_id === targetRunId)) return prev;
+              return [...prev, committedMsg];
+            });
+          }
+          setLive(null);
+          loadSession(targetSid);
+        }
+        refreshTree();
+        onSessionMutated();
+        onApprovalsChanged();
+      };
+
+      const ensureTypewriterRunning = () => {
+        const buf = streamBufRef.current;
+        if (buf.rafId !== null || buf.finalizing) return;
+        buf.lastTs = performance.now();
+
+        const tick = (now: number) => {
+          const cur = streamBufRef.current;
+          if (cur.finalizing || cur.runId !== started.run_id) {
+            cur.rafId = null;
+            return;
+          }
+          const dt = Math.min(64, Math.max(4, now - cur.lastTs));
+          cur.lastTs = now;
+          const target = cur.rawContent;
+          const backlog = target.length - cur.shownLen;
+
+          if (backlog > 0) {
+            // 自适应丝滑打字速度：小缓冲匀速柔和，大缓冲平滑加速，流结束后快速自然收尾
+            const charsPerSec = cur.ended
+              ? Math.max(150, backlog * 10.5)
+              : Math.min(460, 40 + backlog * 5.2);
+            cur.charAcc += (charsPerSec * dt) / 1000;
+            const step = Math.floor(cur.charAcc);
+            if (step >= 1) {
+              cur.charAcc -= step;
+              let nextLen = Math.min(target.length, cur.shownLen + step);
+              // 保护 UTF-16 代理对，避免 Emoji 被截半
+              if (nextLen < target.length) {
+                const code = target.charCodeAt(nextLen - 1);
+                if (code >= 0xd800 && code <= 0xdbff) {
+                  nextLen = Math.min(target.length, nextLen + 1);
+                }
+              }
+              cur.shownLen = nextLen;
+              const slice = target.slice(0, nextLen);
+              setLive((prev) => (prev && prev.runId === cur.runId ? { ...prev, content: slice } : prev));
+              if (isNearBottomRef.current) {
+                window.requestAnimationFrame(() => scrollToBottom(true));
+              }
+            }
+            cur.rafId = window.requestAnimationFrame(tick);
+            return;
+          }
+
+          cur.rafId = null;
+          if (cur.ended) {
+            commitFinishedTurn();
+          }
+        };
+
+        buf.rafId = window.requestAnimationFrame(tick);
+      };
 
       // 首轮对话：刷新会话列表以实时展示 AI 自动生成的自然标题
       if (isFirstTurn) {
@@ -565,24 +741,47 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       stopStreamRef.current = streamRunEvents(
         started.run_id,
         (ev: RunEvent) => {
+          if (streamBufRef.current.runId !== started.run_id) return;
+          if (ev.type === 'delta') {
+            const chunk = String(ev.payload.text || '');
+            if (chunk) {
+              streamBufRef.current.rawContent += chunk;
+              ensureTypewriterRunning();
+            }
+            return;
+          }
+          if (ev.type === 'reasoning') {
+            const rChunk = String(ev.payload.text || '');
+            if (rChunk) {
+              streamBufRef.current.rawReasoning += rChunk;
+              setLive((prev) => (prev ? { ...prev, reasoning: streamBufRef.current.rawReasoning } : prev));
+            }
+            return;
+          }
           setLive((prev) => {
             if (!prev) return prev;
-            if (ev.type === 'reasoning') {
-              return { ...prev, reasoning: prev.reasoning + String(ev.payload.text || '') };
-            }
-            if (ev.type === 'delta') {
-              return { ...prev, content: prev.content + String(ev.payload.text || '') };
-            }
             if (ev.type === 'tool') {
+              const toolName = String(ev.payload.tool || 'tool');
+              // 已在 initialTools 展示了中文「知识库召回（命中 N 条）」，跳过重复的原始事件名
+              if (
+                toolName === 'knowledge_base.retrieve' &&
+                prev.tools.some((t) => t.tool.startsWith('知识库召回'))
+              ) {
+                return prev;
+              }
               return {
                 ...prev,
                 tools: [
                   ...prev.tools,
                   {
-                    tool: String(ev.payload.tool || 'tool'),
+                    tool: toolName,
                     phase: String(ev.payload.phase || 'completed'),
                     ok: Boolean(ev.payload.ok),
-                    preview: ev.payload.preview ? String(ev.payload.preview) : undefined,
+                    preview: ev.payload.preview
+                      ? String(ev.payload.preview)
+                      : ev.payload.summary
+                        ? String(ev.payload.summary)
+                        : undefined,
                     args: ev.payload.args,
                   },
                 ],
@@ -622,14 +821,53 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             return prev;
           });
         },
-        async () => {
-          setLive(null);
-          await Promise.all([loadSession(sessionId), refreshTree()]);
-          onSessionMutated();
-          onApprovalsChanged();
+        () => {
+          const buf = streamBufRef.current;
+          if (buf.runId !== started.run_id) return;
+          buf.ended = true;
+
+          // 后台并行预拉 DB 完整记录；待打字机平滑输出完最后一个字后原子落位，零闪烁
+          api
+            .getSession(sessionId)
+            .then((detail) => {
+              if (streamBufRef.current.runId !== started.run_id) return;
+              streamBufRef.current.prefetchedDetail = detail;
+              if (!streamBufRef.current.rawContent) {
+                const dbAssistant = detail.messages.find(
+                  (m) => m.role === 'assistant' && m.run_id === started.run_id,
+                );
+                if (dbAssistant?.content) {
+                  streamBufRef.current.rawContent = dbAssistant.content;
+                  streamBufRef.current.rawReasoning = dbAssistant.reasoning || '';
+                  ensureTypewriterRunning();
+                  return;
+                }
+                commitFinishedTurn();
+              } else if (
+                streamBufRef.current.shownLen >= streamBufRef.current.rawContent.length &&
+                !streamBufRef.current.finalizing
+              ) {
+                commitFinishedTurn();
+              }
+            })
+            .catch(() => {
+              if (streamBufRef.current.runId !== started.run_id) return;
+              if (streamBufRef.current.shownLen >= streamBufRef.current.rawContent.length) {
+                commitFinishedTurn();
+              }
+            });
+
+          if (buf.rawContent.length > 0) {
+            if (buf.shownLen >= buf.rawContent.length) {
+              commitFinishedTurn();
+            } else {
+              ensureTypewriterRunning();
+            }
+          }
         },
         (err) => {
           setToast(err.message);
+          cancelTypewriter();
           setLive(null);
           loadSession(sessionId);
         },
@@ -883,7 +1121,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         )}
 
         {/* Messages Stream */}
-        <div className="flex-1 overflow-y-auto px-4 md:px-6 py-6">
+        <div
+          ref={scrollContainerRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          }}
+          className="flex-1 overflow-y-auto px-4 md:px-6 py-6"
+        >
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 && !live && (
               <div className="py-12 text-center space-y-4">
@@ -915,9 +1160,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             )}
 
             {messages.map((m) => (
-              <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+              <div key={m.run_id ? `${m.role}-${m.run_id}` : m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                 {m.role === 'user' ? (
-                  <div className="max-w-[85%] bg-accent text-surface rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed shadow-2xs">
+                  <div className="max-w-[85%] bg-user-bubble text-user-bubble-ink border border-user-bubble-line rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed shadow-2xs">
                     {m.refs && m.refs.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mb-2">
                         {m.refs.map((r) => (
@@ -925,7 +1170,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                             key={r}
                             type="button"
                             onClick={() => openPreview(r)}
-                            className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 transition cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/12 hover:bg-white/22 text-user-bubble-ink transition cursor-pointer"
                             title="点击预览该文件"
                           >
                             <FileText className="w-3 h-3" />
@@ -992,14 +1237,16 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             {/* Live Streaming Turn */}
             {live && (
               <div className="space-y-2.5">
-                <div className="flex items-center gap-2 text-xs text-brand font-medium">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>
-                    {live.status === 'waiting_approval'
-                      ? '已命中高危规则，等待人工审批确认...'
-                      : '正在思考并执行...'}
-                  </span>
-                </div>
+                {(!live.content || live.status === 'waiting_approval') && (
+                  <div className="flex items-center gap-2 text-xs text-brand font-medium">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>
+                      {live.status === 'waiting_approval'
+                        ? '已命中高危规则，等待人工审批确认...'
+                        : '正在思考并准备回复...'}
+                    </span>
+                  </div>
+                )}
 
                 {live.reasoning && (
                   <div className="bg-panel border border-line rounded-xl overflow-hidden">
@@ -1018,6 +1265,12 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         {live.reasoning}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {live.content && (
+                  <div className="bg-panel/60 border border-line rounded-2xl px-4 py-3.5">
+                    <MarkdownContent content={live.content} streaming />
                   </div>
                 )}
 
@@ -1098,12 +1351,6 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     )}
                   </div>
                 ))}
-
-                {live.content && (
-                  <div className="bg-panel/60 border border-line rounded-2xl px-4 py-3.5">
-                    <MarkdownContent content={live.content} />
-                  </div>
-                )}
               </div>
             )}
 
@@ -1475,7 +1722,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     <button
                       onClick={handleSend}
                       disabled={readOnly || !input.trim() || !sessionId}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-accent text-surface text-xs font-medium hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-accent text-surface dark:bg-brand dark:text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
                       title={readOnly ? '只读权限不可发送' : '发送 (Enter)'}
                     >
                       <Send className="w-3.5 h-3.5" />

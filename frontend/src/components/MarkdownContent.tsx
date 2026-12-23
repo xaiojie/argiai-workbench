@@ -4,6 +4,7 @@ import { Check, Copy } from 'lucide-react';
 interface MarkdownContentProps {
   content: string;
   className?: string;
+  streaming?: boolean;
 }
 
 type Block =
@@ -227,95 +228,125 @@ function parseBlocks(raw: string): Block[] {
   return blocks;
 }
 
-export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, className = '' }) => {
-  const blocks = useMemo(() => parseBlocks(content || ''), [content]);
+export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
+  ({ content, className = '', streaming = false }) => {
+    const blocks = useMemo(() => parseBlocks(content || ''), [content]);
+    const caret = streaming ? <span className="argi-stream-caret" aria-hidden="true" /> : null;
+    const lastIdx = blocks.length - 1;
 
-  return (
-    <div className={`space-y-2 text-sm text-ink leading-relaxed break-words ${className}`}>
-      {blocks.map((b, idx) => {
-        if (b.type === 'code') {
-          return <CodeBlock key={idx} lang={b.lang} code={b.code} />;
-        }
-        if (b.type === 'hr') {
-          return <hr key={idx} className="border-line my-3" />;
-        }
-        if (b.type === 'heading') {
-          const sizes: Record<number, string> = {
-            1: 'text-base font-bold pt-1',
-            2: 'text-[15px] font-semibold pt-1 flex items-center gap-1.5 before:content-[""] before:w-1 before:h-3.5 before:rounded-full before:bg-brand',
-            3: 'text-sm font-semibold pt-0.5',
-            4: 'text-xs font-semibold uppercase tracking-wide text-muted',
-          };
-          return (
-            <div key={idx} className={sizes[b.level] || sizes[3]}>
-              {renderInline(b.text)}
-            </div>
-          );
-        }
-        if (b.type === 'quote') {
-          return (
-            <blockquote
-              key={idx}
-              className="border-l-2 border-brand/60 bg-brand-soft/40 pl-3 pr-2 py-1.5 rounded-r-lg text-xs text-muted space-y-1"
-            >
-              {b.lines.map((ln, i) => (
-                <div key={i}>{renderInline(ln)}</div>
-              ))}
-            </blockquote>
-          );
-        }
-        if (b.type === 'ul') {
-          return (
-            <ul key={idx} className="list-disc pl-5 space-y-1">
-              {b.items.map((it, i) => (
-                <li key={i}>{renderInline(it)}</li>
-              ))}
-            </ul>
-          );
-        }
-        if (b.type === 'ol') {
-          return (
-            <ol key={idx} className="list-decimal pl-5 space-y-1">
-              {b.items.map((it, i) => (
-                <li key={i}>{renderInline(it)}</li>
-              ))}
-            </ol>
-          );
-        }
-        if (b.type === 'table') {
-          return (
-            <div key={idx} className="overflow-x-auto my-2 rounded-xl border border-line">
-              <table className="w-full text-xs border-collapse">
-                <thead className="bg-panel text-left">
-                  <tr>
-                    {b.headers.map((h, i) => (
-                      <th key={i} className="px-3 py-2 font-semibold text-ink border-b border-line">
-                        {renderInline(h)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {b.rows.map((row, rIdx) => (
-                    <tr key={rIdx} className="border-b last:border-b-0 border-line">
-                      {row.map((cell, cIdx) => (
-                        <td key={cIdx} className="px-3 py-2 text-ink/90">
-                          {renderInline(cell)}
-                        </td>
+    return (
+      <div className={`space-y-2 text-sm text-ink leading-relaxed break-words ${className}`}>
+        {blocks.map((b, idx) => {
+          const isLast = idx === lastIdx;
+          if (b.type === 'code') {
+            return (
+              <React.Fragment key={idx}>
+                <CodeBlock lang={b.lang} code={b.code} />
+                {isLast && caret}
+              </React.Fragment>
+            );
+          }
+          if (b.type === 'hr') {
+            return (
+              <React.Fragment key={idx}>
+                <hr className="border-line my-3" />
+                {isLast && caret}
+              </React.Fragment>
+            );
+          }
+          if (b.type === 'heading') {
+            const sizes: Record<number, string> = {
+              1: 'text-base font-bold pt-1',
+              2: 'text-[15px] font-semibold pt-1 flex items-center gap-1.5 before:content-[""] before:w-1 before:h-3.5 before:rounded-full before:bg-brand',
+              3: 'text-sm font-semibold pt-0.5',
+              4: 'text-xs font-semibold uppercase tracking-wide text-muted',
+            };
+            return (
+              <div key={idx} className={sizes[b.level] || sizes[3]}>
+                {renderInline(b.text)}
+                {isLast && caret}
+              </div>
+            );
+          }
+          if (b.type === 'quote') {
+            return (
+              <blockquote
+                key={idx}
+                className="border-l-2 border-brand/60 bg-brand-soft/40 pl-3 pr-2 py-1.5 rounded-r-lg text-xs text-muted space-y-1"
+              >
+                {b.lines.map((ln, i) => (
+                  <div key={i}>
+                    {renderInline(ln)}
+                    {isLast && i === b.lines.length - 1 && caret}
+                  </div>
+                ))}
+              </blockquote>
+            );
+          }
+          if (b.type === 'ul') {
+            return (
+              <ul key={idx} className="list-disc pl-5 space-y-1">
+                {b.items.map((it, i) => (
+                  <li key={i}>
+                    {renderInline(it)}
+                    {isLast && i === b.items.length - 1 && caret}
+                  </li>
+                ))}
+              </ul>
+            );
+          }
+          if (b.type === 'ol') {
+            return (
+              <ol key={idx} className="list-decimal pl-5 space-y-1">
+                {b.items.map((it, i) => (
+                  <li key={i}>
+                    {renderInline(it)}
+                    {isLast && i === b.items.length - 1 && caret}
+                  </li>
+                ))}
+              </ol>
+            );
+          }
+          if (b.type === 'table') {
+            return (
+              <React.Fragment key={idx}>
+                <div className="overflow-x-auto my-2 rounded-xl border border-line">
+                  <table className="w-full text-xs border-collapse">
+                    <thead className="bg-panel text-left">
+                      <tr>
+                        {b.headers.map((h, i) => (
+                          <th key={i} className="px-3 py-2 font-semibold text-ink border-b border-line">
+                            {renderInline(h)}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {b.rows.map((row, rIdx) => (
+                        <tr key={rIdx} className="border-b last:border-b-0 border-line">
+                          {row.map((cell, cIdx) => (
+                            <td key={cIdx} className="px-3 py-2 text-ink/90">
+                              {renderInline(cell)}
+                            </td>
+                          ))}
+                        </tr>
                       ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                    </tbody>
+                  </table>
+                </div>
+                {isLast && caret}
+              </React.Fragment>
+            );
+          }
+          return (
+            <p key={idx} className="whitespace-pre-wrap">
+              {renderInline(b.text)}
+              {isLast && caret}
+            </p>
           );
-        }
-        return (
-          <p key={idx} className="whitespace-pre-wrap">
-            {renderInline(b.text)}
-          </p>
-        );
-      })}
-    </div>
-  );
-};
+        })}
+        {blocks.length === 0 && caret}
+      </div>
+    );
+  },
+);

@@ -195,21 +195,36 @@ async def stream_run(
     async def event_gen():
         cursor = max(0, int(after))
         idle = 0
-        while True:
-            if await request.is_disconnected():
-                break
-            events = await asyncio.to_thread(ctn.store.list_events, run_id, cursor)
-            for ev in events:
-                cursor = int(ev["seq"])
-                yield f"id: {cursor}\nevent: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
-            run = await asyncio.to_thread(ctn.store.get_run, run_id)
-            if run and run["status"] in ("succeeded", "failed", "rejected", "stopped") and not events:
-                yield f"event: end\ndata: {json.dumps({'run_id': run_id, 'status': run['status']}, ensure_ascii=False)}\n\n"
-                break
-            idle += 1
-            if idle % 80 == 0:
-                yield ": keep-alive\n\n"
-            await asyncio.sleep(0.1)
+        wake_ev, unsub = ctn.receipts.subscribe(run_id)
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                wake_ev.clear()
+                events = await asyncio.to_thread(ctn.store.list_events, run_id, cursor)
+                for ev in events:
+                    cursor = int(ev["seq"])
+                    yield f"id: {cursor}\nevent: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                run = await asyncio.to_thread(ctn.store.get_run, run_id)
+                if run and run["status"] in ("succeeded", "failed", "rejected", "stopped"):
+                    # 终态前再捞一次尾部事件，保证最后一个 token / receipt 零遗漏
+                    tail = await asyncio.to_thread(ctn.store.list_events, run_id, cursor)
+                    for ev in tail:
+                        cursor = int(ev["seq"])
+                        yield f"id: {cursor}\nevent: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    yield f"event: end\ndata: {json.dumps({'run_id': run_id, 'status': run['status']}, ensure_ascii=False)}\n\n"
+                    break
+                if events:
+                    idle = 0
+                    continue
+                try:
+                    await asyncio.wait_for(wake_ev.wait(), timeout=0.35)
+                except asyncio.TimeoutError:
+                    idle += 1
+                    if idle % 25 == 0:
+                        yield ": keep-alive\n\n"
+        finally:
+            unsub()
 
     return StreamingResponse(
         event_gen(),

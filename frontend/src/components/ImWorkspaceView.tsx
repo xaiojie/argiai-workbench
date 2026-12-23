@@ -417,7 +417,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                         className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 border ${
                           isBot
                             ? 'text-white border-transparent'
-                            : 'bg-accent text-surface border-transparent'
+                            : 'bg-user-bubble text-user-bubble-ink border-user-bubble-line'
                         }`}
                         style={isBot ? { backgroundColor: avatarColor || '#7C3AED' } : undefined}
                       >
@@ -448,7 +448,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                           className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed border ${
                             isBot
                               ? 'bg-panel border-line text-ink'
-                              : 'bg-accent text-surface border-transparent'
+                              : 'bg-user-bubble text-user-bubble-ink border-user-bubble-line'
                           }`}
                         >
                           {m.content}
@@ -527,7 +527,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                 <button
                   type="submit"
                   disabled={sending || !draft.trim()}
-                  className="h-10 px-4 rounded-full bg-accent text-surface text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
+                  className="h-10 px-4 rounded-full bg-accent text-surface dark:bg-brand dark:text-white text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
                 >
                   <Send className="w-3.5 h-3.5" />
                   发送
