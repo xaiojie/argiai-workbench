@@ -5,14 +5,21 @@ interface MarkdownContentProps {
   content: string;
   className?: string;
   streaming?: boolean;
+  highlightMentions?: boolean;
+}
+
+interface ListItemNode {
+  text: string;
+  indent: number;
+  checked?: boolean;
 }
 
 type Block =
   | { type: 'code'; lang: string; code: string }
   | { type: 'heading'; level: number; text: string }
   | { type: 'quote'; lines: string[] }
-  | { type: 'ul'; items: string[] }
-  | { type: 'ol'; items: string[] }
+  | { type: 'ul'; items: ListItemNode[] }
+  | { type: 'ol'; items: ListItemNode[] }
   | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'hr' }
   | { type: 'paragraph'; text: string };
@@ -50,17 +57,37 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
   );
 };
 
-function renderInline(text: string): React.ReactNode[] {
+function sanitizeStreamingInline(text: string): string {
+  // 流式输出中尾部未闭合的 ** 或 ` 暂不裸露星号，避免跳动
+  let out = text;
+  const boldCount = (out.match(/\*\*/g) || []).length;
+  if (boldCount % 2 === 1 && out.endsWith('**')) {
+    out = out.slice(0, -2);
+  }
+  const tickCount = (out.match(/`/g) || []).length;
+  if (tickCount % 2 === 1 && out.endsWith('`')) {
+    out = out.slice(0, -1);
+  }
+  return out;
+}
+
+function renderInline(
+  text: string,
+  opts: { highlightMentions?: boolean; streaming?: boolean } = {},
+): React.ReactNode[] {
+  const source = opts.streaming ? sanitizeStreamingInline(text) : text;
   const nodes: React.ReactNode[] = [];
-  // Matches inline code, bold, strikethrough, italic, or markdown links
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  // Matches: `code`, **bold**, __bold__, ~~del~~, *italic*, [label](url-or-route), bare https://url, or @mention
+  const pattern =
+    /(`[^`\n]+`|\*\*[^*\n]+?\*\*|__[^_\n]+?__|~~[^~\n]+?~~|\*[^*\n]+?\*|\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)|(https?:\/\/[^\s<>()]+)|(?:^|(?<=[\s(（[【]))@[a-zA-Z0-9_\u4e00-\u9fa5-]{2,24})/g;
+
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
 
-  while ((match = pattern.exec(text)) !== null) {
+  while ((match = pattern.exec(source)) !== null) {
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+      nodes.push(source.slice(lastIndex, match.index));
     }
     const token = match[0];
     if (token.startsWith('`') && token.endsWith('`')) {
@@ -72,10 +99,13 @@ function renderInline(text: string): React.ReactNode[] {
           {token.slice(1, -1)}
         </code>,
       );
-    } else if (token.startsWith('**') && token.endsWith('**')) {
+    } else if (
+      (token.startsWith('**') && token.endsWith('**')) ||
+      (token.startsWith('__') && token.endsWith('__'))
+    ) {
       nodes.push(
         <strong key={key++} className="font-semibold text-ink">
-          {token.slice(2, -2)}
+          {renderInline(token.slice(2, -2), { highlightMentions: opts.highlightMentions })}
         </strong>,
       );
     } else if (token.startsWith('~~') && token.endsWith('~~')) {
@@ -91,25 +121,72 @@ function renderInline(text: string): React.ReactNode[] {
         </em>,
       );
     } else if (match[2] && match[3]) {
+      const isExternal = match[3].startsWith('http');
       nodes.push(
         <a
           key={key++}
           href={match[3]}
-          target="_blank"
-          rel="noopener noreferrer"
+          target={isExternal ? '_blank' : undefined}
+          rel={isExternal ? 'noopener noreferrer' : undefined}
           className="text-brand underline underline-offset-2 hover:opacity-80"
         >
           {match[2]}
         </a>,
       );
+    } else if (match[4]) {
+      const url = match[4].replace(/[.,;!?，。；！？）】]+$/, '');
+      const trail = match[4].slice(url.length);
+      nodes.push(
+        <a
+          key={key++}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-brand underline underline-offset-2 hover:opacity-80 break-all"
+        >
+          {url}
+        </a>,
+      );
+      if (trail) nodes.push(trail);
+    } else if (token.startsWith('@')) {
+      if (opts.highlightMentions) {
+        nodes.push(
+          <span
+            key={key++}
+            className="inline-flex items-center px-1.5 py-0.2 mx-0.5 rounded-md bg-brand-soft text-brand font-medium text-[0.92em]"
+          >
+            {token}
+          </span>,
+        );
+      } else {
+        nodes.push(token);
+      }
+    } else {
+      nodes.push(token);
     }
     lastIndex = pattern.lastIndex;
   }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+  if (lastIndex < source.length) {
+    nodes.push(source.slice(lastIndex));
   }
   return nodes;
+}
+
+function parseListItem(line: string, kind: 'ul' | 'ol'): ListItemNode {
+  const indentMatch = line.match(/^(\s*)/);
+  const indent = Math.min(2, Math.floor((indentMatch ? indentMatch[1].replace(/\t/g, '  ').length : 0) / 2));
+  const stripped =
+    kind === 'ul' ? line.replace(/^\s*[-*+]\s+/, '') : line.replace(/^\s*\d+[.)]\s+/, '');
+  const taskMatch = stripped.match(/^\[([ xX])\]\s+(.*)$/);
+  if (taskMatch) {
+    return {
+      indent,
+      checked: taskMatch[1].toLowerCase() === 'x',
+      text: taskMatch[2],
+    };
+  }
+  return { indent, text: stripped };
 }
 
 function parseBlocks(raw: string): Block[] {
@@ -121,16 +198,16 @@ function parseBlocks(raw: string): Block[] {
     const line = lines[i];
 
     // Fenced code block (supports unclosed streaming fence gracefully)
-    const fence = line.match(/^```([\w.+-]*)\s*$/);
+    const fence = line.match(/^\s*```([\w.+-]*)\s*$/);
     if (fence) {
       const lang = fence[1] || '';
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !lines[i].match(/^```\s*$/)) {
+      while (i < lines.length && !lines[i].match(/^\s*```\s*$/)) {
         codeLines.push(lines[i]);
         i += 1;
       }
-      if (i < lines.length) i += 1; // consume closing ```
+      if (i < lines.length) i += 1;
       blocks.push({ type: 'code', lang, code: codeLines.join('\n') });
       continue;
     }
@@ -184,22 +261,22 @@ function parseBlocks(raw: string): Block[] {
       continue;
     }
 
-    // Unordered list
+    // Unordered list (supports nested indent & checkboxes)
     if (/^\s*[-*+]\s+/.test(line)) {
-      const items: string[] = [];
+      const items: ListItemNode[] = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
+        items.push(parseListItem(lines[i], 'ul'));
         i += 1;
       }
       blocks.push({ type: 'ul', items });
       continue;
     }
 
-    // Ordered list
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+    // Ordered list (supports 1. or 1) and nested indent)
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items: ListItemNode[] = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(parseListItem(lines[i], 'ol'));
         i += 1;
       }
       blocks.push({ type: 'ol', items });
@@ -212,11 +289,11 @@ function parseBlocks(raw: string): Block[] {
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !lines[i].match(/^```/) &&
+      !lines[i].match(/^\s*```/) &&
       !lines[i].match(/^#{1,4}\s+/) &&
       !lines[i].startsWith('>') &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !/^\s*\d+[.)]\s+/.test(lines[i]) &&
       !(lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1]))
     ) {
       pLines.push(lines[i]);
@@ -229,10 +306,11 @@ function parseBlocks(raw: string): Block[] {
 }
 
 export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
-  ({ content, className = '', streaming = false }) => {
+  ({ content, className = '', streaming = false, highlightMentions = false }) => {
     const blocks = useMemo(() => parseBlocks(content || ''), [content]);
     const caret = streaming ? <span className="argi-stream-caret" aria-hidden="true" /> : null;
     const lastIdx = blocks.length - 1;
+    const inlineOpts = { highlightMentions, streaming };
 
     return (
       <div className={`space-y-2 text-sm text-ink leading-relaxed break-words ${className}`}>
@@ -263,7 +341,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
             };
             return (
               <div key={idx} className={sizes[b.level] || sizes[3]}>
-                {renderInline(b.text)}
+                {renderInline(b.text, inlineOpts)}
                 {isLast && caret}
               </div>
             );
@@ -276,7 +354,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
               >
                 {b.lines.map((ln, i) => (
                   <div key={i}>
-                    {renderInline(ln)}
+                    {renderInline(ln, inlineOpts)}
                     {isLast && i === b.lines.length - 1 && caret}
                   </div>
                 ))}
@@ -285,11 +363,32 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
           }
           if (b.type === 'ul') {
             return (
-              <ul key={idx} className="list-disc pl-5 space-y-1">
+              <ul key={idx} className="space-y-1">
                 {b.items.map((it, i) => (
-                  <li key={i}>
-                    {renderInline(it)}
-                    {isLast && i === b.items.length - 1 && caret}
+                  <li
+                    key={i}
+                    style={{ marginLeft: it.indent * 16 }}
+                    className={
+                      typeof it.checked === 'boolean'
+                        ? 'flex items-start gap-2 list-none'
+                        : 'list-disc ml-5'
+                    }
+                  >
+                    {typeof it.checked === 'boolean' && (
+                      <span
+                        className={`mt-1 inline-flex items-center justify-center w-3.5 h-3.5 rounded border shrink-0 text-[10px] ${
+                          it.checked
+                            ? 'bg-brand border-brand text-white'
+                            : 'border-line bg-surface text-transparent'
+                        }`}
+                      >
+                        ✓
+                      </span>
+                    )}
+                    <span className="flex-1 min-w-0">
+                      {renderInline(it.text, inlineOpts)}
+                      {isLast && i === b.items.length - 1 && caret}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -299,8 +398,8 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
             return (
               <ol key={idx} className="list-decimal pl-5 space-y-1">
                 {b.items.map((it, i) => (
-                  <li key={i}>
-                    {renderInline(it)}
+                  <li key={i} style={{ marginLeft: it.indent * 16 }}>
+                    {renderInline(it.text, inlineOpts)}
                     {isLast && i === b.items.length - 1 && caret}
                   </li>
                 ))}
@@ -316,7 +415,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
                       <tr>
                         {b.headers.map((h, i) => (
                           <th key={i} className="px-3 py-2 font-semibold text-ink border-b border-line">
-                            {renderInline(h)}
+                            {renderInline(h, inlineOpts)}
                           </th>
                         ))}
                       </tr>
@@ -326,7 +425,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
                         <tr key={rIdx} className="border-b last:border-b-0 border-line">
                           {row.map((cell, cIdx) => (
                             <td key={cIdx} className="px-3 py-2 text-ink/90">
-                              {renderInline(cell)}
+                              {renderInline(cell, inlineOpts)}
                             </td>
                           ))}
                         </tr>
@@ -340,7 +439,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
           }
           return (
             <p key={idx} className="whitespace-pre-wrap">
-              {renderInline(b.text)}
+              {renderInline(b.text, inlineOpts)}
               {isLast && caret}
             </p>
           );

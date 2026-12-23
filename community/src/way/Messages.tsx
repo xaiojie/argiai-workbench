@@ -13,9 +13,18 @@ import {
   fetchNotifications,
   getAuthToken,
   markNotificationsRead,
-  sendImChannelMessage,
+  streamImChannelMessage,
   workbenchUrl,
 } from "./workbenchBridge";
+import { CommunityMarkdown } from "./CommunityMarkdown";
+import { SmoothTypewriter } from "./smoothTypewriter";
+
+interface LiveCommunityBot {
+  tempId: string;
+  handle: string;
+  name: string;
+  content: string;
+}
 
 /* ============================================================
    统一消息中心（社区 ↔ ArgiAI 智能工作台实时互通）
@@ -52,10 +61,37 @@ export function MessagesPage({
   const [imChannels, setImChannels] = React.useState<any[]>([]);
   const [imBots, setImBots] = React.useState<any[]>([]);
   const [imMessages, setImMessages] = React.useState<any[]>([]);
+  const [liveBots, setLiveBots] = React.useState<LiveCommunityBot[]>([]);
   const [imSending, setImSending] = React.useState(false);
   const [imError, setImError] = React.useState("");
   const [notifications, setNotifications] = React.useState<any[]>([]);
   const [unreadCount, setUnreadCount] = React.useState(0);
+
+  const stopImStreamRef = React.useRef<(() => void) | null>(null);
+  const writersRef = React.useRef<Map<string, SmoothTypewriter>>(new Map());
+  const pendingBotDoneRef = React.useRef<Map<string, any>>(new Map());
+  const imBodyRef = React.useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = React.useRef<boolean>(true);
+  const activeSlugRef = React.useRef<string>("");
+  activeSlugRef.current = sel?.kind === "im" ? sel.slug : "";
+
+  const scrollImBottom = () => {
+    const el = imBodyRef.current;
+    if (!el || !isNearBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  };
+
+  const cleanupImStream = React.useCallback(() => {
+    stopImStreamRef.current?.();
+    stopImStreamRef.current = null;
+    writersRef.current.forEach((w) => w.cancel());
+    writersRef.current.clear();
+    pendingBotDoneRef.current.clear();
+    setLiveBots([]);
+    setImSending(false);
+  }, []);
+
+  React.useEffect(() => () => cleanupImStream(), [cleanupImStream]);
 
   const loadLiveData = React.useCallback(async () => {
     if (!getAuthToken()) return;
@@ -71,12 +107,19 @@ export function MessagesPage({
   }, [loadLiveData]);
 
   React.useEffect(() => {
+    cleanupImStream();
     if (sel?.kind !== "im") return;
     setImError("");
-    fetchImMessages(sel.slug)
-      .then(setImMessages)
+    const slug = sel.slug;
+    fetchImMessages(slug)
+      .then((list) => {
+        if (activeSlugRef.current !== slug) return;
+        setImMessages(list);
+        isNearBottomRef.current = true;
+        window.requestAnimationFrame(scrollImBottom);
+      })
       .catch((err: any) => setImError(err?.message || "加载群消息失败"));
-  }, [sel]);
+  }, [sel, cleanupImStream]);
 
   const joined = circles.filter((it) => circleStateOf(slugOf(it.route)) === "member");
   const dmThreads = circles.filter((it) => dmMessages(slugOf(it.route)).length > 0);
@@ -101,28 +144,110 @@ export function MessagesPage({
     setTick((n) => n + 1);
   };
 
-  const sendImMsg = async () => {
+  const sendImMsg = () => {
     if (!sel || sel.kind !== "im" || !draft.trim() || imSending) return;
     const text = draft.trim();
+    const targetSlug = sel.slug;
+    const optimisticKey = `cm-user-${Date.now()}`;
+    const optimisticUser = {
+      id: optimisticKey,
+      _clientKey: optimisticKey,
+      sender_type: "user",
+      sender_name: "我",
+      content: text,
+      created_at: new Date().toISOString(),
+    };
+
     setDraft("");
     setImSending(true);
     setImError("");
-    try {
-      const res = await sendImChannelMessage(sel.slug, text);
-      const sent = res.message || res.user_message;
-      const appended = [sent, ...(Array.isArray(res.bot_replies) ? res.bot_replies : [])].filter(Boolean);
-      if (appended.length > 0) {
-        setImMessages((prev) => [...prev, ...appended]);
-      } else {
-        const refreshed = await fetchImMessages(sel.slug);
-        setImMessages(refreshed);
+    isNearBottomRef.current = true;
+    setImMessages((prev) => [...prev, optimisticUser]);
+    window.requestAnimationFrame(scrollImBottom);
+
+    let pendingCount = 0;
+    let streamEnded = false;
+
+    const tryRelease = () => {
+      if (streamEnded && pendingCount <= 0) {
+        stopImStreamRef.current = null;
+        setImSending(false);
+        loadLiveData();
       }
-    } catch (err: any) {
-      setDraft(text);
-      setImError(err?.message || "发送失败");
-    } finally {
-      setImSending(false);
-    }
+    };
+
+    const commitBot = (tempId: string, msg?: any) => {
+      writersRef.current.get(tempId)?.cancel();
+      writersRef.current.delete(tempId);
+      pendingBotDoneRef.current.delete(tempId);
+      setLiveBots((prev) => prev.filter((b) => b.tempId !== tempId));
+      if (msg) {
+        setImMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [...prev, { ...msg, _clientKey: tempId }];
+        });
+      }
+      pendingCount = Math.max(0, pendingCount - 1);
+      window.requestAnimationFrame(scrollImBottom);
+      tryRelease();
+    };
+
+    stopImStreamRef.current = streamImChannelMessage(targetSlug, text, {
+      onUserMessage: (persisted) => {
+        if (activeSlugRef.current !== targetSlug || !persisted) return;
+        setImMessages((prev) =>
+          prev.map((m) => (m.id === optimisticKey ? { ...persisted, _clientKey: optimisticKey } : m)),
+        );
+      },
+      onBotStart: (info) => {
+        if (activeSlugRef.current !== targetSlug) return;
+        pendingCount += 1;
+        setLiveBots((prev) =>
+          prev.some((b) => b.tempId === info.temp_id)
+            ? prev
+            : [...prev, { tempId: info.temp_id, handle: info.handle, name: info.name, content: "" }],
+        );
+        const writer = new SmoothTypewriter({
+          onUpdate: (visible) => {
+            if (activeSlugRef.current !== targetSlug) return;
+            setLiveBots((prev) =>
+              prev.map((b) => (b.tempId === info.temp_id ? { ...b, content: visible } : b)),
+            );
+            window.requestAnimationFrame(scrollImBottom);
+          },
+          onDone: () => {
+            commitBot(info.temp_id, pendingBotDoneRef.current.get(info.temp_id));
+          },
+        });
+        writersRef.current.set(info.temp_id, writer);
+        window.requestAnimationFrame(scrollImBottom);
+      },
+      onBotDelta: (info) => {
+        if (activeSlugRef.current !== targetSlug) return;
+        writersRef.current.get(info.temp_id)?.push(info.text);
+      },
+      onBotDone: (info) => {
+        if (activeSlugRef.current !== targetSlug) return;
+        pendingBotDoneRef.current.set(info.temp_id, info.message);
+        const w = writersRef.current.get(info.temp_id);
+        if (w) {
+          if (!w.fullText && info.message?.content) w.push(String(info.message.content));
+          w.finish();
+        } else {
+          commitBot(info.temp_id, info.message);
+        }
+      },
+      onEnd: () => {
+        if (activeSlugRef.current !== targetSlug) return;
+        streamEnded = true;
+        tryRelease();
+      },
+      onError: (msg) => {
+        if (activeSlugRef.current !== targetSlug) return;
+        setImError(msg || "发送失败");
+        cleanupImStream();
+      },
+    });
   };
 
   const row = (t: Thread, title: string, sub: string, meta: string) => {
@@ -278,7 +403,7 @@ export function MessagesPage({
                           <b>{n.title}</b>
                           <span style={{ fontSize: 11 }}>{String(n.created_at || "").slice(5, 16).replace("T", " ")}</span>
                         </div>
-                        <span>{n.body}</span>
+                        <CommunityMarkdown content={String(n.body || "")} highlightMentions />
                         {n.link ? (
                           <div style={{ marginTop: 6 }}>
                             <a href={n.link} style={{ fontSize: 12, color: "var(--w-purple)", fontWeight: 600 }}>
@@ -304,31 +429,60 @@ export function MessagesPage({
                     <ArrowUpRight size={14} />
                   </a>
                 </header>
-                <div className="msg-body">
-                  {imMessages.length === 0 ? (
+                <div
+                  className="msg-body"
+                  ref={imBodyRef}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+                  }}
+                >
+                  {imMessages.length === 0 && liveBots.length === 0 ? (
                     <div className="msg-sys">
                       <b>多机器人协作群已就绪</b>
-                      <span>试试发送 `@argi 总结今日工作重点` 或 `@analyst 梳理核心指标`，机器人将直接在此群回复。</span>
+                      <span>试试发送 `@argi 总结今日工作重点` 或 `@analyst 梳理核心指标`，机器人将直接在此群实时流式回复。</span>
                     </div>
                   ) : (
-                    imMessages.filter(Boolean).map((m) => {
-                      const st = m.sender_type || "user";
-                      const isBot = st === "bot" || st === "cron" || st === "system";
-                      return (
-                        <div
-                          key={m.id || Math.random().toString(36)}
-                          className={`msg-bubble${isBot ? "" : " mine"}`}
-                          style={{ whiteSpace: "pre-wrap" }}
-                        >
-                          <div style={{ fontSize: 11, opacity: 0.78, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
-                            {isBot ? <Bot size={12} /> : null}
-                            <b>{m.sender_name || "成员"}</b>
-                            <span>{String(m.created_at || "").slice(11, 16)}</span>
+                    <>
+                      {imMessages.filter(Boolean).map((m) => {
+                        const st = m.sender_type || "user";
+                        const isBot = st === "bot" || st === "cron" || st === "system";
+                        return (
+                          <div
+                            key={m._clientKey || m.id}
+                            className={`msg-bubble${isBot ? "" : " mine"}`}
+                          >
+                            <div style={{ fontSize: 11, opacity: 0.78, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                              {isBot ? <Bot size={12} /> : null}
+                              <b>{m.sender_name || "成员"}</b>
+                              <span>{String(m.created_at || "").slice(11, 16)}</span>
+                            </div>
+                            {isBot ? (
+                              <CommunityMarkdown content={String(m.content || "")} highlightMentions />
+                            ) : (
+                              <div>{m.content}</div>
+                            )}
                           </div>
-                          <div>{m.content}</div>
+                        );
+                      })}
+                      {liveBots.map((lb) => (
+                        <div key={lb.tempId} className="msg-bubble">
+                          <div style={{ fontSize: 11, opacity: 0.85, marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                            <Bot size={12} />
+                            <b>{lb.name}</b>
+                            <span style={{ color: "var(--w-purple)", fontWeight: 600 }}>实时生成中</span>
+                          </div>
+                          {lb.content ? (
+                            <CommunityMarkdown content={lb.content} streaming highlightMentions />
+                          ) : (
+                            <span style={{ fontSize: 12.5, opacity: 0.75 }}>
+                              正在结合群聊上下文与知识库思考
+                              <span className="argi-stream-caret" aria-hidden="true" />
+                            </span>
+                          )}
                         </div>
-                      );
-                    })
+                      ))}
+                    </>
                   )}
                   {imError ? <div className="argi-modal-err">{imError}</div> : null}
                   {imBots.length > 0 ? (

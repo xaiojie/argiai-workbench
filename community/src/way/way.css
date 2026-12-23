@@ -5579,3 +5579,114 @@ html.dark .argi-richtext blockquote { background: rgba(124, 58, 237, 0.14); }
 html.dark .argi-richtext tbody tr:nth-child(even) td { background: rgba(255, 255, 255, 0.03); }
 html.dark .argi-try-banner { background: linear-gradient(135deg, rgba(124, 58, 237, 0.18) 0%, rgba(30, 58, 138, 0.18) 100%); }
 
+/* —— 全站 AI 对话 Markdown 渲染 & 流式呼吸光标 & 暗色柔和气泡 —— */
+@keyframes argi-caret-pulse {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.22; }
+}
+.argi-stream-caret {
+  display: inline-block;
+  width: 0.42em;
+  height: 1.04em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background-color: var(--w-purple, #7c3aed);
+  animation: argi-caret-pulse 0.85s ease-in-out infinite;
+}
+.argi-md {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: inherit;
+  word-break: break-word;
+  white-space: normal;
+}
+.argi-md p { margin: 0; white-space: pre-wrap; }
+.argi-md strong { font-weight: 700; color: var(--w-txt); }
+.argi-md em { font-style: italic; }
+.argi-md del { opacity: 0.7; }
+.argi-md a { color: var(--w-purple, #7c3aed); text-decoration: underline; text-underline-offset: 2px; }
+.argi-md hr { border: 0; border-top: 1px solid var(--w-line); margin: 6px 0; }
+.argi-md-h { font-weight: 700; color: var(--w-txt); line-height: 1.4; padding-top: 2px; }
+.argi-md-h1 { font-size: 15.5px; }
+.argi-md-h2 { font-size: 14.5px; display: flex; align-items: center; gap: 6px; }
+.argi-md-h2::before { content: ""; width: 3.5px; height: 13px; border-radius: 99px; background: var(--w-purple, #7c3aed); flex-shrink: 0; }
+.argi-md-h3 { font-size: 13.5px; }
+.argi-md-h4 { font-size: 12px; color: var(--w-txt-3); text-transform: uppercase; }
+.argi-md ul, .argi-md ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.argi-md li.argi-md-task { list-style: none; margin-left: -18px !important; display: flex; align-items: flex-start; gap: 6px; }
+.argi-md-check {
+  margin-top: 4px; width: 13px; height: 13px; border-radius: 3px;
+  border: 1px solid var(--w-line); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9px; color: transparent; flex-shrink: 0;
+}
+.argi-md-check.on { background: var(--w-purple, #7c3aed); border-color: var(--w-purple, #7c3aed); color: #fff; }
+.argi-md blockquote {
+  margin: 2px 0; padding: 6px 10px;
+  border-left: 2.5px solid var(--w-purple, #7c3aed);
+  background: color-mix(in srgb, var(--w-purple, #7c3aed) 8%, transparent);
+  border-radius: 0 8px 8px 0; font-size: 12.5px; color: var(--w-txt-2);
+}
+.argi-md-inline-code {
+  padding: 1px 5px; margin: 0 1px; border-radius: 5px;
+  background: color-mix(in srgb, var(--w-purple, #7c3aed) 12%, transparent);
+  color: var(--w-purple, #7c3aed);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+}
+.argi-md-mention {
+  display: inline-flex; align-items: center; padding: 0 5px; margin: 0 1px;
+  border-radius: 5px; font-weight: 600; font-size: 0.92em;
+  background: color-mix(in srgb, var(--w-purple, #7c3aed) 13%, transparent);
+  color: var(--w-purple, #7c3aed);
+}
+.argi-md-code {
+  margin: 4px 0; border-radius: 10px; overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: #111318; color: #e5e7eb;
+}
+.argi-md-code-head {
+  padding: 5px 10px; background: #191c24; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; color: #9ca3af; font-family: ui-monospace, SFMono-Regular, monospace;
+}
+.argi-md-code-head button {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border-radius: 5px; border: 0; background: transparent;
+  color: #d1d5db; font-size: 11px; cursor: pointer;
+}
+.argi-md-code-head button:hover { background: rgba(255, 255, 255, 0.1); }
+.argi-md-code pre {
+  margin: 0; padding: 10px 12px; overflow-x: auto;
+  font-size: 12px; line-height: 1.6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.argi-md-table-wrap { overflow-x: auto; border: 1px solid var(--w-line); border-radius: 9px; margin: 4px 0; }
+.argi-md-table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.argi-md-table-wrap th, .argi-md-table-wrap td {
+  padding: 6px 9px; text-align: left; border-bottom: 1px solid var(--w-line);
+}
+.argi-md-table-wrap th { background: var(--w-bg-soft); font-weight: 600; color: var(--w-txt); }
+.argi-md-table-wrap tr:last-child td { border-bottom: 0; }
+
+/* 社区消息气泡配合 Markdown（取消全局 pre-wrap，防止列表/段落出现多余空行） */
+.joyce-msg.ai { white-space: normal; }
+.msg-bubble { white-space: normal; }
+.msg-bubble.mine { white-space: pre-wrap; }
+
+/* 社区暗色模式下用户气泡采用柔和深紫灰，与智能工作台视觉一致 */
+[data-theme="dark"] .joyce-msg.me,
+html.dark .joyce-msg.me,
+[data-theme="dark"] .msg-bubble.mine,
+html.dark .msg-bubble.mine {
+  background: #252438;
+  color: #eeeef5;
+  border: 1px solid rgba(167, 139, 250, 0.28);
+}
+[data-theme="dark"] .argi-md strong,
+html.dark .argi-md strong { color: #f3f4f6; }
+
+

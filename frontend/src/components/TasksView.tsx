@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, downloadFileUrl, streamRunEvents } from '../lib/api';
+import { SmoothTypewriter } from '../lib/smoothTypewriter';
 import type { ApprovalItem, Artifact, RunEvent, RunRecord, TaskItem } from '../types/api';
 import { MarkdownContent } from './MarkdownContent';
 
@@ -61,6 +62,8 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
   } | null>(null);
   const [selectedRunId, setSelectedRunId] = useState('');
   const [runEvents, setRunEvents] = useState<RunEvent[]>([]);
+  const [runOutput, setRunOutput] = useState('');
+  const [runReasoning, setRunReasoning] = useState('');
   const [streamingRunId, setStreamingRunId] = useState('');
 
   const [creating, setCreating] = useState(false);
@@ -71,6 +74,24 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
   const [msg, setMsg] = useState('');
 
   const stopSseRef = useRef<(() => void) | null>(null);
+  const writerRef = useRef<SmoothTypewriter | null>(null);
+  const seenDeltaSeqRef = useRef<Set<number>>(new Set());
+
+  const extractRunStreams = (events: RunEvent[]) => {
+    let text = '';
+    let reasoning = '';
+    const seen = new Set<number>();
+    for (const ev of events) {
+      if (ev.type === 'delta') {
+        seen.add(ev.seq);
+        text += String(ev.payload?.text || '');
+      } else if (ev.type === 'reasoning') {
+        seen.add(ev.seq);
+        reasoning += String(ev.payload?.text || '');
+      }
+    }
+    return { text, reasoning, seen };
+  };
 
   const loadAll = async () => {
     try {
@@ -85,26 +106,57 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     }
   };
 
-  const attachLiveStream = (runId: string, tid: string) => {
+  const attachLiveStream = (runId: string, tid: string, initialText = '', initialSeen?: Set<number>) => {
     stopSseRef.current?.();
+    writerRef.current?.cancel();
+    seenDeltaSeqRef.current = new Set(initialSeen ? Array.from(initialSeen) : []);
     setStreamingRunId(runId);
+
+    const writer = new SmoothTypewriter({
+      onUpdate: (visible) => {
+        setRunOutput(visible);
+      },
+      onDone: async () => {
+        setStreamingRunId('');
+        await loadAll();
+        await loadDetail(tid, false);
+        onApprovalsChanged();
+      },
+    });
+    if (initialText) {
+      writer.setFullText(initialText);
+      writer.flushNow();
+    }
+    writerRef.current = writer;
+
     stopSseRef.current = streamRunEvents(
       runId,
       (ev: RunEvent) => {
-        if (ev.type === 'delta' || ev.type === 'reasoning') return;
+        if (ev.type === 'delta') {
+          if (seenDeltaSeqRef.current.has(ev.seq)) return;
+          seenDeltaSeqRef.current.add(ev.seq);
+          const chunk = String(ev.payload?.text || '');
+          if (chunk) writer.push(chunk);
+          return;
+        }
+        if (ev.type === 'reasoning') {
+          if (seenDeltaSeqRef.current.has(ev.seq)) return;
+          seenDeltaSeqRef.current.add(ev.seq);
+          const rChunk = String(ev.payload?.text || '');
+          if (rChunk) setRunReasoning((prev) => prev + rChunk);
+          return;
+        }
         setRunEvents((prev) => (prev.some((p) => p.seq === ev.seq) ? prev : [...prev, ev]));
         if (ev.type === 'confirmation') {
           onApprovalsChanged();
           api.listApprovals('PENDING').then((a) => setApprovals(a.items)).catch(() => {});
         }
       },
-      async () => {
-        setStreamingRunId('');
-        await loadAll();
-        await loadDetail(tid, false);
-        onApprovalsChanged();
+      () => {
+        writer.finish();
       },
       () => {
+        writer.cancel();
         setStreamingRunId('');
       },
     );
@@ -114,6 +166,8 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     if (!tid) {
       setDetail(null);
       setRunEvents([]);
+      setRunOutput('');
+      setRunReasoning('');
       return;
     }
     try {
@@ -123,16 +177,23 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
         const latest = d.runs[0];
         setSelectedRunId(latest.id);
         setRunEvents(d.latest_events.filter((e) => e.type !== 'delta' && e.type !== 'reasoning'));
+        const extracted = extractRunStreams(d.latest_events);
+        setRunOutput(extracted.text);
+        setRunReasoning(extracted.reasoning);
         if (subscribeIfActive && ACTIVE_RUN_STATUSES.has(latest.status)) {
-          attachLiveStream(latest.id, tid);
+          attachLiveStream(latest.id, tid, extracted.text, extracted.seen);
         } else {
           stopSseRef.current?.();
+          writerRef.current?.cancel();
           setStreamingRunId('');
         }
       } else {
         setSelectedRunId('');
         setRunEvents([]);
+        setRunOutput('');
+        setRunReasoning('');
         stopSseRef.current?.();
+        writerRef.current?.cancel();
         setStreamingRunId('');
       }
     } catch {
@@ -144,6 +205,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     loadAll();
     return () => {
       stopSseRef.current?.();
+      writerRef.current?.cancel();
     };
   }, []);
 
@@ -163,10 +225,14 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     try {
       const r = await api.getRun(run.id);
       setRunEvents(r.events.filter((e) => e.type !== 'delta' && e.type !== 'reasoning'));
+      const extracted = extractRunStreams(r.events);
+      setRunOutput(extracted.text);
+      setRunReasoning(extracted.reasoning);
       if (ACTIVE_RUN_STATUSES.has(r.run.status)) {
-        attachLiveStream(run.id, selectedId);
+        attachLiveStream(run.id, selectedId, extracted.text, extracted.seen);
       } else {
         stopSseRef.current?.();
+        writerRef.current?.cancel();
         setStreamingRunId('');
       }
     } catch {
@@ -515,6 +581,39 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
                         <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${STATUS_BADGE[r.status] || ''}`}>{r.status}</span>
                       </button>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Live / Final AI Markdown Output */}
+              {(runOutput || runReasoning || streamingRunId) && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-ink flex items-center gap-2">
+                      <span>AI 执行正文输出</span>
+                      {streamingRunId && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-soft text-brand text-[10px] font-medium">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          实时流式输出中
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {runReasoning && (
+                    <details className="bg-panel border border-line rounded-xl px-3.5 py-2 text-xs text-muted">
+                      <summary className="cursor-pointer font-medium text-ink/80 select-none">思考过程（点击展开）</summary>
+                      <div className="mt-2 whitespace-pre-wrap font-mono text-[11px] leading-relaxed">{runReasoning}</div>
+                    </details>
+                  )}
+                  <div className="p-4 rounded-2xl bg-panel/70 border border-line">
+                    {runOutput ? (
+                      <MarkdownContent content={runOutput} streaming={Boolean(streamingRunId)} />
+                    ) : (
+                      <div className="text-xs text-muted inline-flex items-center gap-1.5">
+                        <span>正在思考并调度工具执行任务</span>
+                        <span className="argi-stream-caret" aria-hidden="true" />
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

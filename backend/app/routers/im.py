@@ -1,10 +1,14 @@
 """二期核心接口：IM 多机器人群聊 @ 协作、群消息一键转正式任务、Cron 定时推送与统一消息中心互通。"""
 from __future__ import annotations
 
+import asyncio
+import json
 import re
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.container import Container
@@ -233,7 +237,16 @@ def list_channel_messages(
     return {"channel": ch, "items": msgs, "bots": bots, "total": len(msgs)}
 
 
-def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], channel: dict[str, Any], history: list[dict[str, Any]], user_prompt: str, username: str = "owner") -> str:
+def _build_bot_prompt_messages(
+    ctn: Container,
+    *,
+    tenant_id: str,
+    bot: dict[str, Any],
+    channel: dict[str, Any],
+    history: list[dict[str, Any]],
+    user_prompt: str,
+    username: str = "owner",
+) -> list[dict[str, Any]]:
     # 自动检索三层知识库（整站 282 篇文章 + 租户团队库 + 发言人个人库）
     kb_ctx = ""
     if ctn.is_feature_enabled(tenant_id, "knowledge_base"):
@@ -253,13 +266,38 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
 
     sys_prompt = (
         f"{bot.get('system_prompt') or '你是 ArgiAI 群聊协作机器人。'}\n"
-        f"当前群聊：{channel['name']}。请直接针对最新消息给出专业、简洁、可落地的中文回复。{kb_ctx}"
+        f"当前群聊：{channel['name']}。请直接针对最新消息给出专业、简洁、可落地的中文回复，可使用清晰的 Markdown 排版。{kb_ctx}"
     )
     conv_lines = []
     for m in history[-8:]:
         conv_lines.append(f"[{m['sender_name']}]: {m['content'][:500]}")
     conv_text = "\n".join(conv_lines)
+    return [
+        {"role": "system", "content": sys_prompt},
+        {
+            "role": "user",
+            "content": f"近期群聊记录：\n{conv_text}\n\n请以 @{bot['handle']}（{bot['name']}）身份回复最新消息。",
+        },
+    ]
 
+
+def _bot_fallback_reply(bot: dict[str, Any], user_prompt: str) -> str:
+    return (
+        f"收到！我是 @{bot['handle']}（{bot['name']} · {bot.get('role_title', '协作机器人')}）。"
+        f"已记录你的请求：「{user_prompt[:120]}」。当前未检测到可用模型 Key，请在管理后台配置模型通道后即可获得实时 AI 深度协作回复。"
+    )
+
+
+def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], channel: dict[str, Any], history: list[dict[str, Any]], user_prompt: str, username: str = "owner") -> str:
+    prompt_msgs = _build_bot_prompt_messages(
+        ctn,
+        tenant_id=tenant_id,
+        bot=bot,
+        channel=channel,
+        history=history,
+        user_prompt=user_prompt,
+        username=username,
+    )
     try:
         resolved = ctn.resolve_model_selection(bot.get("model_key") or "", tenant_id=tenant_id)
         if resolved.get("api_key") and resolved.get("base_url"):
@@ -267,20 +305,14 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
                 {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
                 tenant_id=tenant_id,
             )
-            resp = mc.chat(
-                messages=[
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": f"近期群聊记录：\n{conv_text}\n\n请以 @{bot['handle']}（{bot['name']}）身份回复最新消息。"},
-                ],
-                max_tokens=900,
-            )
+            resp = mc.chat(messages=prompt_msgs, max_tokens=900)
             content = (resp.get("content") or "").strip()
             if content:
                 return content
     except Exception as exc:
         return f"（@{bot['handle']} 调用大模型异常：{exc}）"
 
-    return f"收到！我是 @{bot['handle']}（{bot['name']} · {bot.get('role_title', '协作机器人')}）。已记录你的请求：「{user_prompt[:120]}」。当前未检测到可用模型 Key，请在管理后台配置模型通道后即可获得实时 AI 深度协作回复。"
+    return _bot_fallback_reply(bot, user_prompt)
 
 
 @router.post("/channels/{cid}/messages")
@@ -352,6 +384,176 @@ def send_channel_message(
             )
 
     return {"message": user_msg, "user_message": user_msg, "bot_replies": bot_replies}
+
+
+@router.post("/channels/{cid}/messages/stream")
+async def send_channel_message_stream(
+    cid: str,
+    body: SendImMessageBody,
+    request: Request,
+    principal: Principal = Depends(require_feature("im_group_chat")),
+    ctn: Container = Depends(get_container),
+):
+    """多机器人群聊真 SSE 流式接口：毫秒级逐 token 推送每个被 @ 机器人的实时回复，结束后落库并同步通知中心。"""
+    if not principal.has_any_perm("session.write", "tenant.settings", "capability.manage"):
+        raise err("AUTH_FORBIDDEN", "只读角色无法在群聊发言")
+    ch = await asyncio.to_thread(ctn.store.get_im_channel, cid)
+    if not ch:
+        raise err("NOT_FOUND", "群聊频道不存在")
+    if not principal.is_super_admin and ch["tenant_id"] != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权向其他租户群聊发消息")
+
+    content_text = body.content.strip()
+    raw_mentions = list(dict.fromkeys(m.lower() for m in _MENTION_RE.findall(content_text)))
+    user_msg = await asyncio.to_thread(
+        ctn.store.add_im_message,
+        tenant_id=ch["tenant_id"],
+        channel_id=cid,
+        sender_type="user",
+        sender_id=principal.user_id,
+        sender_name=principal.display_name or principal.username,
+        sender_avatar=principal.avatar_color or "#7C3AED",
+        content=content_text,
+        mentions=raw_mentions,
+    )
+
+    targets: list[dict[str, Any]] = []
+    if body.invoke_bots:
+        all_bots = await asyncio.to_thread(ctn.store.list_im_bots, tenant_id=ch["tenant_id"], enabled_only=True)
+        by_handle = {b["handle"].lower(): b for b in all_bots}
+        if "all" in raw_mentions:
+            targets = all_bots[:4]
+        else:
+            targets = [by_handle[h] for h in raw_mentions if h in by_handle][:4]
+
+    async def event_gen():
+        def _sse(event: str, data: dict[str, Any]) -> str:
+            return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        yield _sse(
+            "user_message",
+            {
+                "message": user_msg,
+                "targets": [
+                    {
+                        "id": b["id"],
+                        "handle": b["handle"],
+                        "name": b["name"],
+                        "avatar_color": b.get("avatar_color") or "#7C3AED",
+                        "role_title": b.get("role_title") or "协作机器人",
+                    }
+                    for b in targets
+                ],
+            },
+        )
+
+        if not targets:
+            yield _sse("end", {"ok": True, "bot_count": 0})
+            return
+
+        history = await asyncio.to_thread(ctn.store.list_im_messages, cid, limit=16)
+        loop = asyncio.get_running_loop()
+        bot_count = 0
+
+        for idx, bot in enumerate(targets):
+            if await request.is_disconnected():
+                break
+            temp_id = f"im-live-{user_msg['id']}-{idx}-{bot['handle']}"
+            yield _sse(
+                "bot_start",
+                {
+                    "temp_id": temp_id,
+                    "bot_id": bot["id"],
+                    "handle": bot["handle"],
+                    "name": f"{bot['name']} (@{bot['handle']})",
+                    "avatar_color": bot.get("avatar_color") or "#7C3AED",
+                    "role_title": bot.get("role_title") or "协作机器人",
+                },
+            )
+
+            q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+            snapshot_history = list(history)
+
+            def _worker(b=bot, h=snapshot_history):
+                try:
+                    prompt_msgs = _build_bot_prompt_messages(
+                        ctn,
+                        tenant_id=ch["tenant_id"],
+                        bot=b,
+                        channel=ch,
+                        history=h,
+                        user_prompt=content_text,
+                        username=principal.username,
+                    )
+                    resolved = ctn.resolve_model_selection(b.get("model_key") or "", tenant_id=ch["tenant_id"])
+                    if resolved.get("api_key") and resolved.get("base_url"):
+                        mc = ctn.make_model_client(
+                            {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
+                            tenant_id=ch["tenant_id"],
+                        )
+                        parts: list[str] = []
+                        for chnk in mc.stream_chat(prompt_msgs, temperature=0.4):
+                            if chnk.get("type") == "content" and chnk.get("text"):
+                                txt = str(chnk["text"])
+                                parts.append(txt)
+                                loop.call_soon_threadsafe(q.put_nowait, ("delta", txt))
+                        final_text = "".join(parts).strip() or _bot_fallback_reply(b, content_text)
+                        loop.call_soon_threadsafe(q.put_nowait, ("done", final_text))
+                    else:
+                        fb = _bot_fallback_reply(b, content_text)
+                        loop.call_soon_threadsafe(q.put_nowait, ("delta", fb))
+                        loop.call_soon_threadsafe(q.put_nowait, ("done", fb))
+                except Exception as exc:
+                    err_txt = f"（@{b['handle']} 调用大模型异常：{exc}）"
+                    loop.call_soon_threadsafe(q.put_nowait, ("delta", err_txt))
+                    loop.call_soon_threadsafe(q.put_nowait, ("done", err_txt))
+
+            threading.Thread(target=_worker, daemon=True, name=f"argi-im-stream-{bot['handle']}").start()
+
+            final_reply = ""
+            while True:
+                kind, val = await q.get()
+                if kind == "delta":
+                    yield _sse("bot_delta", {"temp_id": temp_id, "bot_id": bot["id"], "handle": bot["handle"], "text": val})
+                elif kind == "done":
+                    final_reply = str(val or "").strip()
+                    break
+
+            bmsg = await asyncio.to_thread(
+                ctn.store.add_im_message,
+                tenant_id=ch["tenant_id"],
+                channel_id=cid,
+                sender_type="bot",
+                sender_id=bot["id"],
+                sender_name=f"{bot['name']} (@{bot['handle']})",
+                sender_avatar=bot.get("avatar_color") or "#7C3AED",
+                content=final_reply,
+                mentions=[principal.username],
+                meta={"bot_handle": bot["handle"], "reply_to": user_msg["id"]},
+            )
+            history.append(bmsg)
+            bot_count += 1
+            await asyncio.to_thread(
+                ctn.store.create_notification,
+                tenant_id=ch["tenant_id"],
+                user_id=principal.user_id,
+                kind="im_reply",
+                title=f"{bot['name']} 在「{ch['name']}」回复了你",
+                body=final_reply[:200],
+                link=f"/workbench/?tab=im&channel={cid}",
+            )
+            yield _sse(
+                "bot_done",
+                {"temp_id": temp_id, "bot_id": bot["id"], "handle": bot["handle"], "message": bmsg},
+            )
+
+        yield _sse("end", {"ok": True, "bot_count": bot_count})
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/messages/{mid}/promote-task")

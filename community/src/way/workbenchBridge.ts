@@ -465,6 +465,98 @@ export async function sendImChannelMessage(channelId: string, content: string): 
   });
 }
 
+export interface ImStreamHandlers {
+  onUserMessage?: (message: any, targets: any[]) => void;
+  onBotStart?: (info: { temp_id: string; bot_id: string; handle: string; name: string; avatar_color: string; role_title: string }) => void;
+  onBotDelta?: (info: { temp_id: string; bot_id: string; handle: string; text: string }) => void;
+  onBotDone?: (info: { temp_id: string; bot_id: string; handle: string; message: any }) => void;
+  onEnd?: (info: { ok: boolean; bot_count: number }) => void;
+  onError?: (message: string, unauthorized?: boolean) => void;
+}
+
+export function streamImChannelMessage(
+  channelId: string,
+  content: string,
+  handlers: ImStreamHandlers,
+): () => void {
+  const ctrl = new AbortController();
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "text/event-stream",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  (async () => {
+    try {
+      const resp = await fetch(`/api/im/channels/${encodeURIComponent(channelId)}/messages/stream`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ content, invoke_bots: true }),
+        signal: ctrl.signal,
+      });
+      if (resp.status === 401) {
+        clearAuthToken();
+        handlers.onError?.("登录状态已过期，请重新登录。", true);
+        return;
+      }
+      if (!resp.ok || !resp.body) {
+        const txt = await resp.text().catch(() => "");
+        let msg = `发送失败 (HTTP ${resp.status})`;
+        try {
+          const parsed = JSON.parse(txt);
+          if (parsed?.message) msg = parsed.message;
+        } catch {
+          // ignore
+        }
+        handlers.onError?.(msg, false);
+        return;
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let ended = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          if (!block.trim() || block.startsWith(":")) continue;
+          let eventName = "";
+          const dataLines: string[] = [];
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) continue;
+          try {
+            const parsed = JSON.parse(dataLines.join("\n"));
+            if (eventName === "user_message") handlers.onUserMessage?.(parsed.message, parsed.targets || []);
+            else if (eventName === "bot_start") handlers.onBotStart?.(parsed);
+            else if (eventName === "bot_delta") handlers.onBotDelta?.(parsed);
+            else if (eventName === "bot_done") handlers.onBotDone?.(parsed);
+            else if (eventName === "end") {
+              ended = true;
+              handlers.onEnd?.({ ok: Boolean(parsed?.ok ?? true), bot_count: Number(parsed?.bot_count || 0) });
+              return;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if (!ended) handlers.onEnd?.({ ok: true, bot_count: 0 });
+    } catch (err: any) {
+      if (ctrl.signal.aborted) return;
+      handlers.onError?.(err?.message || "连接异常，请稍后重试。", false);
+    }
+  })();
+
+  return () => ctrl.abort();
+}
+
 export async function fetchNotifications(): Promise<{ items: any[]; unread: number }> {
   try {
     const res = await apiJson<{ items: any[]; unread: number }>("/api/notifications");

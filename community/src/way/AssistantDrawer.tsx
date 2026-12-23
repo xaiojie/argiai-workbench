@@ -14,6 +14,8 @@ import type { V2Module } from "../data/v2PageCatalog";
 import { MODULE_LABEL } from "./wayLang";
 import type { Nav } from "./WayBits";
 import { startCommunityChat, workbenchUrl, type AuthState } from "./workbenchBridge";
+import { CommunityMarkdown } from "./CommunityMarkdown";
+import { SmoothTypewriter } from "./smoothTypewriter";
 
 const SUGGESTIONS: Record<string, { label: string; prompt: string }[]> = {
   home: [
@@ -50,6 +52,7 @@ interface ChatItem {
   id: string;
   role: "ai" | "me";
   text: string;
+  streaming?: boolean;
   toolHint?: string;
   approvalTitle?: string;
 }
@@ -99,10 +102,22 @@ export function AssistantDrawer({
   const [streaming, setStreaming] = React.useState(false);
   const [activeSessionId, setActiveSessionId] = React.useState("");
   const stopRef = React.useRef<(() => void) | null>(null);
+  const writerRef = React.useRef<SmoothTypewriter | null>(null);
+  const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = React.useRef<boolean>(true);
   const endRef = React.useRef<HTMLDivElement | null>(null);
 
+  const scrollBottom = () => {
+    const el = bodyRef.current;
+    if (!el || !isNearBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  };
+
   React.useEffect(() => {
-    return () => stopRef.current?.();
+    return () => {
+      stopRef.current?.();
+      writerRef.current?.cancel();
+    };
   }, []);
 
   React.useEffect(() => {
@@ -115,8 +130,8 @@ export function AssistantDrawer({
   }, [open, onClose]);
 
   React.useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chat, open]);
+    if (open) window.requestAnimationFrame(scrollBottom);
+  }, [chat.length, open]);
 
   if (!open) return null;
 
@@ -162,14 +177,34 @@ export function AssistantDrawer({
 
     const userId = `u-${Date.now()}`;
     const aiId = `a-${Date.now()}`;
-    setChat((c) => [...c, { id: userId, role: "me", text }, { id: aiId, role: "ai", text: "" }]);
+    isNearBottomRef.current = true;
+    setChat((c) => [...c, { id: userId, role: "me", text }, { id: aiId, role: "ai", text: "", streaming: true }]);
     setDraft("");
     setStreaming(true);
+    writerRef.current?.cancel();
+
+    const writer = new SmoothTypewriter({
+      onUpdate: (visible) => {
+        setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, text: visible, streaming: true } : m)));
+        window.requestAnimationFrame(scrollBottom);
+      },
+      onDone: (full) => {
+        stopRef.current = null;
+        writerRef.current = null;
+        setStreaming(false);
+        setChat((prev) =>
+          prev.map((m) =>
+            m.id === aiId ? { ...m, toolHint: undefined, streaming: false, text: full || "已完成回复。" } : m,
+          ),
+        );
+      },
+    });
+    writerRef.current = writer;
 
     try {
       const handle = await startCommunityChat(text, ctxLabel, currentPath, {
         onDelta: (chunk) => {
-          setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, text: m.text + chunk } : m)));
+          writer.push(chunk);
         },
         onTool: (tool, phase) => {
           setChat((prev) =>
@@ -182,35 +217,49 @@ export function AssistantDrawer({
           setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, approvalTitle: title } : m)));
         },
         onEnd: () => {
-          stopRef.current = null;
-          setStreaming(false);
-          setChat((prev) =>
-            prev.map((m) => (m.id === aiId ? { ...m, toolHint: undefined, text: m.text || "已完成回复。" } : m)),
-          );
+          writer.finish();
         },
         onError: (msg, unauthorized) => {
           stopRef.current = null;
+          writer.cancel();
+          writerRef.current = null;
           setStreaming(false);
           if (unauthorized) onAuthExpired();
           setChat((prev) =>
             prev.map((m) =>
               m.id === aiId
-                ? { ...m, toolHint: undefined, text: m.text ? `${m.text}\n⚠️ ${msg}` : `⚠️ ${msg}` }
+                ? {
+                    ...m,
+                    toolHint: undefined,
+                    streaming: false,
+                    text: writer.fullText ? `${writer.fullText}\n⚠️ ${msg}` : `⚠️ ${msg}`,
+                  }
                 : m,
             ),
           );
         },
       });
       setActiveSessionId(handle.sessionId);
-      stopRef.current = handle.stop;
+      stopRef.current = () => {
+        handle.stop();
+        writer.flushNow();
+        writer.cancel();
+        writerRef.current = null;
+        setStreaming(false);
+        setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, streaming: false, toolHint: undefined } : m)));
+      };
     } catch (err: any) {
+      writer.cancel();
+      writerRef.current = null;
       setStreaming(false);
       if (err?.status === 401) {
         onAuthExpired();
         onOpenLogin("登录已过期，请重新登录后继续对话。");
       } else {
         setChat((prev) =>
-          prev.map((m) => (m.id === aiId ? { ...m, text: `⚠️ ${err?.message || "发送失败，请稍后重试。"}` } : m)),
+          prev.map((m) =>
+            m.id === aiId ? { ...m, streaming: false, text: `⚠️ ${err?.message || "发送失败，请稍后重试。"}` } : m,
+          ),
         );
       }
     }
@@ -312,10 +361,28 @@ export function AssistantDrawer({
           </div>
         ) : (
           <>
-            <div className="argi-drawer-body">
+            <div
+              className="argi-drawer-body"
+              ref={bodyRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+              }}
+            >
               {chat.map((m) => (
                 <div key={m.id} className={`joyce-msg ${m.role}`}>
-                  {m.text || (streaming ? "正在思考并执行…" : "")}
+                  {m.role === "ai" ? (
+                    m.text ? (
+                      <CommunityMarkdown content={m.text} streaming={Boolean(m.streaming)} />
+                    ) : (
+                      <span style={{ opacity: 0.78 }}>
+                        正在思考并准备回复
+                        <span className="argi-stream-caret" aria-hidden="true" />
+                      </span>
+                    )
+                  ) : (
+                    m.text
+                  )}
                   {m.toolHint ? (
                     <div className="joyce-status">
                       <Loader2 size={12} className="way-spin" />

@@ -162,6 +162,21 @@ def test_phase2_im_multibot_cron_push_and_notifications(client: TestClient, auth
     rd = client.post("/api/notifications/read", headers=auth_headers)
     assert rd.status_code == 200
 
+    # 6. Multi-bot IM true SSE stream endpoint
+    with client.stream(
+        "POST",
+        f"/api/im/channels/{cid}/messages/stream",
+        headers=auth_headers,
+        json={"content": "@coder 请给出一条流式排错建议"},
+    ) as resp:
+        assert resp.status_code == 200
+        body_text = "".join(resp.iter_text())
+        assert "event: user_message" in body_text
+        assert "event: bot_start" in body_text
+        assert "event: bot_delta" in body_text
+        assert "event: bot_done" in body_text
+        assert "event: end" in body_text
+
 
 def test_phase3_kb_mail_odoo_and_evolution_lab(client: TestClient, auth_headers: dict[str, str]):
     # 1. Knowledge Base space + doc + upload + search + Feishu config
@@ -200,6 +215,19 @@ def test_phase3_kb_mail_odoo_and_evolution_lab(client: TestClient, auth_headers:
 
     assist = client.post(f"/api/mail/messages/{mid}/ai-assist", headers=auth_headers, json={})
     assert assist.status_code == 200 and assist.json()["item"]["ai_draft_reply"]
+
+    # Mail Butler true SSE stream endpoint
+    with client.stream(
+        "POST",
+        f"/api/mail/messages/{mid}/ai-assist/stream",
+        headers=auth_headers,
+        json={"instruction": "简明扼要回复"},
+    ) as mresp:
+        assert mresp.status_code == 200
+        mbody = "".join(mresp.iter_text())
+        assert "event: delta" in mbody
+        assert "event: done" in mbody
+        assert "event: end" in mbody
 
     req_send = client.post(f"/api/mail/messages/{mid}/request-send", headers=auth_headers)
     assert req_send.status_code == 200 and req_send.json()["approval"]["status"] == "PENDING"

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Database,
@@ -12,7 +12,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, streamMailAiAssist } from '../lib/api';
+import { SmoothTypewriter } from '../lib/smoothTypewriter';
+import { MarkdownContent } from './MarkdownContent';
 
 interface EnterpriseAppsViewProps {
   mailEnabled: boolean;
@@ -36,6 +38,10 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
   const [activeMail, setActiveMail] = useState<any | null>(null);
   const [syncingMail, setSyncingMail] = useState(false);
   const [assistingMail, setAssistingMail] = useState(false);
+  const [mailStreamText, setMailStreamText] = useState('');
+  const stopMailStreamRef = useRef<(() => void) | null>(null);
+  const mailWriterRef = useRef<SmoothTypewriter | null>(null);
+  const pendingMailItemRef = useRef<any>(null);
   const [showCompose, setShowCompose] = useState(false);
   const [draftTo, setDraftTo] = useState('');
   const [draftSubject, setDraftSubject] = useState('');
@@ -179,19 +185,65 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
     }
   };
 
-  const handleAiAssist = async () => {
-    if (!activeMail) return;
+  useEffect(() => {
+    return () => {
+      stopMailStreamRef.current?.();
+      mailWriterRef.current?.cancel();
+    };
+  }, []);
+
+  const handleAiAssist = () => {
+    if (!activeMail || assistingMail) return;
+    const targetMailId = activeMail.id;
+    stopMailStreamRef.current?.();
+    mailWriterRef.current?.cancel();
+    pendingMailItemRef.current = null;
+    setMailStreamText('');
     setAssistingMail(true);
-    try {
-      const res = await api.aiAssistMail(activeMail.id);
-      setActiveMail(res.item);
-      setNotice('AI 已生成邮件要点摘要与专业回复草稿');
-      await loadMail(selectedAccountId, folder);
-    } catch (err: any) {
-      setNotice(err?.message || 'AI 辅助起草失败');
-    } finally {
-      setAssistingMail(false);
-    }
+
+    const writer = new SmoothTypewriter({
+      onUpdate: (visible) => {
+        setMailStreamText(visible);
+      },
+      onDone: () => {
+        stopMailStreamRef.current = null;
+        mailWriterRef.current = null;
+        const finalItem = pendingMailItemRef.current;
+        pendingMailItemRef.current = null;
+        if (finalItem) {
+          setActiveMail(finalItem);
+        }
+        setMailStreamText('');
+        setAssistingMail(false);
+        setNotice('AI 已生成邮件要点摘要与专业回复草稿');
+        loadMail(selectedAccountId, folder);
+      },
+    });
+    mailWriterRef.current = writer;
+
+    stopMailStreamRef.current = streamMailAiAssist(
+      targetMailId,
+      '请总结核心要点并起草专业礼貌的中文回复',
+      {
+        onDelta: (chunk) => {
+          writer.push(chunk);
+        },
+        onDone: (item) => {
+          pendingMailItemRef.current = item;
+        },
+        onEnd: () => {
+          writer.finish();
+        },
+        onError: (err) => {
+          writer.cancel();
+          mailWriterRef.current = null;
+          stopMailStreamRef.current = null;
+          setMailStreamText('');
+          setAssistingMail(false);
+          setNotice(err?.message || 'AI 辅助起草失败');
+        },
+      },
+    );
   };
 
   const handleRequestMailSend = async () => {
@@ -552,16 +604,32 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                       AI 一键摘要并草拟回复
                     </button>
                   </div>
-                  {activeMail.ai_summary && (
-                    <div className="text-xs text-ink bg-surface border border-line rounded-xl px-3 py-2">
-                      <b>要点摘要：</b>
-                      {activeMail.ai_summary}
+                  {assistingMail ? (
+                    <div className="bg-surface border border-brand/25 rounded-xl px-3.5 py-3">
+                      {mailStreamText ? (
+                        <MarkdownContent content={mailStreamText} streaming />
+                      ) : (
+                        <span className="text-xs text-muted inline-flex items-center gap-1.5">
+                          <span>正在阅读邮件内容并流式草拟摘要与回复</span>
+                          <span className="argi-stream-caret" aria-hidden="true" />
+                        </span>
+                      )}
                     </div>
-                  )}
-                  {activeMail.ai_draft_reply && (
-                    <div className="text-xs text-ink bg-surface border border-line rounded-xl px-3 py-2.5 whitespace-pre-wrap leading-relaxed">
-                      {activeMail.ai_draft_reply}
-                    </div>
+                  ) : (
+                    <>
+                      {activeMail.ai_summary && (
+                        <div className="bg-surface border border-line rounded-xl px-3.5 py-2.5 space-y-1">
+                          <div className="text-[11px] font-semibold text-brand">要点摘要</div>
+                          <MarkdownContent content={String(activeMail.ai_summary)} className="text-xs" />
+                        </div>
+                      )}
+                      {activeMail.ai_draft_reply && (
+                        <div className="bg-surface border border-line rounded-xl px-3.5 py-2.5 space-y-1">
+                          <div className="text-[11px] font-semibold text-muted">建议回复草稿</div>
+                          <MarkdownContent content={String(activeMail.ai_draft_reply)} className="text-xs" />
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 

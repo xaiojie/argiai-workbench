@@ -24,6 +24,8 @@ import { BrandMark } from "./BrandMark";
 import { NAV_ITEMS } from "./wayNav";
 import { useUiLang, useUiTheme } from "./i18n";
 import { openWorkbench, startCommunityChat, workbenchUrl } from "./workbenchBridge";
+import { CommunityMarkdown } from "./CommunityMarkdown";
+import { SmoothTypewriter } from "./smoothTypewriter";
 
 /* Joyce 式三栏工作区（参考小蓝云 V0.4 PRD 的壳层约定）：
    左栏 = 唯一模块级导航；中栏 = 主链长页；右栏 = Argi 助理（只建议、不代办）。
@@ -76,6 +78,7 @@ interface ChatItem {
   id: string;
   role: "ai" | "me";
   text: string;
+  streaming?: boolean;
   toolHint?: string;
   approvalTitle?: string;
 }
@@ -202,19 +205,36 @@ export function JoyceShell({
     setChat((c) => [
       ...c,
       { id: userId, role: "me", text },
-      { id: aiId, role: "ai", text: "" },
+      { id: aiId, role: "ai", text: "", streaming: true },
     ]);
     setDraft("");
     draftRef.current = "";
     setStreaming(true);
     armIdle();
 
+    const writer = new SmoothTypewriter({
+      onUpdate: (visible) => {
+        setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, text: visible, streaming: true } : m)));
+        window.requestAnimationFrame(() => msgsEndRef.current?.scrollIntoView({ behavior: "auto" }));
+      },
+      onDone: (full) => {
+        stopRef.current = null;
+        setStreaming(false);
+        setChat((prev) =>
+          prev.map((m) =>
+            m.id === aiId
+              ? { ...m, toolHint: undefined, streaming: false, text: full || "已完成回复。" }
+              : m,
+          ),
+        );
+        armIdle();
+      },
+    });
+
     try {
       const handle = await startCommunityChat(text, ctxLabel, currentPath, {
         onDelta: (chunk) => {
-          setChat((prev) =>
-            prev.map((m) => (m.id === aiId ? { ...m, text: m.text + chunk } : m)),
-          );
+          writer.push(chunk);
         },
         onTool: (tool, phase) => {
           setChat((prev) =>
@@ -231,40 +251,44 @@ export function JoyceShell({
           );
         },
         onEnd: () => {
-          stopRef.current = null;
-          setStreaming(false);
-          setChat((prev) =>
-            prev.map((m) =>
-              m.id === aiId
-                ? { ...m, toolHint: undefined, text: m.text || "已完成回复。" }
-                : m,
-            ),
-          );
-          armIdle();
+          writer.finish();
         },
         onError: (msg, unauthorized) => {
           stopRef.current = null;
+          writer.cancel();
           setStreaming(false);
           if (unauthorized) onAuthExpired?.();
           setChat((prev) =>
             prev.map((m) =>
               m.id === aiId
-                ? { ...m, toolHint: undefined, text: m.text ? `${m.text}\n⚠️ ${msg}` : `⚠️ ${msg}` }
+                ? {
+                    ...m,
+                    toolHint: undefined,
+                    streaming: false,
+                    text: writer.fullText ? `${writer.fullText}\n⚠️ ${msg}` : `⚠️ ${msg}`,
+                  }
                 : m,
             ),
           );
         },
       });
       setActiveSessionId(handle.sessionId);
-      stopRef.current = handle.stop;
+      stopRef.current = () => {
+        handle.stop();
+        writer.flushNow();
+        writer.cancel();
+        setStreaming(false);
+        setChat((prev) => prev.map((m) => (m.id === aiId ? { ...m, streaming: false, toolHint: undefined } : m)));
+      };
     } catch (err: any) {
+      writer.cancel();
       setStreaming(false);
       if (err?.status === 401) {
         onAuthExpired?.();
         setChat((prev) =>
           prev.map((m) =>
             m.id === aiId
-              ? { ...m, text: "登录状态已过期，请前往工作台重新登录后继续对话。" }
+              ? { ...m, streaming: false, text: "登录状态已过期，请前往工作台重新登录后继续对话。" }
               : m,
           ),
         );
@@ -272,7 +296,7 @@ export function JoyceShell({
         setChat((prev) =>
           prev.map((m) =>
             m.id === aiId
-              ? { ...m, text: `⚠️ ${err?.message || "发送失败，请稍后重试。"}` }
+              ? { ...m, streaming: false, text: `⚠️ ${err?.message || "发送失败，请稍后重试。"}` }
               : m,
           ),
         );
@@ -503,7 +527,18 @@ export function JoyceShell({
                   <div className="joyce-msgs">
                     {chat.map((m) => (
                       <div key={m.id} className={`joyce-msg ${m.role}`}>
-                        {m.text || (streaming ? "思考中…" : "")}
+                        {m.role === "ai" ? (
+                          m.text ? (
+                            <CommunityMarkdown content={m.text} streaming={Boolean(m.streaming)} />
+                          ) : (
+                            <span style={{ opacity: 0.78 }}>
+                              思考中
+                              <span className="argi-stream-caret" aria-hidden="true" />
+                            </span>
+                          )
+                        ) : (
+                          m.text
+                        )}
                         {m.toolHint ? (
                           <div className="joyce-status">
                             <Loader2 size={12} className="way-spin" />

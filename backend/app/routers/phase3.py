@@ -6,10 +6,14 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import re
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.container import Container
@@ -699,6 +703,125 @@ def ai_assist_mail(
         draft_text = f"您好，\n\n已收到您关于「{msg['subject']}」的邮件，我们正在核实相关细节，稍后将第一时间给您正式答复。\n\n此致\n敬礼"
     updated = ctn.store.update_mail_message(mid, {"ai_summary": summary_text, "ai_draft_reply": draft_text})
     return {"item": updated}
+
+
+def _parse_streamed_mail_assist(raw: str, subject: str) -> tuple[str, str]:
+    text = (raw or "").strip()
+    if not text:
+        return (
+            f"【摘要】关于「{subject}」的来信，待跟进回复。",
+            f"您好，\n\n已收到您关于「{subject}」的邮件，我们正在核实相关细节，稍后将第一时间给您正式答复。\n\n此致\n敬礼",
+        )
+    # 尝试解析 "## 要点摘要" 与 "## 建议回复草稿"
+    m = re.split(r"(?m)^#{1,3}\s*(?:建议回复草稿|回复草稿|草拟回复)\s*$", text, maxsplit=1)
+    if len(m) == 2:
+        summary = re.sub(r"(?m)^#{1,3}\s*(?:要点摘要|邮件摘要)\s*$", "", m[0]).strip().strip("-").strip()
+        draft = m[1].strip()
+        return summary or text[:180], draft or text
+    # 兼容 JSON 返回
+    if "{" in text and "}" in text:
+        try:
+            parsed = json.loads(text[text.find("{"):text.rfind("}") + 1])
+            s = str(parsed.get("summary") or "").strip()
+            d = str(parsed.get("draft_reply") or "").strip()
+            if s or d:
+                return s or text[:180], d or text
+        except Exception:
+            pass
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return (lines[0][:180] if lines else f"【摘要】关于「{subject}」的来信"), text
+
+
+@mail_router.post("/messages/{mid}/ai-assist/stream")
+async def ai_assist_mail_stream(
+    mid: str,
+    body: MailAssistBody,
+    request: Request,
+    principal: Principal = Depends(require_feature("mail_butler")),
+    ctn: Container = Depends(get_container),
+):
+    """邮件管家 AI 摘要与回复草拟真 SSE 流式接口。"""
+    msg = await asyncio.to_thread(ctn.store.get_mail_message, mid)
+    if not msg:
+        raise err("NOT_FOUND", "邮件不存在")
+    if not principal.is_super_admin and msg["tenant_id"] != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权跨租户处理邮件")
+
+    async def event_gen():
+        def _sse(event: str, data: dict[str, Any]) -> str:
+            return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+        def _worker():
+            try:
+                cfg = ctn.model_config(tenant_id=msg["tenant_id"])
+                if cfg.get("has_key") and cfg.get("base_url"):
+                    mc = ctn.make_model_client(tenant_id=msg["tenant_id"])
+                    prompt_msgs = [
+                        {
+                            "role": "system",
+                            "content": (
+                                "你是企业专业邮件管家。请严格按以下 Markdown 结构输出（不要输出多余前缀或代码块包裹）：\n"
+                                "## 要点摘要\n（1~3 句提炼来信核心诉求与关键时间/事项）\n\n"
+                                "## 建议回复草稿\n（直接可发送的专业礼貌中文回复正文）"
+                            ),
+                        },
+                        {
+                            "role": "user",
+                            "content": f"发件人：{msg['from_addr']}\n主题：{msg['subject']}\n正文：\n{msg['body'][:4000]}\n\n要求：{body.instruction}",
+                        },
+                    ]
+                    parts: list[str] = []
+                    for chnk in mc.stream_chat(prompt_msgs, temperature=0.35):
+                        if chnk.get("type") == "content" and chnk.get("text"):
+                            t = str(chnk["text"])
+                            parts.append(t)
+                            loop.call_soon_threadsafe(q.put_nowait, ("delta", t))
+                    loop.call_soon_threadsafe(q.put_nowait, ("done", "".join(parts)))
+                    return
+            except Exception as exc:
+                loop.call_soon_threadsafe(q.put_nowait, ("error", str(exc)))
+                return
+
+            fb = (
+                f"## 要点摘要\n关于「{msg['subject']}」的来信，待进一步核实并跟进回复。\n\n"
+                f"## 建议回复草稿\n您好，\n\n已收到您关于「{msg['subject']}」的邮件，我们正在核实相关细节，稍后将第一时间给您正式答复。\n\n此致\n敬礼"
+            )
+            loop.call_soon_threadsafe(q.put_nowait, ("delta", fb))
+            loop.call_soon_threadsafe(q.put_nowait, ("done", fb))
+
+        threading.Thread(target=_worker, daemon=True, name=f"argi-mail-stream-{mid}").start()
+
+        full_raw = ""
+        while True:
+            if await request.is_disconnected():
+                return
+            kind, val = await q.get()
+            if kind == "delta":
+                yield _sse("delta", {"text": val})
+            elif kind == "done":
+                full_raw = str(val or "")
+                break
+            elif kind == "error":
+                yield _sse("error", {"message": str(val)})
+                break
+
+        summary_text, draft_text = _parse_streamed_mail_assist(full_raw, msg.get("subject") or "")
+        updated = await asyncio.to_thread(
+            ctn.store.update_mail_message,
+            mid,
+            {"ai_summary": summary_text, "ai_draft_reply": draft_text},
+        )
+        yield _sse("done", {"item": updated})
+        yield _sse("end", {"ok": True})
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @mail_router.post("/messages/{mid}/request-send")

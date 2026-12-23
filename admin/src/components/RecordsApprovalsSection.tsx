@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { adminApi, downloadFileUrl, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatBytes, formatTime, Modal, SectionHeader } from './UiKit';
+import { MarkdownContent } from './MarkdownContent';
 
 export const RecordsSection: React.FC<{
   me: AuthMe;
@@ -469,7 +470,14 @@ export const RecordsSection: React.FC<{
             <EmptyState text="该会话暂无消息" />
           ) : (
             (sessionDetail?.messages || []).map((m: any) => (
-              <div key={m.id} className={`p-3 rounded-xl border text-xs ${m.role === 'user' ? 'bg-brand-soft/40 border-brand/25' : 'bg-panel border-line'}`}>
+              <div
+                key={m.id}
+                className={`p-3 rounded-xl border text-xs ${
+                  m.role === 'user'
+                    ? 'bg-brand-soft/40 border-brand/25 dark:bg-[#252438] dark:border-brand/30'
+                    : 'bg-panel border-line'
+                }`}
+              >
                 <div className="flex items-center justify-between text-[10px] text-muted mb-1 font-mono">
                   <span className="font-bold text-ink uppercase">{m.role}</span>
                   <span>{formatTime(m.created_at)}</span>
@@ -480,7 +488,11 @@ export const RecordsSection: React.FC<{
                     <pre className="mt-1 p-2 rounded-lg bg-surface text-[11px] text-muted whitespace-pre-wrap">{m.reasoning}</pre>
                   </details>
                 )}
-                <div className="whitespace-pre-wrap text-ink leading-relaxed">{m.content}</div>
+                {m.role === 'user' ? (
+                  <div className="whitespace-pre-wrap text-ink leading-relaxed">{m.content}</div>
+                ) : (
+                  <MarkdownContent content={String(m.content || '')} highlightMentions />
+                )}
               </div>
             ))
           )}

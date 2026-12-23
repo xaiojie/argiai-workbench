@@ -192,6 +192,172 @@ export function streamRunEvents(
   return () => ctrl.abort();
 }
 
+export interface ImStreamHandlers {
+  onUserMessage?: (message: any, targets: any[]) => void;
+  onBotStart?: (info: { temp_id: string; bot_id: string; handle: string; name: string; avatar_color: string; role_title: string }) => void;
+  onBotDelta?: (info: { temp_id: string; bot_id: string; handle: string; text: string }) => void;
+  onBotDone?: (info: { temp_id: string; bot_id: string; handle: string; message: any }) => void;
+  onEnd?: (info: { ok: boolean; bot_count: number }) => void;
+  onError?: (err: Error) => void;
+}
+
+export function streamImMessage(
+  channelId: string,
+  content: string,
+  handlers: ImStreamHandlers,
+): () => void {
+  const ctrl = new AbortController();
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  (async () => {
+    try {
+      const resp = await fetch(`/api/im/channels/${encodeURIComponent(channelId)}/messages/stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ content, invoke_bots: true }),
+        signal: ctrl.signal,
+      });
+      if (resp.status === 401) {
+        setToken('');
+        unauthorizedListener?.();
+        throw new Error('登录状态已过期，请重新登录');
+      }
+      if (!resp.ok || !resp.body) {
+        const txt = await resp.text().catch(() => '');
+        let msg = `发送失败 (HTTP ${resp.status})`;
+        try {
+          const parsed = JSON.parse(txt);
+          if (parsed?.message) msg = parsed.message;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let ended = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() || '';
+        for (const block of blocks) {
+          if (!block.trim() || block.startsWith(':')) continue;
+          let eventName = '';
+          const dataLines: string[] = [];
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) continue;
+          try {
+            const parsed = JSON.parse(dataLines.join('\n'));
+            if (eventName === 'user_message') handlers.onUserMessage?.(parsed.message, parsed.targets || []);
+            else if (eventName === 'bot_start') handlers.onBotStart?.(parsed);
+            else if (eventName === 'bot_delta') handlers.onBotDelta?.(parsed);
+            else if (eventName === 'bot_done') handlers.onBotDone?.(parsed);
+            else if (eventName === 'end') {
+              ended = true;
+              handlers.onEnd?.({ ok: Boolean(parsed?.ok ?? true), bot_count: Number(parsed?.bot_count || 0) });
+              return;
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        }
+      }
+      if (!ended) handlers.onEnd?.({ ok: true, bot_count: 0 });
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
+    }
+  })();
+
+  return () => ctrl.abort();
+}
+
+export function streamMailAiAssist(
+  mid: string,
+  instruction: string,
+  handlers: {
+    onDelta?: (text: string) => void;
+    onDone?: (item: any) => void;
+    onEnd?: () => void;
+    onError?: (err: Error) => void;
+  },
+): () => void {
+  const ctrl = new AbortController();
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  (async () => {
+    try {
+      const resp = await fetch(`/api/mail/messages/${encodeURIComponent(mid)}/ai-assist/stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ instruction }),
+        signal: ctrl.signal,
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`AI 辅助请求失败 (HTTP ${resp.status})`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let ended = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() || '';
+        for (const block of blocks) {
+          if (!block.trim() || block.startsWith(':')) continue;
+          let eventName = '';
+          const dataLines: string[] = [];
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) continue;
+          try {
+            const parsed = JSON.parse(dataLines.join('\n'));
+            if (eventName === 'delta' && parsed?.text) handlers.onDelta?.(String(parsed.text));
+            else if (eventName === 'done' && parsed?.item) handlers.onDone?.(parsed.item);
+            else if (eventName === 'error' && parsed?.message) handlers.onError?.(new Error(String(parsed.message)));
+            else if (eventName === 'end') {
+              ended = true;
+              handlers.onEnd?.();
+              return;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if (!ended) handlers.onEnd?.();
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
+    }
+  })();
+
+  return () => ctrl.abort();
+}
+
 export const api = {
   // Health & Auth
   health: () => request<HealthSummary>('/health'),

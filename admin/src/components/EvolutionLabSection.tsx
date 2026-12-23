@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader } from './UiKit';
+import { MarkdownContent } from './MarkdownContent';
 
 export const EvolutionLabSection: React.FC<{
   me: AuthMe;
@@ -209,9 +210,9 @@ export const EvolutionLabSection: React.FC<{
             >
               <div className="space-y-4">
                 {p.diagnosis && (
-                  <div className="p-3 rounded-xl bg-panel border border-line text-xs text-ink">
-                    <span className="font-semibold text-brand">复盘诊断：</span>
-                    {p.diagnosis}
+                  <div className="p-3 rounded-xl bg-panel border border-line text-xs text-ink space-y-1">
+                    <div className="font-semibold text-brand">复盘诊断</div>
+                    <MarkdownContent content={String(p.diagnosis)} />
                   </div>
                 )}
 
@@ -239,11 +240,11 @@ export const EvolutionLabSection: React.FC<{
                       </div>
                     </div>
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                      <div className="p-3 rounded-xl bg-surface border border-line text-xs whitespace-pre-wrap text-muted max-h-56 overflow-y-auto">
-                        {p.baseline_output}
+                      <div className="p-3 rounded-xl bg-surface border border-line text-xs text-muted max-h-64 overflow-y-auto">
+                        <MarkdownContent content={String(p.baseline_output || '')} />
                       </div>
-                      <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25 text-xs whitespace-pre-wrap text-ink max-h-56 overflow-y-auto">
-                        {p.candidate_output}
+                      <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25 text-xs text-ink max-h-64 overflow-y-auto">
+                        <MarkdownContent content={String(p.candidate_output || '')} />
                       </div>
                     </div>
                   </div>
