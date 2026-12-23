@@ -5,6 +5,7 @@ import type { V2CatalogItem } from "../data/v2PageCatalog";
 import { providerLabel } from "../data/dataNature";
 import { normalize } from "./wayLang";
 import { ContactPanel, readFav, toggleFav } from "./WayDetail";
+import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
 
 /* =============================================================
    共创详情（v8.33）：以发起人上传的图文海报为主体，不套固定内容模板。
@@ -65,9 +66,16 @@ export function CoCreationDetail({
   const item = config.item;
   const [contactOpen, setContactOpen] = React.useState(false);
   const [fav, setFav] = React.useState(() => readFav().includes(config.route));
+  const cmsOverride = useCmsByRoute(config.route, Boolean(item));
   if (!item) return null;
 
-  const poster = POSTERS[config.route] ?? { img: "/img/opportunity.jpg", cap: "发起人图文：项目说明" };
+  const fallbackPoster = POSTERS[config.route] ?? { img: "/img/opportunity.jpg", cap: "发起人图文：项目说明" };
+  const coverImg =
+    cmsOverride?.cover_url ||
+    (item.cover && (item.cover.startsWith("/img/") || item.cover.startsWith("/api/cms-media/"))
+      ? item.cover
+      : fallbackPoster.img);
+  const poster = { img: coverImg, cap: fallbackPoster.cap };
   const related = allItems
     .filter((it) => it.id !== item.id && it.route.startsWith("/community/co-creation/"))
     .slice(0, 3);
@@ -128,8 +136,16 @@ export function CoCreationDetail({
         </figure>
 
         <p className="article-lede" style={{ marginTop: 14 }}>
-          {item.summary}
+          {cmsOverride?.summary || item.summary}
         </p>
+
+        {cmsOverride?.body ? (
+          <div style={{ marginTop: 18 }}>
+            <CmsRichBody html={cmsOverride.body} bodyFormat={cmsOverride.body_format} />
+          </div>
+        ) : null}
+
+        <ArgiTryBanner module="community" title={normalize(item.title)} />
 
         {/* 加入与成果：加入进 IM 群；成果以作品形式进内容创作作品区，避免重复上传 */}
         <div className="way-action-card" style={{ marginTop: 22 }}>

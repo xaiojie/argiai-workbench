@@ -12,6 +12,7 @@ import {
   type DailySection,
 } from "../data/dailyData";
 import { EMPTY_CMS_SNAPSHOT, toRenderableHtml, type CmsSnapshot } from "./cmsCatalog";
+import { ArgiTryBanner } from "./CmsRichBlock";
 import { fetchCmsContentByRoute, type PublicCmsItem } from "./workbenchBridge";
 
 /* ============================================================
@@ -95,14 +96,14 @@ export function DailyEntryPage({
   React.useEffect(() => {
     let alive = true;
     setCmsOverride(null);
-    if (!cmsMeta?.cms_edited) return;
+    if (!route) return;
     fetchCmsContentByRoute(route).then((res) => {
       if (alive && res) setCmsOverride(res);
     });
     return () => {
       alive = false;
     };
-  }, [route, cmsMeta?.cms_edited]);
+  }, [route, cmsMeta?.updated_at]);
 
   React.useEffect(() => {
     if (!copied) return;
@@ -210,6 +211,8 @@ export function DailyEntryPage({
               {copied ? "已复制链接" : "分享"}
             </button>
           </div>
+
+          <ArgiTryBanner module="community" title={cmsOverride?.title || cmsMeta?.title || a.title} />
         </article>
 
         {related.length > 0 ? (

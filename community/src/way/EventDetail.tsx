@@ -19,6 +19,7 @@ import { eventKitOf, feeText, type EventKit, type EventReplay } from "../data/ev
 import { providerLabel } from "../data/dataNature";
 import { Crumb, Related, type Nav } from "./WayBits";
 import { MODULE_MENU, normalize, statusOf } from "./wayLang";
+import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
 
 /* =============================================================
    活动详情（v8.29）
@@ -360,7 +361,12 @@ export function EventDetail({
   const item = config.item;
   const [signupOpen, setSignupOpen] = React.useState(false);
   const [fav, setFav] = React.useState(() => readFav().includes(config.route));
+  const cmsOverride = useCmsByRoute(config.route, Boolean(item));
   if (!item) return null;
+
+  const customCover =
+    cmsOverride?.cover_url ||
+    (item.cover && (item.cover.startsWith("/img/") || item.cover.startsWith("/api/cms-media/")) ? item.cover : "");
 
   const kit = kitOf(item, config.route);
   const st = evStatus(kit);
@@ -525,27 +531,34 @@ export function EventDetail({
         ) : (
           <>
             <figure className="ev-hero">
-              <img src="/img/event.jpg" alt="" />
+              <img src={customCover || "/img/event.jpg"} alt="" />
             </figure>
             {keysRow}
             <section className="ev-sec">
               <h2>活动内容</h2>
-              {kit.content.map((p, i) => (
-                <p key={i} className={i === 0 ? "ev-lead" : undefined}>
-                  {p}
-                </p>
-              ))}
-              {kit.points?.length ? (
-                <ul className="ev-points">
-                  {kit.points.map((p) => (
-                    <li key={p}>
-                      <Check size={14} />
+              {cmsOverride?.body ? (
+                <CmsRichBody html={cmsOverride.body} bodyFormat={cmsOverride.body_format} />
+              ) : (
+                <>
+                  {kit.content.map((p, i) => (
+                    <p key={i} className={i === 0 ? "ev-lead" : undefined}>
                       {p}
-                    </li>
+                    </p>
                   ))}
-                </ul>
-              ) : null}
-              {kit.afterword ? <p className="ev-after">{kit.afterword}</p> : null}
+                  {kit.points?.length ? (
+                    <ul className="ev-points">
+                      {kit.points.map((p) => (
+                        <li key={p}>
+                          <Check size={14} />
+                          {p}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {kit.afterword ? <p className="ev-after">{kit.afterword}</p> : null}
+                </>
+              )}
+              <ArgiTryBanner module="community" title={normalize(item.title)} />
             </section>
           </>
         )}

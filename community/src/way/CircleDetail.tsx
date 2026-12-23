@@ -25,6 +25,7 @@ import {
 import { previousPath } from "../data/navTrail";
 import { Crumb, Related, type Nav } from "./WayBits";
 import { normalize } from "./wayLang";
+import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
 
 /* ============================================================
    圈子详情（v8.30 独立模板）
@@ -95,6 +96,7 @@ export function CircleDetail({
   const [dmOpen, setDmOpen] = React.useState(false);
   const [draft, setDraft] = React.useState("");
   const [dmTick, setDmTick] = React.useState(0);
+  const cmsOverride = useCmsByRoute(config.route, Boolean(item));
   if (!item) return null;
 
   const cfg = circleJoinOf(slug);
@@ -221,19 +223,24 @@ export function CircleDetail({
               <b>{hostLabel}</b> · {cfg.hostNote}
             </p>
           ) : null}
-          {body.secs.map((s, i) => (
-            <div key={i} className="cir-para">
-              <h3>{s.h}</h3>
-              {s.p ? <p>{s.p}</p> : null}
-              {s.list?.length ? (
-                <ul>
-                  {s.list.map((li, j) => (
-                    <li key={j}>{li}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          ))}
+          {cmsOverride?.body ? (
+            <CmsRichBody html={cmsOverride.body} bodyFormat={cmsOverride.body_format} />
+          ) : (
+            body.secs.map((s, i) => (
+              <div key={i} className="cir-para">
+                <h3>{s.h}</h3>
+                {s.p ? <p>{s.p}</p> : null}
+                {s.list?.length ? (
+                  <ul>
+                    {s.list.map((li, j) => (
+                      <li key={j}>{li}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ))
+          )}
+          <ArgiTryBanner module="community" title={normalize(item.title)} />
         </section>
 
         <section className="cir-sec">

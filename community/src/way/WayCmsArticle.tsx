@@ -5,6 +5,7 @@ import { Crumb, ItemCard, type Nav } from "./WayBits";
 import { MODULE_HREF, MODULE_LABEL, MODULE_MENU } from "./wayLang";
 import { readFav, toggleFav } from "./WayDetail";
 import { cmsItemToCatalogItem, toRenderableHtml, type CmsSnapshot } from "./cmsCatalog";
+import { ArgiTryBanner } from "./CmsRichBlock";
 import { fetchCmsContentById, type PublicCmsItem } from "./workbenchBridge";
 
 export function WayCmsArticle({
@@ -210,6 +211,8 @@ export function WayCmsArticle({
               </a>
             </div>
           ) : null}
+
+          <ArgiTryBanner module={mod} title={article.title} />
         </article>
 
         {related.length > 0 ? (

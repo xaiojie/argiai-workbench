@@ -34,6 +34,7 @@ import { MODULE_LABEL, MODULE_MENU, normalize, statusOf } from "./wayLang";
 import { bodyImage, heroImage, TINT_BY_TMPL } from "./wayImages";
 import { TypeIcon } from "./TypeIcon";
 import { toRenderableHtml } from "./cmsCatalog";
+import { ArgiTryBanner } from "./CmsRichBlock";
 import { fetchCmsContentByRoute, getAuthToken, toggleBackendBookmark, type PublicCmsItem } from "./workbenchBridge";
 
 /* ---------- 事实拆分：目录 facts + 补充层（PRD 契约新增字段）合并 ---------- */
@@ -1653,7 +1654,7 @@ export function WayDetail({
   React.useEffect(() => {
     let alive = true;
     setCmsOverride(null);
-    if (!cmsEdited || !config.route) return;
+    if (!config.route) return;
     fetchCmsContentByRoute(config.route).then((res) => {
       if (alive && res) setCmsOverride(res);
     });
@@ -2068,7 +2069,14 @@ export function WayDetail({
         {tmpl === "work" ? (
           <div
             className="way-work-cover"
-            style={{ backgroundImage: `url(${heroImage("work")})` }}
+            style={{
+              backgroundImage: `url(${
+                cmsOverride?.cover_url ||
+                (item.cover && (item.cover.startsWith("/img/") || item.cover.startsWith("/api/cms-media/"))
+                  ? item.cover
+                  : heroImage("work"))
+              })`,
+            }}
           >
             <div className="way-work-cover-in">
               <div className="way-work-cover-kind">{normalize(item.type)}</div>
@@ -2121,6 +2129,8 @@ export function WayDetail({
           }
         />
         )}
+
+        <ArgiTryBanner module={config.module} title={cmsOverride?.title || normalize(item.title)} />
 
         {/* 模板原生区块：文章之后、行动卡之前。
             v8.37（2026-11-15 用户复核）：课程/训练营详情撤「学过的人怎么说」（合成学员引言与

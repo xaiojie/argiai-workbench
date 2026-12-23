@@ -4,6 +4,7 @@ import { Crumb, type Nav } from "./WayBits";
 import type { V2CatalogItem } from "../data/v2PageCatalog";
 import { providerLabel } from "../data/dataNature";
 import { normalize } from "./wayLang";
+import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
 
 /* =============================================================
    比赛详情（v8.34）：以主办方海报为主体，标题、标签、时间和报名入口
@@ -45,13 +46,20 @@ export function ContestDetail({
   allItems: V2CatalogItem[];
 }) {
   const item = config.item;
+  const cmsOverride = useCmsByRoute(config.route, Boolean(item));
   if (!item) return null;
 
   const cat = item.tags?.[0] ?? "综合挑战";
-  const poster = POSTERS[config.route] ?? {
+  const fallbackPoster = POSTERS[config.route] ?? {
     img: "/img/event.jpg",
-    cap: FALLBACK_CAP[cat] ?? "主办方海报待上传",
+    cap: FALLBACK_CAP[cat] ?? "赛事主视觉海报",
   };
+  const coverImg =
+    cmsOverride?.cover_url ||
+    (item.cover && (item.cover.startsWith("/img/") || item.cover.startsWith("/api/cms-media/"))
+      ? item.cover
+      : fallbackPoster.img);
+  const poster = { img: coverImg, cap: fallbackPoster.cap };
   const time = factOf(item, "时间");
   const signup = factOf(item, "报名");
   const official = factOf(item, "官网");
@@ -119,8 +127,16 @@ export function ContestDetail({
         </figure>
 
         <p className="article-lede" style={{ marginTop: 14 }}>
-          {item.summary}
+          {cmsOverride?.summary || item.summary}
         </p>
+
+        {cmsOverride?.body ? (
+          <div style={{ marginTop: 18 }}>
+            <CmsRichBody html={cmsOverride.body} bodyFormat={cmsOverride.body_format} />
+          </div>
+        ) : null}
+
+        <ArgiTryBanner module="learning" title={normalize(item.title)} />
 
         {/* 报名与资料：一场比赛建立一份资料；作品关联内容创作，不重复上传 */}
         <div className="way-action-card" style={{ marginTop: 22 }}>
