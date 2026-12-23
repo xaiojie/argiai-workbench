@@ -152,7 +152,7 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
     setSaving(true);
     try {
       if (editing) {
-        await api.updateImConnector(editing.id, {
+        const res = await api.updateImConnector(editing.id, {
           mode: formMode,
           name: formName.trim(),
           description: formDesc.trim(),
@@ -161,9 +161,12 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
           kb_scope: formKbScope,
           sync_to_session: formSyncSession,
         });
+        if (res.item) {
+          setConnectors((prev) => prev.map((x) => (x.id === res.item.id ? res.item : x)));
+        }
         onNotice(`已更新 IM 渠道「${formName.trim()}」`);
       } else {
-        await api.createImConnector({
+        const res = await api.createImConnector({
           provider: formProvider,
           mode: formMode,
           scope: formScope,
@@ -175,6 +178,9 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
           sync_to_session: formSyncSession,
           enabled: true,
         });
+        if (res.item) {
+          setConnectors((prev) => [res.item, ...prev.filter((x) => x.id !== res.item.id)]);
+        }
         onNotice(`已创建 IM 渠道「${formName.trim()}」，可复制回调地址或点击「模拟入站对话」立刻验收`);
       }
       setModalOpen(false);
