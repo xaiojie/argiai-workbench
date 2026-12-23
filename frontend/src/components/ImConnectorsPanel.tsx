@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { MarkdownContent } from './MarkdownContent';
+import { ImProviderIcon } from './ImProviderIcon';
 
 interface ImConnectorsPanelProps {
   bots: any[];
@@ -336,11 +337,8 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: p.color || '#7C3AED' }}
-                      />
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ImProviderIcon provider={p.id} size={20} withBadge />
                       <span className="text-xs font-semibold text-ink truncate">{p.name}</span>
                     </div>
                     <Plus className="w-3.5 h-3.5 text-brand shrink-0" />
@@ -410,10 +408,7 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: c.provider_color || '#7C3AED' }}
-                        />
+                        <ImProviderIcon provider={c.provider} size={18} withBadge />
                         <span className="text-sm font-semibold text-ink">{c.name}</span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-panel border border-line text-ink font-medium">
                           {c.provider_name}
@@ -573,11 +568,8 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
             className="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-surface border border-line rounded-3xl p-5 md:p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-line">
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-3 h-3 rounded-full shrink-0"
-                  style={{ backgroundColor: currentProviderSpec.color || '#7C3AED' }}
-                />
+              <div className="flex items-center gap-2.5">
+                <ImProviderIcon provider={currentProviderSpec.id} size={20} withBadge />
                 <h3 className="text-sm font-semibold text-ink">
                   {editing ? `编辑渠道：${editing.name}` : `新增外部 IM 渠道 · ${currentProviderSpec.name}`}
                 </h3>

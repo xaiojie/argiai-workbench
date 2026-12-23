@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
 import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader, ToggleSwitch } from './UiKit';
+import { ImProviderIcon } from './ImProviderIcon';
 
 const CRON_PRESETS = [
   { label: '工作日早 9:00', expr: '0 9 * * 1-5' },
@@ -293,8 +294,8 @@ export const ImOpsSection: React.FC<{
                           checked ? 'bg-brand-soft/40 border-brand/35 text-ink' : 'bg-panel border-line text-muted'
                         } ${canWrite ? 'cursor-pointer' : 'opacity-60'}`}
                       >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: p.color || '#7C3AED' }} />
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <ImProviderIcon provider={p.id} size={18} withBadge />
                           <span className="font-medium truncate">{p.name}</span>
                         </span>
                         <input
@@ -332,7 +333,7 @@ export const ImOpsSection: React.FC<{
                   <div key={c.id} className="p-3.5 rounded-2xl bg-panel border border-line flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: c.provider_color || '#7C3AED' }} />
+                        <ImProviderIcon provider={c.provider} size={18} withBadge />
                         <span className="text-xs font-bold text-ink">{c.name}</span>
                         <Badge tone="default">{c.provider_name}</Badge>
                         <Badge tone={c.bidirectional ? 'brand' : 'default'}>{c.bidirectional ? '双向对话' : '群推送'}</Badge>
