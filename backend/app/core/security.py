@@ -150,6 +150,8 @@ class AuthService:
         user_id: str = "",
         tenant_id: str = DEFAULT_TENANT_ID,
         role_id: str = "super_admin",
+        audience: str = "all",
+        scopes: list[str] | None = None,
     ) -> tuple[str, int]:
         now = int(time.time())
         ttl_s = max(1, int(ttl_hours)) * 3600 if ttl_hours is not None else self.ttl_s
@@ -159,6 +161,8 @@ class AuthService:
             "uid": user_id or f"U-{subject}",
             "tid": tenant_id or DEFAULT_TENANT_ID,
             "role": role_id or "member",
+            "aud": audience or "all",
+            "scp": list(scopes) if scopes is not None else ["community", "im", "workbench"],
             "iat": now,
             "exp": exp,
             "jti": uuid.uuid4().hex[:16],
@@ -418,6 +422,24 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
                 {"code": "AUTH_REQUIRED", "message": "需要登录后才能访问该接口", "detail": {"path": path}},
                 status_code=401,
             )
+        # 应用级 audience/scope 边界隔离：纯社区受限 Token 不允许直调执行引擎或管理后台接口
+        aud = str((claims or {}).get("aud") or "all").strip().lower()
+        if aud == "community":
+            restricted_exec = (
+                path.startswith("/api/hermes/")
+                or path.startswith("/api/admin/")
+                or (path.startswith("/api/tasks") and request.method in ("POST", "PUT", "PATCH", "DELETE"))
+            )
+            if restricted_exec:
+                return JSONResponse(
+                    {
+                        "code": "TOKEN_AUDIENCE_FORBIDDEN",
+                        "message": "当前社区受限令牌无权直接调用执行引擎或管理接口，请通过工作台或交换令牌访问",
+                        "detail": {"aud": aud, "path": path},
+                    },
+                    status_code=403,
+                )
+        request.state.token_claims = claims or {}
         request.state.principal = principal
         request.state.subject = principal.username
         request.state.tenant_id = principal.tenant_id

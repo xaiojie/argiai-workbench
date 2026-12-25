@@ -293,8 +293,21 @@ export function MessagesPage({
         </div>
 
         <p className="way-brandmark" style={{ marginTop: 8, marginBottom: 4 }}>Argi · 消息中心</p>
-        <h1 className="msg-title">让对话继续发生</h1>
-        <p className="msg-sub">你关心的人和事，有了回应，就从这里继续。</p>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <div>
+            <h1 className="msg-title">让对话继续发生</h1>
+            <p className="msg-sub">你关心的人和事，有了回应，就从这里继续。</p>
+          </div>
+          <a
+            className="way-btn way-btn-primary"
+            href="/im/"
+            style={{ color: "#fff", textDecoration: "none" }}
+            title="在 Argi IM 独立端与同事、好友和数字员工协作"
+          >
+            打开 Argi IM 独立端
+            <ArrowUpRight size={14} />
+          </a>
+        </div>
 
         <div className="msg-grid">
           <aside className="msg-list">
@@ -424,12 +437,21 @@ export function MessagesPage({
                 <header className="msg-thread-head">
                   <div>
                     <b>#{currentImChannel?.name || "协作频道"}</b>
-                    <span>Argi 多机器人协作群 · 支持 @ 唤醒专家机器人</span>
+                    <span>Argi IM · 支持 @ 唤醒数字员工并「转为工作」</span>
                   </div>
-                  <a className="way-btn way-btn-primary" href={workbenchUrl({ tab: "im", channel: sel.slug })} style={{ color: "#fff", textDecoration: "none" }}>
-                    在工作台打开
-                    <ArrowUpRight size={14} />
-                  </a>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <a
+                      className="way-btn way-btn-primary"
+                      href={`/im/?channel=${encodeURIComponent(sel.slug)}`}
+                      style={{ color: "#fff", textDecoration: "none" }}
+                    >
+                      在 Argi IM 打开
+                      <ArrowUpRight size={14} />
+                    </a>
+                    <a className="way-btn way-btn-ghost" href={workbenchUrl({ tab: "im", channel: sel.slug })} style={{ textDecoration: "none" }}>
+                      去工作台
+                    </a>
+                  </div>
                 </header>
                 <div
                   className="msg-body"
@@ -537,9 +559,21 @@ export function MessagesPage({
                     <b>{sel.kind === "group" ? currentCfg?.imGroup : `与 ${providerLabel(normalize(currentCircle.provider), currentCircle)}`}</b>
                     <span>{sel.kind === "group" ? "Argi IM · 圈子群" : "站内私信"}</span>
                   </div>
-                  <button type="button" className="way-btn way-btn-ghost" onClick={() => onNavigate(currentCircle.route)}>
-                    打开圈子
-                  </button>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {sel.kind === "group" ? (
+                      <a
+                        className="way-btn way-btn-primary"
+                        href={`/im/?source_type=circle&source_id=${encodeURIComponent(sel.slug)}&title=${encodeURIComponent(currentCfg?.imGroup || normalize(currentCircle.title))}`}
+                        style={{ color: "#fff", textDecoration: "none" }}
+                      >
+                        在 Argi IM 打开圈子群
+                        <ArrowUpRight size={14} />
+                      </a>
+                    ) : null}
+                    <button type="button" className="way-btn way-btn-ghost" onClick={() => onNavigate(currentCircle.route)}>
+                      打开圈子
+                    </button>
+                  </div>
                 </header>
 
                 {sel.kind === "group" ? (

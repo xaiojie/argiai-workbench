@@ -58,8 +58,8 @@ interface SidebarProps {
 
 const NAV_ITEMS: Array<{ id: Exclude<NavTab, 'profile'>; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'chat', label: '我的助理', icon: MessageSquare },
-  { id: 'im', label: '群聊协作', icon: MessagesSquare },
-  { id: 'tasks', label: '任务中心', icon: CheckSquare },
+  { id: 'im', label: 'Argi IM 协作', icon: MessagesSquare },
+  { id: 'tasks', label: '任务', icon: CheckSquare },
   { id: 'brain', label: '第二大脑', icon: Brain },
   { id: 'apps', label: '企业应用', icon: Briefcase },
   { id: 'settings', label: '能力与配置', icon: Settings },
@@ -217,6 +217,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         修改登录密码
       </button>
       <a
+        href="/im/"
+        className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-subtle transition"
+      >
+        <span className="flex items-center gap-2">
+          <MessagesSquare className="w-3.5 h-3.5 text-brand" />
+          打开 Argi IM 独立端
+        </span>
+        <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+      </a>
+      <a
         href="/"
         className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-subtle transition"
       >
@@ -315,6 +325,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           );
         })}
+        <a
+          href="/im/"
+          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm text-muted hover:text-brand hover:bg-brand-soft/50 border border-transparent transition cursor-pointer"
+          title="打开 Argi IM 独立端（企业单聊 · 群聊 · 数字员工协作）"
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <MessagesSquare className="w-4 h-4 shrink-0 text-brand" />
+            <span className="truncate">Argi IM 独立端</span>
+          </span>
+          <ArrowUpRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+        </a>
         <a
           href="/"
           className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm text-muted hover:text-brand hover:bg-brand-soft/50 border border-transparent transition cursor-pointer"
@@ -512,6 +533,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           );
         })}
+        <a
+          href="/im/"
+          title="打开 Argi IM 独立端"
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-brand hover:bg-brand-soft/50 transition cursor-pointer"
+        >
+          <MessagesSquare className="w-4 h-4" />
+        </a>
         <a
           href="/"
           title="返回阿吉社区首页"

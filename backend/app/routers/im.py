@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.core.container import Container
 from app.core.errors import err
+from app.core.im_moderation import assert_user_can_speak_im, moderate_im_content
 from app.core.im_connectors import (
     DEFAULT_ALLOWED_PROVIDERS,
     PROVIDER_BY_ID,
@@ -25,25 +26,33 @@ from app.core.im_connectors import (
     serialize_connector,
 )
 from app.core.rbac import Principal
+from app.core.runtime import RunRequest
 from app.core.scheduler import validate_cron
 from app.routers.deps import get_client_ip, get_container, get_principal, require_feature, require_perm, resolve_admin_scope_tenant
 from app.store.sqlite_store import utcnow
 
-router = APIRouter(prefix="/api/im", tags=["二期 · IM 多机器人协作与定时推送"])
+router = APIRouter(prefix="/api/im", tags=["二期 · Argi IM 数字员工协作与定时推送"])
 notifications_router = APIRouter(prefix="/api/notifications", tags=["二期 · 统一消息中心"])
 
 _MENTION_RE = re.compile(r"@([a-zA-Z0-9_-]{2,32})")
+_PLAN_BOT_QUOTA = {"free": 2, "starter": 2, "pro": 5, "enterprise": 20}
 
 
 class BotBody(BaseModel):
     handle: str = Field(..., min_length=2, max_length=32)
     name: str = Field(..., min_length=1, max_length=64)
     avatar_color: str = "#7C3AED"
-    role_title: str = "协作机器人"
+    role_title: str = "数字员工"
     model_key: str = ""
     system_prompt: str = ""
     skills: list[str] = Field(default_factory=list)
     enabled: bool = True
+    scope: str = "personal"  # personal | tenant
+    visibility: str = "tenant"  # private | tenant | public
+    allow_friend_request: bool = False
+    stranger_daily_free_turns: int = 5
+    kb_space_ids: list[str] = Field(default_factory=list)
+    capabilities: dict[str, Any] = Field(default_factory=dict)
 
 
 class UpdateBotBody(BaseModel):
@@ -55,6 +64,13 @@ class UpdateBotBody(BaseModel):
     system_prompt: str | None = None
     skills: list[str] | None = None
     enabled: bool | None = None
+    scope: str | None = None
+    visibility: str | None = None
+    allow_friend_request: bool | None = None
+    stranger_daily_free_turns: int | None = None
+    kb_space_ids: list[str] | None = None
+    capabilities: dict[str, Any] | None = None
+    status: str | None = None
 
 
 class ChannelBody(BaseModel):
@@ -62,17 +78,24 @@ class ChannelBody(BaseModel):
     description: str = ""
     kind: str = "group"
     bot_ids: list[str] = Field(default_factory=list)
+    member_ids: list[str] = Field(default_factory=list)
+    announcement: str = ""
+    external_notice: dict[str, Any] = Field(default_factory=dict)
     pinned: bool = False
 
 
 class SendImMessageBody(BaseModel):
     content: str = Field(..., min_length=1, max_length=8000)
     invoke_bots: bool = True
+    reply_to_msg_id: str = ""
+    msg_type: str = "text"
+    meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class PromoteImTaskBody(BaseModel):
     title: str | None = None
     description: str | None = None
+    assignee_bot_handle: str = "argi"
     run_immediately: bool = False
 
 
@@ -149,7 +172,20 @@ class BroadcastNotificationBody(BaseModel):
     tenant_id: str | None = None
 
 
-# -------------------- 1. AI 机器人管理 --------------------
+# -------------------- 1. 数字员工管理（支持个人 5 段式自助创建 + 套餐配额与每日防刷限频） --------------------
+def _resolve_user_bot_quota(ctn: Container, tenant_id: str) -> dict[str, int]:
+    tenant = ctn.store.get_tenant(tenant_id) or {}
+    tier = str(tenant.get("plan_tier") or tenant.get("plan") or "enterprise").strip().lower()
+    raw_max = tenant.get("max_bots_per_user")
+    max_per_user = int(raw_max) if (raw_max is not None and int(raw_max) > 0) else _PLAN_BOT_QUOTA.get(tier, 5)
+    daily_user = int(tenant.get("daily_bot_create_limit") or 3)
+    return {
+        "max_bots_per_user": max_per_user,
+        "daily_user_limit": daily_user,
+        "daily_tenant_limit": 20,
+    }
+
+
 @router.get("/bots")
 def list_bots(
     request: Request,
@@ -157,30 +193,91 @@ def list_bots(
     principal: Principal = Depends(get_principal),
     ctn: Container = Depends(get_container),
 ):
-    tid = resolve_admin_scope_tenant(request, principal, tenant_id) if principal.can_access_admin() else principal.tenant_id
-    items = ctn.store.list_im_bots(tenant_id=tid)
-    return {"items": items, "total": len(items)}
+    is_admin = principal.can_access_admin()
+    tid = resolve_admin_scope_tenant(request, principal, tenant_id) if is_admin else principal.tenant_id
+    items = ctn.store.list_im_bots(
+        tenant_id=tid,
+        viewer_user_id=principal.user_id,
+        include_all_personal=bool(is_admin and tenant_id is not None),
+    )
+    q_info = _resolve_user_bot_quota(ctn, principal.tenant_id)
+    owned_cnt = ctn.store.count_user_personal_bots(principal.user_id)
+    today_cnt = ctn.store.count_bots_created_today(tenant_id=principal.tenant_id, owner_user_id=principal.user_id)
+    return {
+        "items": items,
+        "total": len(items),
+        "quota": {
+            **q_info,
+            "owned_personal_count": owned_cnt,
+            "created_today_count": today_cnt,
+        },
+    }
 
 
 @router.post("/bots")
 def create_bot(
     body: BotBody,
     request: Request,
-    principal: Principal = Depends(require_perm("capability.manage", "tenant.settings", "tenant.manage")),
+    principal: Principal = Depends(get_principal),
     ctn: Container = Depends(get_container),
 ):
+    is_admin = principal.has_any_perm("capability.manage", "tenant.settings", "tenant.manage")
+    req_scope = (body.scope or ("tenant" if is_admin else "personal")).strip().lower()
+    if req_scope not in ("personal", "tenant"):
+        req_scope = "personal"
+
+    if req_scope == "tenant" and not is_admin:
+        raise err("AUTH_FORBIDDEN", "仅管理员可创建企业级共享数字员工，普通成员请选择创建个人数字员工")
+    if req_scope == "personal" and not principal.has_any_perm("session.write", "capability.manage", "tenant.settings"):
+        raise err("AUTH_FORBIDDEN", "只读角色无法创建数字员工")
+
+    # R-05 & R-06: 实名/防刷限频/套餐配额校验（普通成员强制校验；超管在管理台建租户级数字员工不受个人限额阻塞）
+    if req_scope == "personal" or not is_admin:
+        assert_user_can_speak_im(ctn, principal, None)
+        q_info = _resolve_user_bot_quota(ctn, principal.tenant_id)
+        owned_cnt = ctn.store.count_user_personal_bots(principal.user_id)
+        if owned_cnt >= q_info["max_bots_per_user"]:
+            raise err(
+                "QUOTA_EXCEEDED",
+                f"个人数字员工数量已达当前套餐上限（{owned_cnt}/{q_info['max_bots_per_user']}），请停用/删除闲置数字员工或升级套餐",
+            )
+        today_user = ctn.store.count_bots_created_today(tenant_id=principal.tenant_id, owner_user_id=principal.user_id)
+        if today_user >= q_info["daily_user_limit"]:
+            raise err("RATE_LIMITED", f"今日创建数字员工已达上限（{q_info['daily_user_limit']} 个/日），请明日再试")
+        today_tenant = ctn.store.count_bots_created_today(tenant_id=principal.tenant_id)
+        if today_tenant >= q_info["daily_tenant_limit"]:
+            raise err("RATE_LIMITED", f"当前企业今日数字员工创建已达防刷上限（{q_info['daily_tenant_limit']} 个/日）")
+
+    vis = (body.visibility or ("tenant" if req_scope == "tenant" else "private")).strip().lower()
+    if vis not in ("private", "tenant", "public"):
+        vis = "private"
+
     bot = ctn.store.create_im_bot(
         tenant_id=principal.tenant_id,
         handle=body.handle,
         name=body.name,
         avatar_color=body.avatar_color,
-        role_title=body.role_title,
+        role_title=body.role_title or "数字员工",
         model_key=body.model_key,
         system_prompt=body.system_prompt,
         skills=body.skills,
         enabled=body.enabled,
+        owner_user_id=principal.user_id if req_scope == "personal" else "",
+        scope=req_scope,
+        visibility=vis,
+        allow_friend_request=bool(body.allow_friend_request),
+        stranger_daily_free_turns=max(0, int(body.stranger_daily_free_turns)),
+        kb_space_ids=body.kb_space_ids,
+        capabilities=body.capabilities,
     )
-    ctn.record_audit(principal, action="im.bot.create", target_type="im_bot", target_id=bot["id"], summary=f"创建群聊机器人 @{bot['handle']}（{bot['name']}）", ip=get_client_ip(request))
+    ctn.record_audit(
+        principal,
+        action="im.bot.create",
+        target_type="im_bot",
+        target_id=bot["id"],
+        summary=f"创建{req_scope}数字员工 @{bot['handle']}（{bot['name']}）",
+        ip=get_client_ip(request),
+    )
     return {"item": bot}
 
 
@@ -189,13 +286,21 @@ def update_bot(
     bid: str,
     body: UpdateBotBody,
     request: Request,
-    principal: Principal = Depends(require_perm("capability.manage", "tenant.settings", "tenant.manage")),
+    principal: Principal = Depends(get_principal),
     ctn: Container = Depends(get_container),
 ):
+    existing = ctn.store.get_im_bot(bid)
+    if not existing:
+        raise err("NOT_FOUND", "数字员工不存在")
+    is_admin = principal.has_any_perm("capability.manage", "tenant.settings", "tenant.manage")
+    is_owner = existing.get("owner_user_id") == principal.user_id
+    if not principal.is_super_admin:
+        if existing["tenant_id"] != principal.tenant_id:
+            raise err("AUTH_FORBIDDEN", "无权跨租户修改数字员工")
+        if not (is_owner or is_admin):
+            raise err("AUTH_FORBIDDEN", "仅数字员工归属人或管理员可修改配置")
     bot = ctn.store.update_im_bot(bid, {k: v for k, v in body.model_dump().items() if v is not None})
-    if not bot:
-        raise err("NOT_FOUND", "机器人不存在")
-    ctn.record_audit(principal, action="im.bot.update", target_type="im_bot", target_id=bid, summary=f"更新群聊机器人 @{bot['handle']}", ip=get_client_ip(request))
+    ctn.record_audit(principal, action="im.bot.update", target_type="im_bot", target_id=bid, summary=f"更新数字员工 @{bot['handle']}", ip=get_client_ip(request))
     return {"item": bot}
 
 
@@ -203,37 +308,112 @@ def update_bot(
 def delete_bot(
     bid: str,
     request: Request,
-    principal: Principal = Depends(require_perm("capability.manage", "tenant.settings", "tenant.manage")),
+    principal: Principal = Depends(get_principal),
     ctn: Container = Depends(get_container),
 ):
+    existing = ctn.store.get_im_bot(bid)
+    if not existing:
+        raise err("NOT_FOUND", "数字员工不存在")
+    is_admin = principal.has_any_perm("capability.manage", "tenant.settings", "tenant.manage")
+    is_owner = existing.get("owner_user_id") == principal.user_id
+    if not principal.is_super_admin:
+        if existing["tenant_id"] != principal.tenant_id:
+            raise err("AUTH_FORBIDDEN", "无权删除其他租户数字员工")
+        if not (is_owner or is_admin):
+            raise err("AUTH_FORBIDDEN", "仅数字员工归属人或管理员可删除")
     ok = ctn.store.delete_im_bot(bid)
     if not ok:
-        raise err("CONFIG_INVALID", "内置系统机器人不可删除，或目标不存在")
-    ctn.record_audit(principal, action="im.bot.delete", target_type="im_bot", target_id=bid, summary=f"删除群聊机器人 {bid}", ip=get_client_ip(request))
+        raise err("CONFIG_INVALID", "内置系统数字员工不可删除，或目标不存在")
+    ctn.record_audit(principal, action="im.bot.delete", target_type="im_bot", target_id=bid, summary=f"删除数字员工 {bid}", ip=get_client_ip(request))
     return {"id": bid, "deleted": True}
 
 
-# -------------------- 2. 群聊频道管理 --------------------
+# -------------------- 2. 群聊与私聊频道管理 --------------------
+def _assert_channel_access(ctn: Container, principal: Principal, ch: dict[str, Any]) -> None:
+    """校验会话访问边界：私聊（dm/bot_dm）严格限定仅本人参与可见，不泄露他人未授权私聊。"""
+    kind = ch.get("kind") or "group"
+    if kind in ("dm", "bot_dm"):
+        if ctn.store.is_channel_member(ch["id"], principal.user_id, principal.username):
+            return
+        raise err("AUTH_FORBIDDEN", "无权查看他人的私聊会话")
+    if principal.is_super_admin:
+        return
+    if ch["tenant_id"] == principal.tenant_id:
+        return
+    if ctn.store.is_channel_member(ch["id"], principal.user_id, principal.username):
+        return
+    raise err("AUTH_FORBIDDEN", "无权访问其他租户群聊")
+
+
+def _enrich_channel_for_user(ctn: Container, ch: dict[str, Any], user_id: str) -> dict[str, Any]:
+    out = dict(ch)
+    mem = ctn.store.get_channel_member(ch["id"], "user", user_id)
+    out["unread_count"] = ctn.store.unread_count_for_channel(ch["id"], user_id)
+    out["muted"] = bool((mem or {}).get("muted"))
+    members = ctn.store.list_channel_members(ch["id"])
+    out["member_count"] = len(members)
+    # 若为 1v1 真人私聊，展示对端昵称与 Argi ID
+    if ch.get("kind") == "dm":
+        other = next((m for m in members if m["member_type"] == "user" and m["member_id"] != user_id), None)
+        if other:
+            u = ctn.store.get_user(other["member_id"])
+            if u:
+                out["peer_user"] = {
+                    "id": u["id"],
+                    "argi_id": u.get("argi_id") or "",
+                    "display_name": u["display_name"],
+                    "avatar_color": u.get("avatar_color") or "#7C3AED",
+                    "avatar_url": u.get("avatar_url") or "",
+                    "same_tenant": u["tenant_id"] == ch["tenant_id"],
+                }
+                out["display_name"] = u["display_name"]
+    elif ch.get("kind") == "bot_dm":
+        bm = next((m for m in members if m["member_type"] == "bot"), None)
+        if bm:
+            b = ctn.store.get_im_bot(bm["member_id"])
+            if b:
+                out["peer_bot"] = {
+                    "id": b["id"],
+                    "handle": b["handle"],
+                    "name": b["name"],
+                    "role_title": b.get("role_title") or "数字员工",
+                    "avatar_color": b.get("avatar_color") or "#7C3AED",
+                }
+                out["display_name"] = b["name"]
+    return out
+
+
 @router.get("/channels")
 def list_channels(
     request: Request,
     tenant_id: str | None = None,
+    admin_view: bool = False,
     principal: Principal = Depends(require_feature("im_group_chat")),
     ctn: Container = Depends(get_container),
 ):
-    tid = resolve_admin_scope_tenant(request, principal, tenant_id) if (tenant_id and principal.can_access_admin()) else principal.tenant_id
-    items = ctn.store.list_im_channels(tenant_id=tid)
-    # 若新租户尚无群聊，自动创建一个默认协作群
+    # 管理后台视角只看群聊，不越权暴露用户私聊
+    if admin_view and principal.can_access_admin():
+        tid = resolve_admin_scope_tenant(request, principal, tenant_id)
+        items = [c for c in ctn.store.list_im_channels(tenant_id=tid) if c.get("kind") == "group"]
+        return {"items": items, "total": len(items)}
+
+    tid = principal.tenant_id
+    items = ctn.store.list_visible_im_channels(tenant_id=tid, user_id=principal.user_id, username=principal.username)
     if not items and tid:
         created = ctn.store.create_im_channel(
             tenant_id=tid,
-            name="租户多机器人协作群",
-            description="支持 @argi / @analyst / @coder / @writer 多机器人并行协作与一键转任务",
+            name="全员数字员工协作群",
+            description="支持 @argi / @analyst / @coder / @writer 多数字员工并行协作与一键转为工作",
             created_by=principal.username,
+            owner_user_id=principal.user_id,
             pinned=True,
         )
+        ctn.store.upsert_channel_member(created["id"], "user", principal.user_id, role="owner")
+        for bid in created.get("bot_ids") or []:
+            ctn.store.upsert_channel_member(created["id"], "bot", bid, role="member", agent_seat="executor")
         items = [created]
-    return {"items": items, "total": len(items)}
+    enriched = [_enrich_channel_for_user(ctn, c, principal.user_id) for c in items]
+    return {"items": enriched, "total": len(enriched)}
 
 
 @router.post("/channels")
@@ -245,16 +425,31 @@ def create_channel(
 ):
     if not principal.has_any_perm("session.write", "tenant.settings", "capability.manage"):
         raise err("AUTH_FORBIDDEN", "只读角色无法新建群聊频道")
+    assert_user_can_speak_im(ctn, principal, None)
+    member_ids = list(dict.fromkeys([principal.user_id, *[str(m).strip() for m in body.member_ids if str(m).strip()]]))
+    bot_ids = [str(b).strip() for b in body.bot_ids if str(b).strip()]
     ch = ctn.store.create_im_channel(
         tenant_id=principal.tenant_id,
         name=body.name,
         description=body.description,
         kind=body.kind,
-        bot_ids=body.bot_ids,
+        bot_ids=bot_ids if bot_ids else None,
+        member_ids=member_ids,
         created_by=principal.username,
+        owner_user_id=principal.user_id,
+        announcement=body.announcement,
+        external_notice=body.external_notice,
         pinned=body.pinned,
     )
-    return {"item": ch}
+    ctn.store.upsert_channel_member(ch["id"], "user", principal.user_id, role="owner")
+    for mid in member_ids:
+        if mid != principal.user_id:
+            u = ctn.store.get_user(mid)
+            if u:
+                ctn.store.upsert_channel_member(ch["id"], "user", u["id"], role="member")
+    for bid in ch.get("bot_ids") or []:
+        ctn.store.upsert_channel_member(ch["id"], "bot", bid, role="member", agent_seat="executor")
+    return {"item": _enrich_channel_for_user(ctn, ch, principal.user_id)}
 
 
 @router.delete("/channels/{cid}")
@@ -269,14 +464,55 @@ def delete_channel(
         raise err("NOT_FOUND", "群聊频道不存在")
     if not principal.is_super_admin and ch["tenant_id"] != principal.tenant_id:
         raise err("AUTH_FORBIDDEN", "无权删除其他租户群聊")
-    if not principal.has_any_perm("session.delete", "tenant.settings", "capability.manage"):
+    is_owner = ch.get("owner_user_id") == principal.user_id or ch.get("created_by") == principal.username
+    if not is_owner and not principal.has_any_perm("session.delete", "tenant.settings", "capability.manage"):
         raise err("AUTH_FORBIDDEN", "当前角色无权删除群聊")
     ctn.store.delete_im_channel(cid)
     ctn.record_audit(principal, action="im.channel.delete", target_type="im_channel", target_id=cid, summary=f"删除群聊频道 {ch['name']}", ip=get_client_ip(request))
     return {"id": cid, "deleted": True}
 
 
-# -------------------- 3. 群聊消息 & 多机器人 @ 并行协作回复 --------------------
+# -------------------- 3. 群聊/单聊消息、合规审核、招呼拦截与四阶段任务卡 --------------------
+def enrich_task_card_message(ctn: Container, msg: dict[str, Any]) -> dict[str, Any]:
+    """实时同步任务主账状态到消息流中的四阶段任务卡（已交办 → 执行中 → 待你确认 → 已交付）。"""
+    tid = str(msg.get("task_id") or "").strip()
+    if not tid:
+        return msg
+    task = ctn.store.get_task(tid)
+    if not task:
+        return msg
+    t_status = str(task.get("status") or "pending")
+    pending_confs = ctn.store.list_confirmations(status="PENDING", tenant_id=task["tenant_id"], limit=50)
+    task_conf = next((c for c in pending_confs if c.get("task_id") == tid), None)
+    if task_conf or t_status == "waiting_approval":
+        stage = "waiting_approval"
+        stage_label = "待你确认"
+    elif t_status == "running":
+        stage = "running"
+        stage_label = "执行中"
+    elif t_status == "done":
+        stage = "delivered"
+        stage_label = "已交付"
+    elif t_status in ("failed", "cancelled"):
+        stage = t_status
+        stage_label = "执行异常" if t_status == "failed" else "已取消"
+    else:
+        stage = "assigned"
+        stage_label = "已交办"
+    out = dict(msg)
+    out["task_card"] = {
+        "task_id": task["id"],
+        "title": task["title"],
+        "status": t_status,
+        "stage": stage,
+        "stage_label": stage_label,
+        "confirmation_id": task_conf["id"] if task_conf else "",
+        "confirmation_title": task_conf["title"] if task_conf else "",
+        "updated_at": task.get("updated_at") or "",
+    }
+    return out
+
+
 @router.get("/channels/{cid}/messages")
 def list_channel_messages(
     cid: str,
@@ -286,12 +522,142 @@ def list_channel_messages(
 ):
     ch = ctn.store.get_im_channel(cid)
     if not ch:
-        raise err("NOT_FOUND", "群聊频道不存在")
-    if not principal.is_super_admin and ch["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权访问其他租户群聊")
+        raise err("NOT_FOUND", "会话不存在")
+    _assert_channel_access(ctn, principal, ch)
     msgs = ctn.store.list_im_messages(cid, limit=limit)
-    bots = ctn.store.list_im_bots(tenant_id=ch["tenant_id"], enabled_only=True)
-    return {"channel": ch, "items": msgs, "bots": bots, "total": len(msgs)}
+    by_id = {m["id"]: m for m in msgs}
+    enriched_msgs = []
+    for m in msgs:
+        em = enrich_task_card_message(ctn, m)
+        if em.get("reply_to_msg_id") and em["reply_to_msg_id"] in by_id:
+            ref = by_id[em["reply_to_msg_id"]]
+            em["reply_preview"] = {
+                "id": ref["id"],
+                "sender_name": ref["sender_name"],
+                "content": ref["content"][:120],
+            }
+        enriched_msgs.append(em)
+    bots = ctn.store.list_im_bots(tenant_id=ch["tenant_id"], enabled_only=True, viewer_user_id=principal.user_id)
+
+    # 若为跨租户未加好友单聊，返回招呼剩余次数提示
+    greeting_info = _inspect_dm_greeting_state(ctn, principal, ch)
+    return {
+        "channel": _enrich_channel_for_user(ctn, ch, principal.user_id),
+        "items": enriched_msgs,
+        "bots": bots,
+        "total": len(enriched_msgs),
+        "greeting": greeting_info,
+    }
+
+
+def _inspect_dm_greeting_state(ctn: Container, principal: Principal, ch: dict[str, Any]) -> dict[str, Any] | None:
+    """检查 1v1 真人单聊是否受 R-03 未加好友 3 条招呼消息限制。"""
+    if ch.get("kind") != "dm":
+        return None
+    members = ctn.store.list_channel_members(ch["id"])
+    other_mem = next((m for m in members if m["member_type"] == "user" and m["member_id"] != principal.user_id), None)
+    if not other_mem:
+        return None
+    peer = ctn.store.get_user(other_mem["member_id"])
+    if not peer:
+        return None
+    if peer["tenant_id"] == principal.tenant_id:
+        return {"restricted": False, "same_tenant": True, "status": "colleague", "remaining": None}
+    frd = ctn.store.get_friendship("user", principal.user_id, "user", peer["id"])
+    if frd and frd["status"] == "accepted":
+        return {"restricted": False, "same_tenant": False, "status": "accepted", "friendship_id": frd["id"], "remaining": None}
+    if frd and frd["status"] == "blocked":
+        return {"restricted": True, "same_tenant": False, "status": "blocked", "friendship_id": frd["id"], "remaining": 0}
+    used = int((frd or {}).get("greeting_count") or 0)
+    return {
+        "restricted": True,
+        "same_tenant": False,
+        "status": (frd or {}).get("status") or "stranger",
+        "friendship_id": (frd or {}).get("id") or "",
+        "peer_user_id": peer["id"],
+        "used": used,
+        "limit": 3,
+        "remaining": max(0, 3 - used),
+    }
+
+
+def _enforce_dm_greeting_before_send(ctn: Container, principal: Principal, ch: dict[str, Any]) -> None:
+    """R-03: 跨企未加好友单聊，第 4 条招呼消息强制拦截，引导申请加好友。"""
+    state = _inspect_dm_greeting_state(ctn, principal, ch)
+    if not state or not state.get("restricted"):
+        return
+    if state.get("status") == "blocked":
+        raise err("AUTH_FORBIDDEN", "对方已将你拉黑或拒绝接收消息")
+    fid = state.get("friendship_id") or ""
+    peer_uid = state.get("peer_user_id") or ""
+    if not fid and peer_uid:
+        created = ctn.store.create_or_update_friendship(
+            requester_type="user",
+            requester_id=principal.user_id,
+            target_type="user",
+            target_id=peer_uid,
+            initiator_user_id=principal.user_id,
+            approver_user_id=peer_uid,
+            status="pending",
+            note="招呼会话自动发起",
+            greeting_count=0,
+        )
+        fid = created["id"]
+    used = int(state.get("used") or 0)
+    if used >= 3:
+        raise err(
+            "GREETING_LIMIT_REACHED",
+            "对方尚未通过好友申请，未加好友最多发送 3 条招呼消息，请等待对方同意后再继续对话",
+            detail={"limit": 3, "used": used, "friendship_id": fid},
+        )
+    if fid:
+        ctn.store.increment_greeting_count(fid)
+
+
+def _resolve_target_bots_for_channel(
+    ctn: Container,
+    *,
+    ch: dict[str, Any],
+    principal: Principal,
+    raw_mentions: list[str],
+    invoke_bots: bool,
+) -> list[dict[str, Any]]:
+    if not invoke_bots:
+        return []
+    # bot_dm：与数字员工 1v1 私聊，无需每次手动输入 @handle 自动唤醒该数字员工
+    if ch.get("kind") == "bot_dm":
+        members = ctn.store.list_channel_members(ch["id"])
+        bm = next((m for m in members if m["member_type"] == "bot"), None)
+        bid = bm["member_id"] if bm else ((ch.get("bot_ids") or [""])[0])
+        bot = ctn.store.get_im_bot(bid) if bid else None
+        return [bot] if (bot and bot.get("enabled") and bot.get("status") == "active") else []
+
+    all_bots = ctn.store.list_im_bots(tenant_id=ch["tenant_id"], enabled_only=True, viewer_user_id=principal.user_id)
+    by_handle = {b["handle"].lower(): b for b in all_bots}
+    if "all" in raw_mentions:
+        return all_bots[:4]
+    return [by_handle[h] for h in raw_mentions if h in by_handle][:4]
+
+
+def _check_stranger_bot_quota(ctn: Container, principal: Principal, bot: dict[str, Any]) -> str | None:
+    """R-04: 非归属人且跨租户（或公开数字员工陌生人）按原子计数器校验每日免费轮次。超额返回引导文案。"""
+    owner_uid = str(bot.get("owner_user_id") or "").strip()
+    if not owner_uid or owner_uid == principal.user_id or bot.get("is_system"):
+        return None
+    if bot.get("tenant_id") == principal.tenant_id and bot.get("visibility") != "public":
+        return None
+    # 已通过双确认建立好友/授权关系则不限陌生轮次
+    frd = ctn.store.get_friendship("user", principal.user_id, "bot", bot["id"])
+    if frd and frd.get("status") == "accepted":
+        return None
+    limit = int(bot.get("stranger_daily_free_turns") if bot.get("stranger_daily_free_turns") is not None else 5)
+    allowed, used, lim = ctn.store.consume_stranger_turn(principal.user_id, bot["id"], limit)
+    if not allowed:
+        return (
+            f"💡 今日与公开数字员工「{bot['name']}」的免费体验轮次已用完（{used}/{lim} 轮）。\n"
+            f"请申请添加该数字员工为好友（需主人授权确认）或联系管理员升级套餐后继续深度协作。"
+        )
+    return None
 
 
 def _build_bot_prompt_messages(
@@ -304,7 +670,7 @@ def _build_bot_prompt_messages(
     user_prompt: str,
     username: str = "owner",
 ) -> list[dict[str, Any]]:
-    # 自动检索三层知识库（整站 282 篇文章 + 租户团队库 + 发言人个人库）
+    # 按数字员工显式授权知识库范围召回（未显式指定时默认按发言人三层知识库召回）
     kb_ctx = ""
     if ctn.is_feature_enabled(tenant_id, "knowledge_base"):
         try:
@@ -321,26 +687,37 @@ def _build_bot_prompt_messages(
         except Exception:
             kb_ctx = ""
 
+    caps = bot.get("capabilities") if isinstance(bot.get("capabilities"), dict) else {}
+    forbidden = str(caps.get("forbidden_rules") or "").strip()
+    redlines = str(caps.get("approval_redlines") or "").strip()
+    extra_guard = ""
+    if forbidden:
+        extra_guard += f"\n岗位职责禁区（严格遵守）：{forbidden}"
+    if redlines:
+        extra_guard += f"\n审批红线：{redlines}"
+
     sys_prompt = (
-        f"{bot.get('system_prompt') or '你是 ArgiAI 群聊协作机器人。'}\n"
-        f"当前群聊：{channel['name']}。请直接针对最新消息给出专业、简洁、可落地的中文回复，可使用清晰的 Markdown 排版。{kb_ctx}"
+        f"{bot.get('system_prompt') or '你是 Argi IM 数字员工。'}{extra_guard}\n"
+        f"当前会话：{channel['name']}。请直接针对最新消息给出专业、简洁、可落地的中文回复，可使用清晰的 Markdown 排版。{kb_ctx}"
     )
     conv_lines = []
     for m in history[-8:]:
+        if m.get("recalled"):
+            continue
         conv_lines.append(f"[{m['sender_name']}]: {m['content'][:500]}")
     conv_text = "\n".join(conv_lines)
     return [
         {"role": "system", "content": sys_prompt},
         {
             "role": "user",
-            "content": f"近期群聊记录：\n{conv_text}\n\n请以 @{bot['handle']}（{bot['name']}）身份回复最新消息。",
+            "content": f"近期会话记录：\n{conv_text}\n\n请以 @{bot['handle']}（{bot['name']}）数字员工身份回复最新消息。",
         },
     ]
 
 
 def _bot_fallback_reply(bot: dict[str, Any], user_prompt: str) -> str:
     return (
-        f"收到！我是 @{bot['handle']}（{bot['name']} · {bot.get('role_title', '协作机器人')}）。"
+        f"收到！我是 @{bot['handle']}（{bot['name']} · {bot.get('role_title', '数字员工')}）。"
         f"已记录你的请求：「{user_prompt[:120]}」。当前未检测到可用模型 Key，请在管理后台配置模型通道后即可获得实时 AI 深度协作回复。"
     )
 
@@ -376,18 +753,36 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
 def send_channel_message(
     cid: str,
     body: SendImMessageBody,
+    request: Request,
     principal: Principal = Depends(require_feature("im_group_chat")),
     ctn: Container = Depends(get_container),
 ):
     if not principal.has_any_perm("session.write", "tenant.settings", "capability.manage"):
-        raise err("AUTH_FORBIDDEN", "只读角色无法在群聊发言")
+        raise err("AUTH_FORBIDDEN", "只读角色无法在会话中发言")
     ch = ctn.store.get_im_channel(cid)
     if not ch:
-        raise err("NOT_FOUND", "群聊频道不存在")
-    if not principal.is_super_admin and ch["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权向其他租户群聊发消息")
+        raise err("NOT_FOUND", "会话不存在")
+    _assert_channel_access(ctn, principal, ch)
+    assert_user_can_speak_im(ctn, principal, ch)
+    _enforce_dm_greeting_before_send(ctn, principal, ch)
 
-    raw_mentions = list(dict.fromkeys(m.lower() for m in _MENTION_RE.findall(body.content)))
+    client_ip = get_client_ip(request)
+    is_sensitive = ch.get("kind") == "dm" and ch.get("tenant_id") != principal.tenant_id
+    mod_in = moderate_im_content(
+        ctn,
+        tenant_id=ch["tenant_id"],
+        user_id=principal.user_id,
+        channel_id=cid,
+        text=body.content.strip(),
+        direction="input",
+        is_sensitive_scene=is_sensitive,
+        ip=client_ip,
+    )
+    if not mod_in["allowed"]:
+        raise err("CONTENT_BLOCKED", mod_in["reason"], detail={"matched_rule": mod_in["matched_rule"]})
+
+    safe_content = mod_in["text"]
+    raw_mentions = list(dict.fromkeys(m.lower() for m in _MENTION_RE.findall(safe_content)))
     user_msg = ctn.store.add_im_message(
         tenant_id=ch["tenant_id"],
         channel_id=cid,
@@ -395,29 +790,56 @@ def send_channel_message(
         sender_id=principal.user_id,
         sender_name=principal.display_name or principal.username,
         sender_avatar=principal.avatar_color or "#7C3AED",
-        content=body.content.strip(),
+        content=safe_content,
         mentions=raw_mentions,
+        reply_to_msg_id=body.reply_to_msg_id,
+        msg_type=body.msg_type or "text",
+        meta=body.meta,
+        moderation_status=mod_in["status"],
     )
+    # 真人发言清零接力计数并更新本人已读游标
+    if int(ch.get("relay_hop_count") or 0) > 0:
+        ctn.store.update_im_channel(cid, {"relay_hop_count": 0})
+    ctn.store.mark_channel_read(cid, principal.user_id, user_msg["id"])
 
     bot_replies: list[dict[str, Any]] = []
-    if body.invoke_bots:
-        all_bots = ctn.store.list_im_bots(tenant_id=ch["tenant_id"], enabled_only=True)
-        by_handle = {b["handle"].lower(): b for b in all_bots}
-        if "all" in raw_mentions:
-            targets = all_bots[:4]
-        else:
-            targets = [by_handle[h] for h in raw_mentions if h in by_handle][:4]
+    targets = _resolve_target_bots_for_channel(
+        ctn,
+        ch=ch,
+        principal=principal,
+        raw_mentions=raw_mentions,
+        invoke_bots=body.invoke_bots,
+    )
+    if targets:
         history = ctn.store.list_im_messages(cid, limit=16)
         for bot in targets:
-            reply_text = _generate_bot_reply(
-                ctn,
-                tenant_id=ch["tenant_id"],
-                bot=bot,
-                channel=ch,
-                history=history,
-                user_prompt=body.content.strip(),
-                username=principal.username,
-            )
+            quota_msg = _check_stranger_bot_quota(ctn, principal, bot)
+            if quota_msg:
+                reply_text = quota_msg
+                out_mod_status = "passed"
+            else:
+                raw_reply = _generate_bot_reply(
+                    ctn,
+                    tenant_id=ch["tenant_id"],
+                    bot=bot,
+                    channel=ch,
+                    history=history,
+                    user_prompt=safe_content,
+                    username=principal.username,
+                )
+                mod_out = moderate_im_content(
+                    ctn,
+                    tenant_id=ch["tenant_id"],
+                    user_id=bot["id"],
+                    channel_id=cid,
+                    text=raw_reply,
+                    direction="output",
+                    is_sensitive_scene=is_sensitive,
+                    ip=client_ip,
+                )
+                reply_text = mod_out["text"] if mod_out["allowed"] else "（数字员工回复命中平台合规风控策略，已自动拦截）"
+                out_mod_status = mod_out["status"]
+
             bmsg = ctn.store.add_im_message(
                 tenant_id=ch["tenant_id"],
                 channel_id=cid,
@@ -428,6 +850,7 @@ def send_channel_message(
                 content=reply_text,
                 mentions=[principal.username],
                 meta={"bot_handle": bot["handle"], "reply_to": user_msg["id"]},
+                moderation_status=out_mod_status,
             )
             bot_replies.append(bmsg)
             history.append(bmsg)
@@ -435,9 +858,9 @@ def send_channel_message(
                 tenant_id=ch["tenant_id"],
                 user_id=principal.user_id,
                 kind="im_reply",
-                title=f"{bot['name']} 在「{ch['name']}」回复了你",
+                title=f"数字员工 {bot['name']} 在「{ch['name']}」回复了你",
                 body=reply_text[:200],
-                link=f"/workbench/?tab=im&channel={cid}",
+                link=f"/im/?channel={cid}",
             )
 
     return {"message": user_msg, "user_message": user_msg, "bot_replies": bot_replies}
@@ -451,16 +874,33 @@ async def send_channel_message_stream(
     principal: Principal = Depends(require_feature("im_group_chat")),
     ctn: Container = Depends(get_container),
 ):
-    """多机器人群聊真 SSE 流式接口：毫秒级逐 token 推送每个被 @ 机器人的实时回复，结束后落库并同步通知中心。"""
+    """数字员工群聊/私聊真 SSE 流式接口：毫秒级逐 token 推送回复，全链路挂载输入+输出双侧合规审核。"""
     if not principal.has_any_perm("session.write", "tenant.settings", "capability.manage"):
-        raise err("AUTH_FORBIDDEN", "只读角色无法在群聊发言")
+        raise err("AUTH_FORBIDDEN", "只读角色无法在会话中发言")
     ch = await asyncio.to_thread(ctn.store.get_im_channel, cid)
     if not ch:
-        raise err("NOT_FOUND", "群聊频道不存在")
-    if not principal.is_super_admin and ch["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权向其他租户群聊发消息")
+        raise err("NOT_FOUND", "会话不存在")
+    await asyncio.to_thread(_assert_channel_access, ctn, principal, ch)
+    await asyncio.to_thread(assert_user_can_speak_im, ctn, principal, ch)
+    await asyncio.to_thread(_enforce_dm_greeting_before_send, ctn, principal, ch)
 
-    content_text = body.content.strip()
+    client_ip = get_client_ip(request)
+    is_sensitive = ch.get("kind") == "dm" and ch.get("tenant_id") != principal.tenant_id
+    mod_in = await asyncio.to_thread(
+        moderate_im_content,
+        ctn,
+        tenant_id=ch["tenant_id"],
+        user_id=principal.user_id,
+        channel_id=cid,
+        text=body.content.strip(),
+        direction="input",
+        is_sensitive_scene=is_sensitive,
+        ip=client_ip,
+    )
+    if not mod_in["allowed"]:
+        raise err("CONTENT_BLOCKED", mod_in["reason"], detail={"matched_rule": mod_in["matched_rule"]})
+
+    content_text = mod_in["text"]
     raw_mentions = list(dict.fromkeys(m.lower() for m in _MENTION_RE.findall(content_text)))
     user_msg = await asyncio.to_thread(
         ctn.store.add_im_message,
@@ -472,16 +912,21 @@ async def send_channel_message_stream(
         sender_avatar=principal.avatar_color or "#7C3AED",
         content=content_text,
         mentions=raw_mentions,
+        reply_to_msg_id=body.reply_to_msg_id,
+        msg_type=body.msg_type or "text",
+        meta=body.meta,
+        moderation_status=mod_in["status"],
     )
+    await asyncio.to_thread(ctn.store.mark_channel_read, cid, principal.user_id, user_msg["id"])
 
-    targets: list[dict[str, Any]] = []
-    if body.invoke_bots:
-        all_bots = await asyncio.to_thread(ctn.store.list_im_bots, tenant_id=ch["tenant_id"], enabled_only=True)
-        by_handle = {b["handle"].lower(): b for b in all_bots}
-        if "all" in raw_mentions:
-            targets = all_bots[:4]
-        else:
-            targets = [by_handle[h] for h in raw_mentions if h in by_handle][:4]
+    targets = await asyncio.to_thread(
+        _resolve_target_bots_for_channel,
+        ctn,
+        ch=ch,
+        principal=principal,
+        raw_mentions=raw_mentions,
+        invoke_bots=body.invoke_bots,
+    )
 
     async def event_gen():
         def _sse(event: str, data: dict[str, Any]) -> str:
@@ -497,7 +942,7 @@ async def send_channel_message_stream(
                         "handle": b["handle"],
                         "name": b["name"],
                         "avatar_color": b.get("avatar_color") or "#7C3AED",
-                        "role_title": b.get("role_title") or "协作机器人",
+                        "role_title": b.get("role_title") or "数字员工",
                     }
                     for b in targets
                 ],
@@ -524,57 +969,77 @@ async def send_channel_message_stream(
                     "handle": bot["handle"],
                     "name": f"{bot['name']} (@{bot['handle']})",
                     "avatar_color": bot.get("avatar_color") or "#7C3AED",
-                    "role_title": bot.get("role_title") or "协作机器人",
+                    "role_title": bot.get("role_title") or "数字员工",
                 },
             )
 
-            q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
-            snapshot_history = list(history)
+            quota_msg = await asyncio.to_thread(_check_stranger_bot_quota, ctn, principal, bot)
+            if quota_msg:
+                yield _sse("bot_delta", {"temp_id": temp_id, "bot_id": bot["id"], "handle": bot["handle"], "text": quota_msg})
+                final_reply = quota_msg
+                out_mod_status = "passed"
+            else:
+                q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+                snapshot_history = list(history)
 
-            def _worker(b=bot, h=snapshot_history):
-                try:
-                    prompt_msgs = _build_bot_prompt_messages(
-                        ctn,
-                        tenant_id=ch["tenant_id"],
-                        bot=b,
-                        channel=ch,
-                        history=h,
-                        user_prompt=content_text,
-                        username=principal.username,
-                    )
-                    resolved = ctn.resolve_model_selection(b.get("model_key") or "", tenant_id=ch["tenant_id"])
-                    if resolved.get("api_key") and resolved.get("base_url"):
-                        mc = ctn.make_model_client(
-                            {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
+                def _worker(b=bot, h=snapshot_history):
+                    try:
+                        prompt_msgs = _build_bot_prompt_messages(
+                            ctn,
                             tenant_id=ch["tenant_id"],
+                            bot=b,
+                            channel=ch,
+                            history=h,
+                            user_prompt=content_text,
+                            username=principal.username,
                         )
-                        parts: list[str] = []
-                        for chnk in mc.stream_chat(prompt_msgs, temperature=0.4):
-                            if chnk.get("type") == "content" and chnk.get("text"):
-                                txt = str(chnk["text"])
-                                parts.append(txt)
-                                loop.call_soon_threadsafe(q.put_nowait, ("delta", txt))
-                        final_text = "".join(parts).strip() or _bot_fallback_reply(b, content_text)
-                        loop.call_soon_threadsafe(q.put_nowait, ("done", final_text))
-                    else:
-                        fb = _bot_fallback_reply(b, content_text)
-                        loop.call_soon_threadsafe(q.put_nowait, ("delta", fb))
-                        loop.call_soon_threadsafe(q.put_nowait, ("done", fb))
-                except Exception as exc:
-                    err_txt = f"（@{b['handle']} 调用大模型异常：{exc}）"
-                    loop.call_soon_threadsafe(q.put_nowait, ("delta", err_txt))
-                    loop.call_soon_threadsafe(q.put_nowait, ("done", err_txt))
+                        resolved = ctn.resolve_model_selection(b.get("model_key") or "", tenant_id=ch["tenant_id"])
+                        if resolved.get("api_key") and resolved.get("base_url"):
+                            mc = ctn.make_model_client(
+                                {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
+                                tenant_id=ch["tenant_id"],
+                            )
+                            parts: list[str] = []
+                            for chnk in mc.stream_chat(prompt_msgs, temperature=0.4):
+                                if chnk.get("type") == "content" and chnk.get("text"):
+                                    txt = str(chnk["text"])
+                                    parts.append(txt)
+                                    loop.call_soon_threadsafe(q.put_nowait, ("delta", txt))
+                            final_text = "".join(parts).strip() or _bot_fallback_reply(b, content_text)
+                            loop.call_soon_threadsafe(q.put_nowait, ("done", final_text))
+                        else:
+                            fb = _bot_fallback_reply(b, content_text)
+                            loop.call_soon_threadsafe(q.put_nowait, ("delta", fb))
+                            loop.call_soon_threadsafe(q.put_nowait, ("done", fb))
+                    except Exception as exc:
+                        err_txt = f"（@{b['handle']} 调用大模型异常：{exc}）"
+                        loop.call_soon_threadsafe(q.put_nowait, ("delta", err_txt))
+                        loop.call_soon_threadsafe(q.put_nowait, ("done", err_txt))
 
-            threading.Thread(target=_worker, daemon=True, name=f"argi-im-stream-{bot['handle']}").start()
+                threading.Thread(target=_worker, daemon=True, name=f"argi-im-stream-{bot['handle']}").start()
 
-            final_reply = ""
-            while True:
-                kind, val = await q.get()
-                if kind == "delta":
-                    yield _sse("bot_delta", {"temp_id": temp_id, "bot_id": bot["id"], "handle": bot["handle"], "text": val})
-                elif kind == "done":
-                    final_reply = str(val or "").strip()
-                    break
+                raw_final = ""
+                while True:
+                    kind, val = await q.get()
+                    if kind == "delta":
+                        yield _sse("bot_delta", {"temp_id": temp_id, "bot_id": bot["id"], "handle": bot["handle"], "text": val})
+                    elif kind == "done":
+                        raw_final = str(val or "").strip()
+                        break
+
+                mod_out = await asyncio.to_thread(
+                    moderate_im_content,
+                    ctn,
+                    tenant_id=ch["tenant_id"],
+                    user_id=bot["id"],
+                    channel_id=cid,
+                    text=raw_final,
+                    direction="output",
+                    is_sensitive_scene=is_sensitive,
+                    ip=client_ip,
+                )
+                final_reply = mod_out["text"] if mod_out["allowed"] else "（数字员工回复命中平台合规风控策略，已自动拦截）"
+                out_mod_status = mod_out["status"]
 
             bmsg = await asyncio.to_thread(
                 ctn.store.add_im_message,
@@ -587,6 +1052,7 @@ async def send_channel_message_stream(
                 content=final_reply,
                 mentions=[principal.username],
                 meta={"bot_handle": bot["handle"], "reply_to": user_msg["id"]},
+                moderation_status=out_mod_status,
             )
             history.append(bmsg)
             bot_count += 1
@@ -595,9 +1061,9 @@ async def send_channel_message_stream(
                 tenant_id=ch["tenant_id"],
                 user_id=principal.user_id,
                 kind="im_reply",
-                title=f"{bot['name']} 在「{ch['name']}」回复了你",
+                title=f"数字员工 {bot['name']} 在「{ch['name']}」回复了你",
                 body=final_reply[:200],
-                link=f"/workbench/?tab=im&channel={cid}",
+                link=f"/im/?channel={cid}",
             )
             yield _sse(
                 "bot_done",
@@ -613,6 +1079,49 @@ async def send_channel_message_stream(
     )
 
 
+def watch_channel_task_delivery(ctn: Container, *, run_id: str, task_id: str, channel_id: str, card_msg_id: str, tenant_id: str) -> None:
+    """后台监听任务完成：仅更新任务卡状态并向会话回流 1 条「工作已交付」结果卡，不刷屏。"""
+
+    def _watcher():
+        try:
+            final_run = ctn.runs.wait(run_id, timeout=300.0)
+            task = ctn.store.get_task(task_id) or {"title": task_id, "status": "done"}
+            st = str((final_run or {}).get("status") or task.get("status") or "succeeded")
+            stage = "delivered" if st in ("succeeded", "done") else ("failed" if st == "failed" else "cancelled")
+            ctn.store.update_im_message_meta(card_msg_id, {"stage": stage, "run_id": run_id})
+
+            # 拉取最后一条助手交付摘要
+            msgs = ctn.store.list_messages(task_id=task_id, tenant_id=tenant_id)
+            assistant_txt = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant" and m.get("content")), "")
+            summary = (assistant_txt or (final_run or {}).get("error") or "任务已执行完成，可在任务中心查看完整回执与产物。").strip()
+            prefix = "工作已交付" if stage == "delivered" else ("工作执行异常" if stage == "failed" else "工作已取消")
+            ctn.store.add_im_message(
+                tenant_id=tenant_id,
+                channel_id=channel_id,
+                sender_type="system",
+                sender_id="system",
+                sender_name="工作交付回执",
+                sender_avatar="#10B981" if stage == "delivered" else "#EF4444",
+                content=f"**{prefix}：《{task['title']}》**\n\n{summary[:600]}",
+                task_id=task_id,
+                run_id=run_id,
+                msg_type="task_delivery",
+                meta={"stage": stage, "task_title": task["title"], "card_msg_id": card_msg_id},
+            )
+            ctn.store.create_notification(
+                tenant_id=tenant_id,
+                user_id="*",
+                kind="task_delivery",
+                title=f"{prefix}：{task['title']}",
+                body=summary[:200],
+                link=f"/im/?channel={channel_id}",
+            )
+        except Exception:
+            pass
+
+    threading.Thread(target=_watcher, daemon=True, name=f"argi-im-deliver-{task_id}").start()
+
+
 @router.post("/messages/{mid}/promote-task")
 def promote_im_message_to_task(
     mid: str,
@@ -620,56 +1129,93 @@ def promote_im_message_to_task(
     principal: Principal = Depends(require_feature("im_group_chat")),
     ctn: Container = Depends(get_container),
 ):
-    """群消息一键转为正式异步任务（与任务中心全栈打通）。"""
+    """「转为工作」：在唯一任务主账创建任务，并在消息流中插入四阶段交办任务卡（已交办 → 执行中 → 待你确认 → 已交付）。"""
     if not principal.has_any_perm("task.write", "tenant.settings", "capability.manage"):
-        raise err("AUTH_FORBIDDEN", "当前角色无权创建正式任务")
+        raise err("AUTH_FORBIDDEN", "当前角色无权交办正式任务")
     if not ctn.is_feature_enabled(principal.tenant_id, "tasks"):
-        raise err("FEATURE_DISABLED", "当前租户未开启正式任务中心")
+        raise err("FEATURE_DISABLED", "当前租户未开启任务中心")
     msg = ctn.store.get_im_message(mid)
     if not msg:
-        raise err("NOT_FOUND", "群聊消息不存在")
-    if not principal.is_super_admin and msg["tenant_id"] != principal.tenant_id:
-        raise err("AUTH_FORBIDDEN", "无权跨租户转任务")
-
+        raise err("NOT_FOUND", "会话消息不存在")
     ch = ctn.store.get_im_channel(msg["channel_id"])
-    title = (body.title or f"[群聊转任务] {msg['content'].strip().splitlines()[0][:40]}").strip()
-    desc = (body.description or f"来源群聊：{ch['name'] if ch else msg['channel_id']}\n发起人：{msg['sender_name']}\n\n{msg['content']}").strip()
+    if ch:
+        _assert_channel_access(ctn, principal, ch)
+    elif not principal.is_super_admin and msg["tenant_id"] != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权跨租户转为工作")
+
+    first_line = (msg["content"].strip().splitlines()[0] if msg["content"].strip() else "协作工作")[:40]
+    title = (body.title or f"{first_line}").strip()
+    assignee_handle = (body.assignee_bot_handle or "argi").strip().lstrip("@")
+    desc = (
+        body.description
+        or f"来源会话：{ch['name'] if ch else msg['channel_id']}\n发起人：{msg['sender_name']}\n承接数字员工：@{assignee_handle}\n\n{msg['content']}"
+    ).strip()
+    runner = ctn.default_runner(tenant_id=msg["tenant_id"])
     task = ctn.store.create_task(
         title=title,
         description=desc,
-        runner=ctn.default_runner(tenant_id=msg["tenant_id"]),
+        runner=runner,
         tenant_id=msg["tenant_id"],
         owner_id=principal.username,
     )
     ctn.store.link_im_message_task(mid, task["id"])
-    ctn.store.add_im_message(
+
+    run_id = ""
+    stage = "assigned"
+    if body.run_immediately:
+        run_obj = ctn.runs.start(
+            RunRequest(
+                prompt=desc,
+                subject=principal.username,
+                tenant_id=msg["tenant_id"],
+                task_id=task["id"],
+                kind="task",
+                runner=runner,
+                subject_is_admin=principal.can_auto_approve(),
+            )
+        )
+        run_id = run_obj["id"]
+        stage = "running"
+
+    card_msg = ctn.store.add_im_message(
         tenant_id=msg["tenant_id"],
         channel_id=msg["channel_id"],
         sender_type="system",
         sender_id="system",
-        sender_name="任务协同通知",
-        sender_avatar="#10B981",
-        content=f"已由 {principal.display_name or principal.username} 将消息转为正式任务「{task['title']}」（ID: `{task['id']}`）",
+        sender_name="工作交办卡",
+        sender_avatar="#7C3AED",
+        content=f"已由 {principal.display_name or principal.username} 转为工作「{task['title']}」（承接：@{assignee_handle}）",
         task_id=task["id"],
+        run_id=run_id,
+        msg_type="task_card",
+        meta={
+            "card_version": 1,
+            "stage": stage,
+            "task_title": task["title"],
+            "assignee_bot": assignee_handle,
+            "source_message_id": mid,
+            "initiator": principal.display_name or principal.username,
+        },
     )
+    if run_id:
+        watch_channel_task_delivery(
+            ctn,
+            run_id=run_id,
+            task_id=task["id"],
+            channel_id=msg["channel_id"],
+            card_msg_id=card_msg["id"],
+            tenant_id=msg["tenant_id"],
+        )
+
     ctn.store.create_notification(
         tenant_id=msg["tenant_id"],
         user_id="*",
         kind="task_promoted",
-        title=f"群消息已转为正式任务：{task['title']}",
+        title=f"已转为工作：{task['title']}",
         body=desc[:200],
-        link=f"/workbench/?tab=tasks",
+        link=f"/im/?channel={msg['channel_id']}",
     )
-    run_id = ""
-    if body.run_immediately:
-        run_id = ctn.runs.start_task(
-            task["id"],
-            prompt=desc,
-            subject=principal.username,
-            tenant_id=msg["tenant_id"],
-            subject_is_admin=principal.can_auto_approve(),
-        )
-    return {"task": task, "run_id": run_id, "message_id": mid}
+    return {"task": task, "run_id": run_id, "message_id": mid, "card_message": enrich_task_card_message(ctn, card_msg)}
 
 
 # -------------------- 4. Cron 定时推送任务 --------------------

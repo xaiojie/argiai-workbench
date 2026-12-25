@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   Loader2,
   Lock,
+  MessagesSquare,
   Moon,
   Send,
   ShieldAlert,
@@ -354,6 +355,14 @@ export function JoyceShell({
           >
             <Sparkles size={16} />
             <span className="label">{t("AI 工作台")}</span>
+          </a>
+          <a
+            href="/im/"
+            className="joyce-wb-nav"
+            title="打开 Argi IM 独立端（企业单聊 · 群聊 · 数字员工协作）"
+          >
+            <MessagesSquare size={16} />
+            <span className="label">{t("Argi IM")}</span>
           </a>
           <a
             href="/profile/overview"

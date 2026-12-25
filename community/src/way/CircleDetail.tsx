@@ -116,7 +116,10 @@ export function CircleDetail({
   void dmTick;
 
   const openJoin = () => onNavigate(`/community/circles/${slug}/join`);
-  const openGroup = () => onNavigate(`/community/messages?circle=${slug}`);
+  const imCircleHref = `/im/?source_type=circle&source_id=${encodeURIComponent(slug)}&title=${encodeURIComponent(cfg.imGroup)}`;
+  const openGroup = () => {
+    window.location.href = imCircleHref;
+  };
 
   const submitDm = () => {
     const r = sendDm(slug, draft);
@@ -167,10 +170,11 @@ export function CircleDetail({
           </div>
           <div className="cir-acts">
             {state === "member" ? (
-              <button type="button" className="way-btn way-btn-primary way-btn-lg" onClick={openGroup}>
+              <a className="way-btn way-btn-primary way-btn-lg" href={imCircleHref} style={{ color: "#fff", textDecoration: "none" }}>
                 <MessageSquare size={15} />
-                圈子群
-              </button>
+                在 Argi IM 打开圈子群
+                <ArrowUpRight size={14} />
+              </a>
             ) : state === "pending" ? (
               <button type="button" className="way-btn way-btn-ghost way-btn-lg" disabled>
                 审核中
@@ -343,16 +347,16 @@ export function CircleDetail({
           <section className="cir-sec">
             <h2>圈子群</h2>
             <div className="cir-group">
-              <button type="button" className="cir-group-row" onClick={openGroup}>
+              <a className="cir-group-row" href={imCircleHref} style={{ textDecoration: "none", color: "inherit" }}>
                 <span className="cir-group-ico">
                   <MessageSquare size={16} />
                 </span>
                 <span className="cir-group-txt">
                   <b>{cfg.imGroup}</b>
-                  <span>Argi IM · 已加入，可在消息里查看</span>
+                  <span>Argi IM · 已加入，点击在 Argi IM 独立端打开</span>
                 </span>
                 <ChevronRight size={16} />
-              </button>
+              </a>
               {cfg.external ? (
                 <div className="cir-group-row static">
                   <span className="cir-group-ico">{cfg.external.channel.slice(0, 1)}</span>

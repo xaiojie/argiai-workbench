@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Bell,
   Bot,
   CheckCheck,
@@ -393,7 +394,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
       <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
-          <h2 className="text-sm font-semibold text-ink shrink-0">群聊协作</h2>
+          <h2 className="text-sm font-semibold text-ink shrink-0">Argi IM 协作</h2>
           <div className="flex items-center bg-panel border border-line rounded-full p-0.5 text-xs overflow-x-auto">
             <button
               onClick={() => setSubTab('chat')}
@@ -401,7 +402,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                 subTab === 'chat' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
               }`}
             >
-              多机器人群聊
+              数字员工群聊
             </button>
             <button
               onClick={() => setSubTab('connectors')}
@@ -439,6 +440,14 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
             </button>
           </div>
         </div>
+        <a
+          href={activeChannelId ? `/im/?channel=${encodeURIComponent(activeChannelId)}` : '/im/'}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-brand text-white hover:opacity-90 transition shrink-0"
+          title="在独立的 Argi IM 端进行同事单聊、好友管理、数字员工设定与任务流转"
+        >
+          <span>打开 Argi IM 独立端</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </a>
       </header>
 
       {notice && (
@@ -515,7 +524,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
             <div className="p-3 border-t border-line bg-panel/60 space-y-2">
               <div className="text-[11px] font-semibold text-muted flex items-center gap-1.5">
                 <Bot className="w-3.5 h-3.5 text-brand" />
-                群内机器人（点击 @ 唤醒）
+                群内数字员工（点击 @ 唤醒）
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {bots
@@ -620,7 +629,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
                                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] border border-line bg-surface text-muted hover:text-brand hover:border-brand/40 transition cursor-pointer"
                               >
                                 <ListTodo className="w-3 h-3" />
-                                一键转为正式任务
+                                转为工作
                               </button>
                             )}
                             {m.task_id && (

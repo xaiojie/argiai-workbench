@@ -1,0 +1,488 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowUpRight,
+  BellOff,
+  Bot,
+  Check,
+  CheckSquare,
+  Compass,
+  Copy,
+  Hash,
+  LogOut,
+  MessageSquare,
+  Moon,
+  Pin,
+  Search,
+  Sparkles,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import { imApi, setToken, setUnauthorizedHandler, type AuthMe } from './lib/imApi';
+import { BrandMark } from './components/BrandMark';
+import { UserAvatar } from './components/UserAvatar';
+import { BotRoleAvatar } from './components/BotRoleAvatar';
+import { ImLoginView } from './components/ImLoginView';
+import { ChatPane } from './components/ChatPane';
+import { ContactsPane } from './components/ContactsPane';
+import { DigitalEmployeesPane } from './components/DigitalEmployeesPane';
+import { RightDrawer } from './components/RightDrawer';
+
+type RailTab = 'messages' | 'contacts' | 'employees' | 'tasks';
+type FilterKind = 'all' | 'group' | 'dm' | 'bot_dm';
+
+export const App: React.FC = () => {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [me, setMe] = useState<AuthMe | null>(null);
+  const [tenantPolicy, setTenantPolicy] = useState<any>(null);
+  const [rail, setRail] = useState<RailTab>(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'contacts' || t === 'employees' || t === 'tasks') return t;
+    return 'messages';
+  });
+  const [dark, setDark] = useState(
+    () => (localStorage.getItem('argiai_theme') || localStorage.getItem('way-theme')) === 'dark',
+  );
+
+  const [channels, setChannels] = useState<any[]>([]);
+  const [bots, setBots] = useState<any[]>([]);
+  const [allTasks, setAllTasks] = useState<any[]>([]);
+  const [activeChannelId, setActiveChannelId] = useState('');
+  const [filterKind, setFilterKind] = useState<FilterKind>('all');
+  const [convSearch, setConvSearch] = useState('');
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1200 : true,
+  );
+  const [rightTab, setRightTab] = useState<'tasks' | 'settings'>('tasks');
+  const [drawerTick, setDrawerTick] = useState(0);
+  const [highlightMid, setHighlightMid] = useState('');
+  const [copiedId, setCopiedId] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+
+  const showToast = (msg: string, ok = true) => {
+    setToast({ msg, ok });
+    window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3800);
+  };
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    const v = dark ? 'dark' : 'light';
+    localStorage.setItem('argiai_theme', v);
+    localStorage.setItem('way-theme', v);
+  }, [dark]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setMe(null);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  const refreshData = async (preferredChannelId = '') => {
+    try {
+      const [cRes, bRes, pRes] = await Promise.all([imApi.listChannels(), imApi.listBots(), imApi.getProfile()]);
+      const chs = cRes.items || [];
+      setChannels(chs);
+      setBots(bRes.items || []);
+      setTenantPolicy(pRes.tenant_policy || null);
+      if (preferredChannelId && chs.some((c: any) => c.id === preferredChannelId)) {
+        setActiveChannelId(preferredChannelId);
+      } else if (!activeChannelId && chs.length > 0) {
+        setActiveChannelId(chs[0].id);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const bootstrap = async () => {
+    try {
+      const user = await imApi.me();
+      if (!user?.authenticated) {
+        setMe(null);
+        setAuthChecked(true);
+        return;
+      }
+      setMe(user);
+      setAuthChecked(true);
+
+      const sp = new URLSearchParams(window.location.search);
+      const qChannel = sp.get('channel') || '';
+      const srcType = sp.get('source_type') || '';
+      const srcId = sp.get('source_id') || '';
+      const srcTitle = sp.get('title') || '';
+
+      let targetCid = qChannel;
+      if (srcType && srcId) {
+        try {
+          const ensured = await imApi.ensureCommunityGroup({
+            source_object_type: srcType,
+            source_object_id: srcId,
+            title: srcTitle || `${srcType} · ${srcId}`,
+          });
+          targetCid = ensured.item?.id || targetCid;
+          setRail('messages');
+        } catch {
+          // ignore
+        }
+      }
+      await refreshData(targetCid);
+      if (srcType || qChannel) {
+        try {
+          window.history.replaceState({}, '', window.location.pathname);
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      setMe(null);
+      setAuthChecked(true);
+    }
+  };
+
+  useEffect(() => {
+    bootstrap();
+  }, []);
+
+  useEffect(() => {
+    if (rail === 'tasks' && me) {
+      imApi
+        .listAllTasks()
+        .then((r) => setAllTasks(r.items || []))
+        .catch(() => {});
+    }
+  }, [rail, me]);
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-surface flex items-center justify-center text-xs text-muted">
+        正在连接 Argi IM...
+      </div>
+    );
+  }
+
+  if (!me) {
+    return <ImLoginView onAuthenticated={bootstrap} />;
+  }
+
+  const activeChannel = channels.find((c) => c.id === activeChannelId) || null;
+  const filteredChannels = channels.filter((c) => {
+    if (filterKind !== 'all' && c.kind !== filterKind) return false;
+    if (!convSearch.trim()) return true;
+    const kw = convSearch.trim().toLowerCase();
+    return (c.display_name || c.name || '').toLowerCase().includes(kw);
+  });
+
+  const totalUnread = channels.reduce((acc, c) => acc + (c.muted ? 0 : Number(c.unread_count || 0)), 0);
+
+  const openAndSelectChannel = async (ch: any) => {
+    await refreshData(ch.id);
+    setActiveChannelId(ch.id);
+    setRail('messages');
+  };
+
+  const handleCopyArgiId = () => {
+    if (!me.argi_id) return;
+    navigator.clipboard?.writeText(me.argi_id).catch(() => {});
+    setCopiedId(true);
+    showToast(`已复制 Argi ID：${me.argi_id}`);
+    window.setTimeout(() => setCopiedId(false), 1800);
+  };
+
+  return (
+    <div className="h-screen w-screen flex bg-surface text-ink overflow-hidden">
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed top-4 right-4 z-[60] px-4 py-2.5 rounded-2xl shadow-xl border text-xs font-medium flex items-center gap-2 ${
+            toast.ok
+              ? 'bg-surface border-brand/30 text-ink'
+              : 'bg-red-500/15 border-red-500/35 text-red-600 dark:text-red-300'
+          }`}
+        >
+          <span>{toast.msg}</span>
+          <button type="button" onClick={() => setToast(null)} className="opacity-60 hover:opacity-100 cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Column 1: Left Icon Rail (68px) */}
+      <nav className="w-[68px] border-r border-line bg-panel flex flex-col items-center justify-between py-3 shrink-0 select-none">
+        <div className="flex flex-col items-center gap-2 w-full px-2">
+          <a href="/" title="返回阿吉社区" className="py-1.5 hover:opacity-85 transition">
+            <BrandMark showWordmark={false} height={26} />
+          </a>
+
+          <div className="w-7 h-px bg-line my-1" />
+
+          {[
+            { id: 'messages' as const, label: '消息', icon: MessageSquare, badge: totalUnread },
+            { id: 'contacts' as const, label: '通讯录', icon: Users, badge: 0 },
+            { id: 'employees' as const, label: '数字员工', icon: Bot, badge: 0 },
+            { id: 'tasks' as const, label: '任务', icon: CheckSquare, badge: 0 },
+          ].map((item) => {
+            const Icon = item.icon;
+            const on = rail === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setRail(item.id)}
+                title={item.label}
+                className={`relative w-12 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition cursor-pointer ${
+                  on ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-ink hover:bg-subtle'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                    {item.badge > 99 ? '99+' : item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Bottom Switchers (Community & Workbench ONLY — ZERO /admin links!) */}
+        <div className="flex flex-col items-center gap-2 w-full px-2">
+          <a
+            href="/workbench/"
+            title="进入 ArgiAI 智能工作台"
+            className="w-11 h-11 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>工作台</span>
+          </a>
+          <a
+            href="/"
+            title="前往阿吉社区"
+            className="w-11 h-11 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
+          >
+            <Compass className="w-4 h-4" />
+            <span>社区</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => setDark((d) => !d)}
+            title={dark ? '切换浅色' : '切换深色'}
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+          >
+            {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyArgiId}
+            title={`点击复制我的 Argi ID：${me.argi_id}`}
+            className="relative rounded-full ring-2 ring-brand/30 hover:ring-brand transition cursor-pointer"
+          >
+            <UserAvatar name={me.display_name || me.subject} avatarUrl={me.avatar_url} avatarColor={me.avatar_color} size={34} />
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              await imApi.logout().catch(() => {});
+              setToken('');
+              setMe(null);
+            }}
+            title="退出登录"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </nav>
+
+      {/* Main Content Area by Rail Tab */}
+      {rail === 'messages' && (
+        <>
+          {/* Column 2: Conversation List */}
+          <aside className="w-56 xl:w-64 border-r border-line bg-panel/40 flex flex-col shrink-0">
+            <div className="p-3 border-b border-line space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-ink">Argi IM</div>
+                  <button
+                    type="button"
+                    onClick={handleCopyArgiId}
+                    className="text-[10px] font-mono text-muted hover:text-brand inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>{me.argi_id}</span>
+                    {copiedId ? <Check className="w-2.5 h-2.5 text-emerald-500" /> : <Copy className="w-2.5 h-2.5" />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRail('contacts')}
+                  className="px-2.5 py-1 rounded-xl bg-brand-soft text-brand text-[11px] font-semibold hover:bg-brand hover:text-white transition cursor-pointer"
+                >
+                  + 建群/私聊
+                </button>
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  value={convSearch}
+                  onChange={(e) => setConvSearch(e.target.value)}
+                  placeholder="筛选会话..."
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-xl bg-surface border border-line text-xs text-ink focus:outline-none focus:border-brand"
+                />
+              </div>
+              <div className="flex items-center gap-1 text-[11px]">
+                {[
+                  { id: 'all' as const, label: '全部' },
+                  { id: 'group' as const, label: '群聊' },
+                  { id: 'dm' as const, label: '单聊' },
+                  { id: 'bot_dm' as const, label: '数字员工' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFilterKind(f.id)}
+                    className={`px-2 py-0.5 rounded-lg cursor-pointer ${
+                      filterKind === f.id ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {filteredChannels.map((c) => {
+                const on = c.id === activeChannelId;
+                const title = c.display_name || c.name;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setActiveChannelId(c.id)}
+                    className={`w-full text-left px-2.5 py-2.5 rounded-2xl flex items-center gap-2.5 transition cursor-pointer ${
+                      on ? 'bg-surface border border-brand/30 shadow-2xs' : 'border border-transparent hover:bg-subtle/60'
+                    }`}
+                  >
+                    {c.kind === 'bot_dm' ? (
+                      <BotRoleAvatar handle={c.peer_bot?.handle || 'argi'} name={title} color={c.peer_bot?.avatar_color} size={34} />
+                    ) : c.kind === 'dm' ? (
+                      <UserAvatar name={title} avatarUrl={c.peer_user?.avatar_url} avatarColor={c.peer_user?.avatar_color} size={34} />
+                    ) : (
+                      <div className="w-[34px] h-[34px] rounded-xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
+                        <Hash className="w-4 h-4" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold text-ink truncate flex items-center gap-1">
+                          {c.pinned && <Pin className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
+                          {title}
+                        </span>
+                        {c.unread_count > 0 && !c.muted && (
+                          <span className="px-1.5 py-0.2 rounded-full bg-brand text-white text-[10px] font-bold shrink-0">
+                            {c.unread_count}
+                          </span>
+                        )}
+                        {c.muted && <BellOff className="w-3 h-3 text-muted shrink-0" />}
+                      </div>
+                      <div className="text-[11px] text-muted truncate mt-0.5">
+                        {c.kind === 'bot_dm' ? '数字员工 1v1' : c.kind === 'dm' ? '单聊' : c.description || '人机协作群'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+
+          {/* Column 3: Chat Stream */}
+          <ChatPane
+            me={me}
+            channel={activeChannel}
+            channels={channels}
+            bots={bots}
+            emergencyMuted={Boolean(tenantPolicy?.im_emergency_muted)}
+            highlightMessageId={highlightMid}
+            rightDrawerOpen={rightDrawerOpen}
+            onToggleRightDrawer={(tab) => {
+              if (tab && (!rightDrawerOpen || rightTab !== tab)) {
+                setRightTab(tab);
+                setRightDrawerOpen(true);
+              } else {
+                setRightDrawerOpen((v) => !v);
+              }
+            }}
+            onChannelUpdated={() => refreshData(activeChannelId)}
+            onTasksChanged={() => setDrawerTick((n) => n + 1)}
+            onToast={showToast}
+          />
+
+          {/* Column 4: Collapsible Right Drawer (「任务」看板 + 群设置与文件) */}
+          {rightDrawerOpen && activeChannel && (
+            <RightDrawer
+              me={me}
+              channel={activeChannel}
+              activeTab={rightTab}
+              refreshTick={drawerTick}
+              onChangeTab={setRightTab}
+              onClose={() => setRightDrawerOpen(false)}
+              onLocateMessage={(mid) => setHighlightMid(mid)}
+              onChannelUpdated={() => refreshData(activeChannelId)}
+              onToast={showToast}
+            />
+          )}
+        </>
+      )}
+
+      {rail === 'contacts' && (
+        <ContactsPane me={me} onOpenChannel={openAndSelectChannel} onToast={showToast} />
+      )}
+
+      {rail === 'employees' && (
+        <DigitalEmployeesPane me={me} onOpenChannel={openAndSelectChannel} onToast={showToast} />
+      )}
+
+      {rail === 'tasks' && (
+        <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
+          <header className="h-14 px-5 border-b border-line flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-ink">任务（唯一执行主账）</h2>
+              <p className="text-[11px] text-muted">所有在 Argi IM 中「转为工作」的任务均统一汇总于此，与工作台实时同步</p>
+            </div>
+            <a
+              href="/workbench/?tab=tasks"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-brand text-white text-xs font-semibold"
+            >
+              前往工作台执行空间 <ArrowUpRight className="w-3.5 h-3.5" />
+            </a>
+          </header>
+          <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+            {allTasks.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted">暂无任务，可在任意会话中点击消息「转为工作」发起。</div>
+            ) : (
+              allTasks.map((t) => (
+                <div key={t.id} className="p-4 rounded-2xl bg-panel border border-line flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono text-muted">{t.id}</span>
+                      <span className="text-sm font-bold text-ink truncate">{t.title}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-soft text-brand">{t.status}</span>
+                    </div>
+                    <p className="text-xs text-muted line-clamp-1 mt-1">{t.description}</p>
+                  </div>
+                  <a
+                    href="/workbench/?tab=tasks"
+                    className="px-3 py-1.5 rounded-xl border border-line bg-surface text-xs text-ink hover:border-brand shrink-0"
+                  >
+                    查看回执 →
+                  </a>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

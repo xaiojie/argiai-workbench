@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowLeft, CheckCircle2, MessageSquare, Users } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, CheckCircle2, MessageSquare, Users } from "lucide-react";
 import { resolveV2Page } from "../data/v2PageCatalog";
 import { circleJoinOf } from "../data/circleJoin";
 import { circleStateOf, joinCircle, type CircleState } from "../data/circleStore";
@@ -98,19 +98,20 @@ export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate:
               <CheckCircle2 size={15} /> 你已是「{normalize(item.title)}」成员
             </p>
             <div className="cir-group" style={{ marginTop: 12 }}>
-              <button
-                type="button"
+              <a
                 className="cir-group-row"
-                onClick={() => onNavigate(`/community/messages?circle=${slug}`)}
+                href={`/im/?source_type=circle&source_id=${encodeURIComponent(slug)}&title=${encodeURIComponent(cfg.imGroup)}`}
+                style={{ textDecoration: "none", color: "inherit" }}
               >
                 <span className="cir-group-ico">
                   <MessageSquare size={16} />
                 </span>
                 <span className="cir-group-txt">
                   <b>{cfg.imGroup}</b>
-                  <span>已自动加入，在消息里查看</span>
+                  <span>点击直接在 Argi IM 独立端打开圈子群（含数字员工协作）</span>
                 </span>
-              </button>
+                <ArrowUpRight size={15} />
+              </a>
             </div>
             <div className="cir-join-cta">
               <button type="button" className="way-btn way-btn-ghost" onClick={() => onNavigate(item.route)}>

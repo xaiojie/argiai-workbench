@@ -1,0 +1,23 @@
+{
+  "name": "Argi IM · 智能沟通与数字员工协作",
+  "short_name": "Argi IM",
+  "description": "Argi IM 独立端：单聊、群聊、数字员工协同、交办任务卡与合规沟通主阵地",
+  "start_url": "/im/",
+  "scope": "/im/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#7c3aed",
+  "icons": [
+    {
+      "src": "/img/brand/favicon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/im/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

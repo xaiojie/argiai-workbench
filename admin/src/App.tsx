@@ -97,7 +97,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: '协作、行业与进化',
     items: [
-      { id: 'im_ops', label: 'IM 群聊与定时推送', icon: MessagesSquare, perm: 'admin.access' },
+      { id: 'im_ops', label: 'Argi IM 与风控治理', icon: MessagesSquare, perm: 'admin.access' },
       { id: 'industry', label: '知识库 / 邮件 / Odoo', icon: Briefcase, perm: 'admin.access' },
       { id: 'evolution', label: '轻量进化实验室', icon: FlaskConical, perm: 'admin.access' },
     ],
@@ -387,6 +387,13 @@ export const App: React.FC = () => {
               className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium text-muted hover:text-ink hover:bg-subtle transition"
             >
               阿吉社区
+              <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
+            </a>
+            <a
+              href="/im/"
+              className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium text-muted hover:text-brand hover:bg-brand-soft/60 transition"
+            >
+              Argi IM
               <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
             </a>
             <a

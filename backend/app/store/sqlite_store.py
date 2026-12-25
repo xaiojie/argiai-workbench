@@ -19,9 +19,10 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_QUOTAS, DEFAULT_TENANT_ID, SYSTEM_ROLES
+from app.store.im_v8_ext import ImV8StoreMixin, make_argi_id_candidate
 from app.store.platform_ext import PlatformStoreMixin
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -579,9 +580,100 @@ CREATE TABLE IF NOT EXISTS im_connector_logs (
   latency_ms INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS im_friendships (
+  id TEXT PRIMARY KEY,
+  requester_type TEXT NOT NULL DEFAULT 'user',
+  requester_id TEXT NOT NULL,
+  target_type TEXT NOT NULL DEFAULT 'user',
+  target_id TEXT NOT NULL,
+  initiator_user_id TEXT NOT NULL DEFAULT '',
+  approver_user_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  greeting_count INTEGER NOT NULL DEFAULT 0,
+  note TEXT DEFAULT '',
+  scope_json TEXT DEFAULT '{}',
+  expires_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS im_channel_members (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  member_type TEXT NOT NULL DEFAULT 'user',
+  member_id TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  agent_seat TEXT DEFAULT '',
+  muted INTEGER NOT NULL DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  last_read_msg_id TEXT DEFAULT '',
+  last_read_at TEXT DEFAULT '',
+  joined_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_im_ch_member ON im_channel_members(channel_id, member_type, member_id);
+
+CREATE TABLE IF NOT EXISTS im_stranger_quotas (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  bot_id TEXT NOT NULL,
+  stat_date TEXT NOT NULL,
+  used_turns INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_im_stranger_quota ON im_stranger_quotas(user_id, bot_id, stat_date);
+
+CREATE TABLE IF NOT EXISTS im_moderation_rules (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT '*',
+  category TEXT NOT NULL DEFAULT 'custom',
+  pattern TEXT NOT NULL,
+  match_mode TEXT NOT NULL DEFAULT 'keyword',
+  action TEXT NOT NULL DEFAULT 'block',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT DEFAULT 'owner',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS im_moderation_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL DEFAULT '',
+  channel_id TEXT DEFAULT '',
+  direction TEXT NOT NULL DEFAULT 'input',
+  provider TEXT NOT NULL DEFAULT 'local',
+  action TEXT NOT NULL DEFAULT 'blocked',
+  matched_rule TEXT DEFAULT '',
+  content_excerpt TEXT DEFAULT '',
+  ip TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS im_reports (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  reporter_id TEXT NOT NULL,
+  reporter_name TEXT DEFAULT '',
+  target_type TEXT NOT NULL DEFAULT 'message',
+  target_id TEXT NOT NULL,
+  channel_id TEXT DEFAULT '',
+  reason TEXT NOT NULL,
+  detail TEXT DEFAULT '',
+  snapshot_json TEXT DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'open',
+  action_taken TEXT DEFAULT '',
+  handler_id TEXT DEFAULT '',
+  handle_note TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_pmodels_provider ON provider_models(provider_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_im_conn_owner ON im_connectors(tenant_id, scope, owner_id);
 CREATE INDEX IF NOT EXISTS idx_im_conn_logs ON im_connector_logs(connector_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_im_friends_pair ON im_friendships(requester_type, requester_id, target_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_im_mod_logs ON im_moderation_logs(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_im_reports_st ON im_reports(tenant_id, status, created_at);
 """
 
 # -------------------- MySQL 8.0+ / 8.4 InnoDB UTF8MB4 DDL --------------------
@@ -1227,6 +1319,106 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       KEY idx_im_conn_logs_tenant (tenant_id, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS im_friendships (
+      id VARCHAR(64) PRIMARY KEY,
+      requester_type VARCHAR(16) NOT NULL DEFAULT 'user',
+      requester_id VARCHAR(64) NOT NULL,
+      target_type VARCHAR(16) NOT NULL DEFAULT 'user',
+      target_id VARCHAR(64) NOT NULL,
+      initiator_user_id VARCHAR(64) NOT NULL DEFAULT '',
+      approver_user_id VARCHAR(64) NOT NULL DEFAULT '',
+      status VARCHAR(24) NOT NULL DEFAULT 'pending',
+      greeting_count INT NOT NULL DEFAULT 0,
+      note VARCHAR(255) NOT NULL DEFAULT '',
+      scope_json TEXT,
+      expires_at VARCHAR(40) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_im_friends_pair (requester_type, requester_id, target_type, target_id),
+      KEY idx_im_friends_approver (approver_user_id, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_channel_members (
+      id VARCHAR(64) PRIMARY KEY,
+      channel_id VARCHAR(64) NOT NULL,
+      member_type VARCHAR(16) NOT NULL DEFAULT 'user',
+      member_id VARCHAR(128) NOT NULL,
+      role VARCHAR(24) NOT NULL DEFAULT 'member',
+      agent_seat VARCHAR(24) NOT NULL DEFAULT '',
+      muted TINYINT NOT NULL DEFAULT 0,
+      pinned TINYINT NOT NULL DEFAULT 0,
+      last_read_msg_id VARCHAR(64) NOT NULL DEFAULT '',
+      last_read_at VARCHAR(40) NOT NULL DEFAULT '',
+      joined_at VARCHAR(40) NOT NULL,
+      UNIQUE KEY uk_im_ch_member (channel_id, member_type, member_id),
+      KEY idx_im_ch_member_uid (member_type, member_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_stranger_quotas (
+      id VARCHAR(64) PRIMARY KEY,
+      user_id VARCHAR(64) NOT NULL,
+      bot_id VARCHAR(64) NOT NULL,
+      stat_date VARCHAR(16) NOT NULL,
+      used_turns INT NOT NULL DEFAULT 0,
+      updated_at VARCHAR(40) NOT NULL,
+      UNIQUE KEY uk_im_stranger_quota (user_id, bot_id, stat_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_moderation_rules (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT '*',
+      category VARCHAR(32) NOT NULL DEFAULT 'custom',
+      pattern VARCHAR(255) NOT NULL,
+      match_mode VARCHAR(16) NOT NULL DEFAULT 'keyword',
+      action VARCHAR(16) NOT NULL DEFAULT 'block',
+      enabled TINYINT NOT NULL DEFAULT 1,
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_im_mod_rules_t (tenant_id, enabled)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_moderation_logs (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      user_id VARCHAR(64) NOT NULL DEFAULT '',
+      channel_id VARCHAR(64) NOT NULL DEFAULT '',
+      direction VARCHAR(16) NOT NULL DEFAULT 'input',
+      provider VARCHAR(24) NOT NULL DEFAULT 'local',
+      action VARCHAR(32) NOT NULL DEFAULT 'blocked',
+      matched_rule VARCHAR(160) NOT NULL DEFAULT '',
+      content_excerpt TEXT,
+      ip VARCHAR(64) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_im_mod_logs_t (tenant_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS im_reports (
+      id VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      reporter_id VARCHAR(64) NOT NULL,
+      reporter_name VARCHAR(128) NOT NULL DEFAULT '',
+      target_type VARCHAR(24) NOT NULL DEFAULT 'message',
+      target_id VARCHAR(64) NOT NULL,
+      channel_id VARCHAR(64) NOT NULL DEFAULT '',
+      reason VARCHAR(160) NOT NULL,
+      detail TEXT,
+      snapshot_json LONGTEXT,
+      status VARCHAR(24) NOT NULL DEFAULT 'open',
+      action_taken VARCHAR(64) NOT NULL DEFAULT '',
+      handler_id VARCHAR(64) NOT NULL DEFAULT '',
+      handle_note TEXT,
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_im_reports_t (tenant_id, status, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
 
 ALL_TABLES: tuple[str, ...] = (
@@ -1254,6 +1446,12 @@ ALL_TABLES: tuple[str, ...] = (
     "im_messages",
     "im_connectors",
     "im_connector_logs",
+    "im_friendships",
+    "im_channel_members",
+    "im_stranger_quotas",
+    "im_moderation_rules",
+    "im_moderation_logs",
+    "im_reports",
     "scheduled_jobs",
     "notifications",
     "kb_spaces",
@@ -1271,6 +1469,39 @@ ALL_TABLES: tuple[str, ...] = (
 _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("users", "avatar_url", "VARCHAR(512) NOT NULL DEFAULT ''"),
     ("users", "phone", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("users", "argi_id", "VARCHAR(40) NOT NULL DEFAULT ''"),
+    ("users", "department", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("users", "job_title", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("users", "real_name_status", "VARCHAR(24) NOT NULL DEFAULT 'unverified'"),
+    ("users", "im_status", "VARCHAR(24) NOT NULL DEFAULT 'active'"),
+    ("tenants", "plan_tier", "VARCHAR(24) NOT NULL DEFAULT 'enterprise'"),
+    ("tenants", "max_bots_per_user", "INT NOT NULL DEFAULT 5"),
+    ("tenants", "daily_bot_create_limit", "INT NOT NULL DEFAULT 3"),
+    ("tenants", "allow_cross_tenant_social", "TINYINT NOT NULL DEFAULT 0"),
+    ("tenants", "require_real_name_for_im", "TINYINT NOT NULL DEFAULT 0"),
+    ("tenants", "bot_relay_max_hops", "INT NOT NULL DEFAULT 3"),
+    ("tenants", "im_emergency_muted", "TINYINT NOT NULL DEFAULT 0"),
+    ("im_bots", "owner_user_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("im_bots", "scope", "VARCHAR(24) NOT NULL DEFAULT 'tenant'"),
+    ("im_bots", "visibility", "VARCHAR(24) NOT NULL DEFAULT 'tenant'"),
+    ("im_bots", "allow_friend_request", "TINYINT NOT NULL DEFAULT 0"),
+    ("im_bots", "stranger_daily_free_turns", "INT NOT NULL DEFAULT 5"),
+    ("im_bots", "kb_space_ids_json", "TEXT"),
+    ("im_bots", "capabilities_json", "TEXT"),
+    ("im_bots", "status", "VARCHAR(24) NOT NULL DEFAULT 'active'"),
+    ("im_channels", "source_object_type", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("im_channels", "source_object_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("im_channels", "external_notice_json", "TEXT"),
+    ("im_channels", "owner_user_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("im_channels", "announcement", "TEXT"),
+    ("im_channels", "status", "VARCHAR(24) NOT NULL DEFAULT 'active'"),
+    ("im_channels", "relay_hop_count", "INT NOT NULL DEFAULT 0"),
+    ("im_messages", "reply_to_msg_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("im_messages", "forwarded_from_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("im_messages", "msg_type", "VARCHAR(24) NOT NULL DEFAULT 'text'"),
+    ("im_messages", "moderation_status", "VARCHAR(24) NOT NULL DEFAULT 'passed'"),
+    ("im_messages", "recalled_at", "VARCHAR(40) NOT NULL DEFAULT ''"),
+    ("im_messages", "deleted_at", "VARCHAR(40) NOT NULL DEFAULT ''"),
     ("sessions", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
     ("sessions", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
     ("sessions", "model_key", "VARCHAR(191) NOT NULL DEFAULT ''"),
@@ -1335,7 +1566,7 @@ def _scope_tenant(tenant_id: str | None) -> str | None:
     return val
 
 
-class SqliteStore(PlatformStoreMixin):
+class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
     """统一多引擎持久化存储（自动识别 mysql:// 使用 PyMySQL 8.0+，否则回落 SQLite WAL）。"""
 
     def __init__(self, target: str | Path):
@@ -1357,6 +1588,7 @@ class SqliteStore(PlatformStoreMixin):
         self._init_schema()
         self._seed_defaults()
         self._seed_platform_defaults()
+        self._seed_im_v8_defaults()
 
     # ---------------- Connection & Dialect Primitives ----------------
     @contextmanager
@@ -1591,6 +1823,13 @@ class SqliteStore(PlatformStoreMixin):
         d["raw_features"] = f if isinstance(f, dict) else {}
         d["config"] = c if isinstance(c, dict) else {}
         d["notes"] = d.get("notes") or ""
+        d["plan_tier"] = str(d.get("plan_tier") or d.get("plan") or "enterprise")
+        d["max_bots_per_user"] = int(d.get("max_bots_per_user") if d.get("max_bots_per_user") is not None else 5)
+        d["daily_bot_create_limit"] = int(d.get("daily_bot_create_limit") if d.get("daily_bot_create_limit") is not None else 3)
+        d["allow_cross_tenant_social"] = bool(d.get("allow_cross_tenant_social"))
+        d["require_real_name_for_im"] = bool(d.get("require_real_name_for_im"))
+        d["bot_relay_max_hops"] = int(d.get("bot_relay_max_hops") if d.get("bot_relay_max_hops") is not None else 3)
+        d["im_emergency_muted"] = bool(d.get("im_emergency_muted"))
         return d
 
     def list_tenants(self, *, status: str | None = None, q: str = "") -> list[dict[str, Any]]:
@@ -1660,9 +1899,15 @@ class SqliteStore(PlatformStoreMixin):
             return None
         real_id = existing["id"]
         cols: dict[str, Any] = {}
-        for k in ("name", "status", "plan", "notes"):
+        for k in ("name", "status", "plan", "notes", "plan_tier"):
             if k in patch and patch[k] is not None:
                 cols[k] = str(patch[k]).strip()
+        for k in ("max_bots_per_user", "daily_bot_create_limit", "bot_relay_max_hops"):
+            if k in patch and patch[k] is not None:
+                cols[k] = max(0, int(patch[k]))
+        for k in ("allow_cross_tenant_social", "require_real_name_for_im", "im_emergency_muted"):
+            if k in patch and patch[k] is not None:
+                cols[k] = 1 if patch[k] else 0
         if "quota" in patch and isinstance(patch["quota"], dict):
             cols["quota_json"] = json.dumps({**existing["quota"], **patch["quota"]}, ensure_ascii=False)
         if "features" in patch and isinstance(patch["features"], dict):
@@ -1782,6 +2027,12 @@ class SqliteStore(PlatformStoreMixin):
         d["bio"] = d.get("bio") or ""
         d["role_title"] = d.get("role_title") or ""
         d["email"] = d.get("email") or ""
+        d["phone"] = d.get("phone") or ""
+        d["argi_id"] = d.get("argi_id") or ""
+        d["department"] = d.get("department") or ""
+        d["job_title"] = d.get("job_title") or ""
+        d["real_name_status"] = d.get("real_name_status") or ("verified" if d["phone"] else "unverified")
+        d["im_status"] = d.get("im_status") or "active"
         d["last_login_at"] = d.get("last_login_at") or ""
         if not include_secret:
             d.pop("password_hash", None)
@@ -1844,18 +2095,32 @@ class SqliteStore(PlatformStoreMixin):
         avatar_url: str = "",
         email: str = "",
         phone: str = "",
+        argi_id: str = "",
+        department: str = "",
+        job_title: str = "",
+        real_name_status: str = "",
+        im_status: str = "active",
         status: str = "active",
         user_id: str | None = None,
     ) -> dict[str, Any]:
         uid = (user_id or f"U-{uuid.uuid4().hex[:10]}").strip()
         uname = username.strip()
         now = utcnow()
+        clean_phone = phone.strip()
+        final_rn = (real_name_status or ("verified" if clean_phone else "unverified")).strip()
+        base_argi = (argi_id or make_argi_id_candidate(uname, uid)).strip()
         with self._lock, self._conn() as conn:
+            cand_argi = base_argi
+            idx = 2
+            while self._fetchone(conn, "SELECT id FROM users WHERE LOWER(argi_id)=LOWER(?) LIMIT 1", (cand_argi,)):
+                cand_argi = f"{base_argi}_{idx}"
+                idx += 1
             cur = self._exec(
                 conn,
                 "INSERT INTO users(id, username, tenant_id, role_id, password_hash, display_name, role_title, bio, "
-                "avatar_color, avatar_url, email, phone, preferences_json, status, last_login_at, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "avatar_color, avatar_url, email, phone, argi_id, department, job_title, real_name_status, im_status, "
+                "preferences_json, status, last_login_at, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     uid,
                     uname,
@@ -1868,7 +2133,12 @@ class SqliteStore(PlatformStoreMixin):
                     avatar_color.strip() or "#7C3AED",
                     (avatar_url or "").strip(),
                     email.strip(),
-                    phone.strip(),
+                    clean_phone,
+                    cand_argi,
+                    department.strip(),
+                    job_title.strip(),
+                    final_rn,
+                    (im_status or "active").strip(),
                     json.dumps({}, ensure_ascii=False),
                     status,
                     "",
@@ -1885,8 +2155,28 @@ class SqliteStore(PlatformStoreMixin):
         if not existing:
             return None
         real_id = existing["id"]
-        allowed = {"tenant_id", "role_id", "password_hash", "display_name", "role_title", "bio", "avatar_color", "avatar_url", "email", "phone", "status", "last_login_at"}
+        allowed = {
+            "tenant_id",
+            "role_id",
+            "password_hash",
+            "display_name",
+            "role_title",
+            "bio",
+            "avatar_color",
+            "avatar_url",
+            "email",
+            "phone",
+            "argi_id",
+            "department",
+            "job_title",
+            "real_name_status",
+            "im_status",
+            "status",
+            "last_login_at",
+        }
         cols: dict[str, Any] = {k: v for k, v in patch.items() if k in allowed and v is not None}
+        if "phone" in cols and str(cols["phone"]).strip() and "real_name_status" not in cols and existing.get("real_name_status") == "unverified":
+            cols["real_name_status"] = "verified"
         if "preferences" in patch and isinstance(patch["preferences"], dict):
             cols["preferences_json"] = json.dumps({**existing.get("preferences", {}), **patch["preferences"]}, ensure_ascii=False)
         if not cols:

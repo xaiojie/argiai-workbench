@@ -32,6 +32,9 @@ community/.vite/
 admin/node_modules/
 admin/dist/
 admin/.vite/
+im/node_modules/
+im/dist/
+im/.vite/
 *.log
 npm-debug.log*
 pnpm-debug.log*

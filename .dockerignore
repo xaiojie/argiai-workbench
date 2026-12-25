@@ -12,5 +12,9 @@ frontend/dist/
 community/node_modules/
 community/dist/
 community/www/
+admin/node_modules/
+admin/dist/
+im/node_modules/
+im/dist/
 *.log
 .DS_Store

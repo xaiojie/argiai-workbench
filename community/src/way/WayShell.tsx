@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Languages,
   LogOut,
+  MessagesSquare,
   Moon,
   Search,
   Sparkles,
@@ -194,6 +195,10 @@ export function WayShell({
                       <Sparkles size={14} />
                       <span>{t("AI 工作台")}</span>
                     </a>
+                    <a href="/im/" className="argi-ud-item">
+                      <MessagesSquare size={14} />
+                      <span>{t("Argi IM")}</span>
+                    </a>
                     <button
                       type="button"
                       className="argi-ud-item"
@@ -274,6 +279,7 @@ export function WayShell({
             <ul>
               <li><a href="/community/daily" onClick={(e) => { e.preventDefault(); onNavigate("/community/daily"); }}>{t("阿吉观察")}</a></li>
               <li><a href="/community/events" onClick={(e) => { e.preventDefault(); onNavigate("/community/events"); }}>{t("线下活动")}</a></li>
+              <li><a href="/im/">{t("Argi IM")}</a></li>
               <li><a href="/workbench/">{t("AI 工作台")}</a></li>
             </ul>
           </div>

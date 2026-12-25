@@ -135,6 +135,11 @@ def _issue_auth_response(ctn: Container, user: dict[str, Any], *, remember: bool
         "avatar_url": prof.get("avatar_url") or "",
         "role_title": prof["role_title"],
         "phone": user.get("phone") or "",
+        "argi_id": prof.get("argi_id") or "",
+        "department": prof.get("department") or "",
+        "job_title": prof.get("job_title") or "",
+        "real_name_status": prof.get("real_name_status") or "unverified",
+        "im_status": prof.get("im_status") or "active",
         "features": features,
         "expires_at": exp,
         "ttl_hours": ttl_h,
@@ -203,6 +208,11 @@ def login(body: LoginBody, request: Request, ctn: Container = Depends(get_contai
         "avatar_url": prof.get("avatar_url") or "",
         "role_title": prof["role_title"],
         "phone": user.get("phone") or "",
+        "argi_id": prof.get("argi_id") or "",
+        "department": prof.get("department") or "",
+        "job_title": prof.get("job_title") or "",
+        "real_name_status": prof.get("real_name_status") or "unverified",
+        "im_status": prof.get("im_status") or "active",
         "features": features,
         "expires_at": res["expires_at"],
         "ttl_hours": res["ttl_hours"],
@@ -350,6 +360,9 @@ def login_by_phone(body: PhoneLoginBody, request: Request, ctn: Container = Depe
         tenant = ctn.store.get_tenant(user["tenant_id"])
         if not tenant or tenant.get("status") != "active":
             raise err("TENANT_SUSPENDED")
+        if user.get("real_name_status") != "verified":
+            ctn.store.update_user(user["id"], {"real_name_status": "verified"})
+            user = ctn.store.get_user(user["id"], include_secret=True) or user
         return _issue_auth_response(ctn, user, remember=bool(body.remember), request=request, action="auth.login_phone", detail={"phone": phone})
 
     if not cfg.get("auto_create_on_phone_login"):
@@ -412,6 +425,11 @@ def me(request: Request, ctn: Container = Depends(get_container)):
             "avatar_color": prof["avatar_color"],
             "avatar_url": prof.get("avatar_url") or "",
             "role_title": prof["role_title"],
+            "argi_id": prof.get("argi_id") or "",
+            "department": prof.get("department") or "",
+            "job_title": prof.get("job_title") or "",
+            "real_name_status": prof.get("real_name_status") or "unverified",
+            "im_status": prof.get("im_status") or "active",
             "features": ctn.effective_features(principal.tenant_id),
             "auth_enabled": False,
         }
@@ -437,9 +455,46 @@ def me(request: Request, ctn: Container = Depends(get_container)):
         "avatar_color": prof["avatar_color"],
         "avatar_url": prof.get("avatar_url") or "",
         "role_title": prof["role_title"],
+        "argi_id": prof.get("argi_id") or "",
+        "department": prof.get("department") or "",
+        "job_title": prof.get("job_title") or "",
+        "real_name_status": prof.get("real_name_status") or "unverified",
+        "im_status": prof.get("im_status") or "active",
+        "aud": str((claims or {}).get("aud") or "all"),
         "features": ctn.effective_features(principal.tenant_id),
         "auth_enabled": True,
     }
+
+
+class TokenExchangeBody(BaseModel):
+    target_audience: str = Field(..., min_length=2, max_length=32)
+
+
+@router.post("/token/exchange")
+def exchange_scoped_token(
+    body: TokenExchangeBody,
+    principal: Principal = Depends(get_principal),
+    ctn: Container = Depends(get_container),
+):
+    """签发指定应用作用域（community / im / workbench）的受限短效 JWT，实现多端同根身份隔离。"""
+    aud = body.target_audience.strip().lower()
+    scope_map = {
+        "community": ["community:read", "community:engage"],
+        "im": ["im:chat", "im:contacts", "im:tasks"],
+        "workbench": ["workbench:chat", "workbench:tasks", "workbench:files"],
+    }
+    if aud not in scope_map:
+        raise err("CONFIG_INVALID", "不支持的目标应用域，仅支持 community / im / workbench")
+    tok, exp = ctn.auth.issue(
+        principal.username,
+        ttl_hours=12,
+        user_id=principal.user_id,
+        tenant_id=principal.tenant_id,
+        role_id=principal.role_id,
+        audience=aud,
+        scopes=scope_map[aud],
+    )
+    return {"token": tok, "token_type": "Bearer", "aud": aud, "scopes": scope_map[aud], "expires_at": exp}
 
 
 @router.post("/password")

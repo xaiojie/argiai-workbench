@@ -564,10 +564,49 @@ export const adminApi = {
   deleteImBot: (bid: string) =>
     req<{ id: string; deleted: boolean }>(`/api/im/bots/${encodeURIComponent(bid)}`, { method: 'DELETE' }),
 
-  listImChannels: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/im/channels${qs({ tenant_id })}`),
+  listImChannels: (tenant_id?: string) =>
+    req<{ items: any[]; total: number }>(`/api/im/channels${qs({ tenant_id, admin_view: '1' })}`),
   createImChannel: (body: any) => req<{ item: any }>('/api/im/channels', { method: 'POST', body: JSON.stringify(body) }),
   deleteImChannel: (cid: string) =>
     req<{ id: string; deleted: boolean }>(`/api/im/channels/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
+
+  // Argi IM P0 合规风控治理（应急静默 / 实名门禁 / 第三方审核 / 敏感词库 / 审核日志 / 举报工单 / 租户与账号状态）
+  getImCompliance: (tenant_id?: string) =>
+    req<{ config: any; tenants: any[]; users: any[] }>(`/api/im/admin/compliance${qs({ tenant_id })}`),
+  saveImCompliance: (body: any) =>
+    req<{ config: any }>('/api/im/admin/compliance', { method: 'PUT', body: JSON.stringify(body) }),
+  updateTenantImPolicy: (tid: string, body: any) =>
+    req<{ tenant: any }>(`/api/im/admin/tenants/${encodeURIComponent(tid)}/im-policy`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  updateUserImStatus: (uid: string, body: { im_status?: string; real_name_status?: string }) =>
+    req<{ user: any }>(`/api/im/admin/users/${encodeURIComponent(uid)}/im-status`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  listModerationRules: (tenant_id?: string) =>
+    req<{ items: any[]; total: number }>(`/api/im/admin/moderation-rules${qs({ tenant_id })}`),
+  createModerationRule: (body: any) =>
+    req<{ item: any }>('/api/im/admin/moderation-rules', { method: 'POST', body: JSON.stringify(body) }),
+  updateModerationRule: (rid: string, body: any) =>
+    req<{ item: any }>(`/api/im/admin/moderation-rules/${encodeURIComponent(rid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteModerationRule: (rid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/im/admin/moderation-rules/${encodeURIComponent(rid)}`, {
+      method: 'DELETE',
+    }),
+  listModerationLogs: (params?: { tenant_id?: string; limit?: number }) =>
+    req<{ items: any[]; total: number }>(`/api/im/admin/moderation-logs${qs(params || {})}`),
+  listImReports: (params?: { tenant_id?: string; status?: string }) =>
+    req<{ items: any[]; total: number }>(`/api/im/admin/reports${qs(params || {})}`),
+  resolveImReport: (rid: string, body: { status: string; action_taken: string; handle_note?: string }) =>
+    req<{ item: any }>(`/api/im/admin/reports/${encodeURIComponent(rid)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   listScheduledJobs: (tenant_id?: string) => req<{ items: any[]; total: number }>(`/api/im/scheduled-jobs${qs({ tenant_id })}`),
   createScheduledJob: (body: any) => req<{ item: any }>('/api/im/scheduled-jobs', { method: 'POST', body: JSON.stringify(body) }),

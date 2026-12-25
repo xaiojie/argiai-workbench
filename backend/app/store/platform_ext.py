@@ -411,23 +411,55 @@ class PlatformStoreMixin:
             d["skills"] = json.loads(d.pop("skills_json", "[]") or "[]")
         except Exception:
             d["skills"] = []
+        try:
+            d["kb_space_ids"] = json.loads(d.pop("kb_space_ids_json", "[]") or "[]")
+        except Exception:
+            d["kb_space_ids"] = []
+        try:
+            caps = json.loads(d.pop("capabilities_json", "{}") or "{}")
+            d["capabilities"] = caps if isinstance(caps, dict) else {}
+        except Exception:
+            d["capabilities"] = {}
         d["enabled"] = bool(d.get("enabled"))
         d["is_system"] = bool(d.get("is_system"))
+        d["owner_user_id"] = str(d.get("owner_user_id") or "")
+        d["scope"] = str(d.get("scope") or ("system" if d["is_system"] else "tenant"))
+        d["visibility"] = str(d.get("visibility") or "tenant")
+        d["allow_friend_request"] = bool(d.get("allow_friend_request"))
+        d["stranger_daily_free_turns"] = int(d.get("stranger_daily_free_turns") if d.get("stranger_daily_free_turns") is not None else 5)
+        d["status"] = str(d.get("status") or "active")
         return d
 
-    def list_im_bots(self, *, tenant_id: str | None = None, enabled_only: bool = False) -> list[dict[str, Any]]:
+    def list_im_bots(
+        self,
+        *,
+        tenant_id: str | None = None,
+        enabled_only: bool = False,
+        viewer_user_id: str = "",
+        include_all_personal: bool = False,
+    ) -> list[dict[str, Any]]:
         sc = _scope(tenant_id)
-        sql = "SELECT * FROM im_bots WHERE 1=1"
+        sql = "SELECT * FROM im_bots WHERE status<>'deleted'"
         args: list[Any] = []
         if sc:
-            sql += " AND (tenant_id=? OR tenant_id=?)"
+            sql += " AND (tenant_id=? OR tenant_id=? OR visibility='public')"
             args.extend([sc, DEFAULT_TENANT_ID])
         if enabled_only:
-            sql += " AND enabled=1"
+            sql += " AND enabled=1 AND status='active'"
         sql += " ORDER BY is_system DESC, created_at ASC"
         with self._conn() as conn:
             rows = self._fetchall(conn, sql, args)
-        return [b for b in (self._decode_bot(r) for r in rows) if b]
+        decoded = [b for b in (self._decode_bot(r) for r in rows) if b]
+        if include_all_personal or not viewer_user_id:
+            return decoded
+        out: list[dict[str, Any]] = []
+        for b in decoded:
+            if b["scope"] == "personal" and b["visibility"] == "private" and b["owner_user_id"] != viewer_user_id:
+                continue
+            if sc and b["tenant_id"] not in (sc, DEFAULT_TENANT_ID) and b["visibility"] != "public":
+                continue
+            out.append(b)
+        return out
 
     def get_im_bot(self, bot_id_or_handle: str, *, tenant_id: str | None = None) -> dict[str, Any] | None:
         val = (bot_id_or_handle or "").strip().lstrip("@")
@@ -438,12 +470,12 @@ class PlatformStoreMixin:
             if sc:
                 r = self._fetchone(
                     conn,
-                    "SELECT * FROM im_bots WHERE (id=? OR handle=?) AND (tenant_id=? OR tenant_id=?) "
+                    "SELECT * FROM im_bots WHERE status<>'deleted' AND (id=? OR handle=?) AND (tenant_id=? OR tenant_id=? OR visibility='public') "
                     "ORDER BY CASE WHEN tenant_id=? THEN 0 ELSE 1 END LIMIT 1",
                     (val, val.lower(), sc, DEFAULT_TENANT_ID, sc),
                 )
             else:
-                r = self._fetchone(conn, "SELECT * FROM im_bots WHERE id=? OR handle=? LIMIT 1", (val, val.lower()))
+                r = self._fetchone(conn, "SELECT * FROM im_bots WHERE status<>'deleted' AND (id=? OR handle=?) LIMIT 1", (val, val.lower()))
         return self._decode_bot(r)
 
     def create_im_bot(
@@ -453,11 +485,19 @@ class PlatformStoreMixin:
         handle: str,
         name: str,
         avatar_color: str = "#7C3AED",
-        role_title: str = "协作机器人",
+        role_title: str = "数字员工",
         model_key: str = "",
         system_prompt: str = "",
         skills: list[str] | None = None,
         enabled: bool = True,
+        owner_user_id: str = "",
+        scope: str = "tenant",
+        visibility: str = "tenant",
+        allow_friend_request: bool = False,
+        stranger_daily_free_turns: int = 5,
+        kb_space_ids: list[str] | None = None,
+        capabilities: dict[str, Any] | None = None,
+        status: str = "active",
     ) -> dict[str, Any]:
         bid = f"BOT-{uuid.uuid4().hex[:8]}"
         now = _utcnow()
@@ -466,7 +506,9 @@ class PlatformStoreMixin:
             cur = self._exec(
                 conn,
                 "INSERT INTO im_bots(id, tenant_id, handle, name, avatar_color, role_title, model_key, system_prompt, "
-                "skills_json, enabled, is_system, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "skills_json, enabled, is_system, owner_user_id, scope, visibility, allow_friend_request, "
+                "stranger_daily_free_turns, kb_space_ids_json, capabilities_json, status, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     bid,
                     tenant_id,
@@ -479,6 +521,14 @@ class PlatformStoreMixin:
                     json.dumps(skills or [], ensure_ascii=False),
                     1 if enabled else 0,
                     0,
+                    owner_user_id.strip(),
+                    (scope or "tenant").strip(),
+                    (visibility or "tenant").strip(),
+                    1 if allow_friend_request else 0,
+                    max(0, int(stranger_daily_free_turns)),
+                    json.dumps(kb_space_ids or [], ensure_ascii=False),
+                    json.dumps(capabilities or {}, ensure_ascii=False),
+                    (status or "active").strip(),
                     now,
                     now,
                 ),
@@ -489,7 +539,7 @@ class PlatformStoreMixin:
 
     def update_im_bot(self, bid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
         cols: dict[str, Any] = {}
-        for k in ("handle", "name", "avatar_color", "role_title", "model_key", "system_prompt"):
+        for k in ("handle", "name", "avatar_color", "role_title", "model_key", "system_prompt", "scope", "visibility", "status"):
             if k in patch and patch[k] is not None:
                 v = str(patch[k]).strip()
                 if k == "handle":
@@ -497,8 +547,16 @@ class PlatformStoreMixin:
                 cols[k] = v
         if "enabled" in patch and patch["enabled"] is not None:
             cols["enabled"] = 1 if patch["enabled"] else 0
+        if "allow_friend_request" in patch and patch["allow_friend_request"] is not None:
+            cols["allow_friend_request"] = 1 if patch["allow_friend_request"] else 0
+        if "stranger_daily_free_turns" in patch and patch["stranger_daily_free_turns"] is not None:
+            cols["stranger_daily_free_turns"] = max(0, int(patch["stranger_daily_free_turns"]))
         if "skills" in patch and isinstance(patch["skills"], list):
             cols["skills_json"] = json.dumps(patch["skills"], ensure_ascii=False)
+        if "kb_space_ids" in patch and isinstance(patch["kb_space_ids"], list):
+            cols["kb_space_ids_json"] = json.dumps(patch["kb_space_ids"], ensure_ascii=False)
+        if "capabilities" in patch and isinstance(patch["capabilities"], dict):
+            cols["capabilities_json"] = json.dumps(patch["capabilities"], ensure_ascii=False)
         if not cols:
             return self.get_im_bot(bid)
         sets = ", ".join(f"{k}=?" for k in cols)
@@ -526,13 +584,26 @@ class PlatformStoreMixin:
                 d[dst] = json.loads(d.pop(src, "[]") or "[]")
             except Exception:
                 d[dst] = []
+        try:
+            en = json.loads(d.pop("external_notice_json", "{}") or "{}")
+            d["external_notice"] = en if isinstance(en, dict) else {}
+        except Exception:
+            d["external_notice"] = {}
         d["pinned"] = bool(d.get("pinned"))
+        d["source_object_type"] = str(d.get("source_object_type") or "")
+        d["source_object_id"] = str(d.get("source_object_id") or "")
+        d["owner_user_id"] = str(d.get("owner_user_id") or "")
+        d["announcement"] = str(d.get("announcement") or "")
+        d["status"] = str(d.get("status") or "active")
+        d["relay_hop_count"] = int(d.get("relay_hop_count") or 0)
         return d
 
-    def list_im_channels(self, *, tenant_id: str | None = None) -> list[dict[str, Any]]:
+    def list_im_channels(self, *, tenant_id: str | None = None, include_dissolved: bool = False) -> list[dict[str, Any]]:
         sc = _scope(tenant_id)
         sql = "SELECT * FROM im_channels WHERE 1=1"
         args: list[Any] = []
+        if not include_dissolved:
+            sql += " AND status<>'dissolved'"
         if sc:
             sql += " AND tenant_id=?"
             args.append(sc)
@@ -556,24 +627,40 @@ class PlatformStoreMixin:
         bot_ids: list[str] | None = None,
         member_ids: list[str] | None = None,
         created_by: str = "owner",
+        owner_user_id: str = "",
+        source_object_type: str = "",
+        source_object_id: str = "",
+        external_notice: dict[str, Any] | None = None,
+        announcement: str = "",
         pinned: bool = False,
     ) -> dict[str, Any]:
         cid = f"CH-{uuid.uuid4().hex[:8]}"
         now = _utcnow()
+        final_bots = bot_ids if bot_ids is not None else ([b["id"] for b in DEFAULT_IM_BOTS] if kind == "group" else [])
+        final_members = member_ids if member_ids is not None else [created_by]
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
                 "INSERT INTO im_channels(id, tenant_id, kind, name, description, bot_ids_json, member_ids_json, "
-                "created_by, pinned, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "created_by, owner_user_id, source_object_type, source_object_id, external_notice_json, announcement, "
+                "status, relay_hop_count, pinned, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     cid,
                     tenant_id,
                     kind.strip() or "group",
                     name.strip(),
                     description.strip(),
-                    json.dumps(bot_ids or [b["id"] for b in DEFAULT_IM_BOTS], ensure_ascii=False),
-                    json.dumps(member_ids or [created_by], ensure_ascii=False),
+                    json.dumps(final_bots, ensure_ascii=False),
+                    json.dumps(final_members, ensure_ascii=False),
                     created_by,
+                    owner_user_id.strip(),
+                    source_object_type.strip(),
+                    source_object_id.strip(),
+                    json.dumps(external_notice or {}, ensure_ascii=False),
+                    announcement.strip(),
+                    "active",
+                    0,
                     1 if pinned else 0,
                     now,
                     now,
@@ -585,15 +672,19 @@ class PlatformStoreMixin:
 
     def update_im_channel(self, cid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
         cols: dict[str, Any] = {}
-        for k in ("name", "description", "kind"):
+        for k in ("name", "description", "kind", "announcement", "status", "owner_user_id", "source_object_type", "source_object_id"):
             if k in patch and patch[k] is not None:
                 cols[k] = str(patch[k]).strip()
         if "bot_ids" in patch and isinstance(patch["bot_ids"], list):
             cols["bot_ids_json"] = json.dumps(patch["bot_ids"], ensure_ascii=False)
         if "member_ids" in patch and isinstance(patch["member_ids"], list):
             cols["member_ids_json"] = json.dumps(patch["member_ids"], ensure_ascii=False)
+        if "external_notice" in patch and isinstance(patch["external_notice"], dict):
+            cols["external_notice_json"] = json.dumps(patch["external_notice"], ensure_ascii=False)
         if "pinned" in patch and patch["pinned"] is not None:
             cols["pinned"] = 1 if patch["pinned"] else 0
+        if "relay_hop_count" in patch and patch["relay_hop_count"] is not None:
+            cols["relay_hop_count"] = max(0, int(patch["relay_hop_count"]))
         if not cols:
             return self.get_im_channel(cid)
         sets = ", ".join(f"{k}=?" for k in cols)
@@ -605,16 +696,18 @@ class PlatformStoreMixin:
 
     def delete_im_channel(self, cid: str) -> bool:
         with self._lock, self._conn() as conn:
+            cur0 = self._exec(conn, "DELETE FROM im_channel_members WHERE channel_id=?", (cid,))
             cur1 = self._exec(conn, "DELETE FROM im_messages WHERE channel_id=?", (cid,))
             cur2 = self._exec(conn, "DELETE FROM im_channels WHERE id=?", (cid,))
             affected = cur2.rowcount
             if self.dialect == "mysql":
+                cur0.close()
                 cur1.close()
                 cur2.close()
         return affected > 0
 
     @staticmethod
-    def _decode_im_msg(r: Any) -> dict[str, Any] | None:
+    def _decode_im_msg(r: Any, *, include_deleted: bool = False) -> dict[str, Any] | None:
         if not r:
             return None
         d = dict(r)
@@ -626,21 +719,30 @@ class PlatformStoreMixin:
             d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
         except Exception:
             d["meta"] = {}
+        d["reply_to_msg_id"] = str(d.get("reply_to_msg_id") or "")
+        d["forwarded_from_id"] = str(d.get("forwarded_from_id") or "")
+        d["msg_type"] = str(d.get("msg_type") or "text")
+        d["moderation_status"] = str(d.get("moderation_status") or "passed")
+        d["recalled_at"] = str(d.get("recalled_at") or "")
+        d["deleted_at"] = str(d.get("deleted_at") or "")
+        d["recalled"] = bool(d["recalled_at"])
+        if d["recalled"] and not include_deleted:
+            d["content"] = "该消息已撤回"
         return d
 
-    def list_im_messages(self, channel_id: str, *, limit: int = 120) -> list[dict[str, Any]]:
+    def list_im_messages(self, channel_id: str, *, limit: int = 120, include_deleted: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM im_messages WHERE channel_id=?"
+        if not include_deleted:
+            sql += " AND (deleted_at IS NULL OR deleted_at='')"
+        sql += " ORDER BY created_at ASC, id ASC LIMIT ?"
         with self._conn() as conn:
-            rows = self._fetchall(
-                conn,
-                "SELECT * FROM im_messages WHERE channel_id=? ORDER BY created_at ASC, id ASC LIMIT ?",
-                (channel_id, max(1, min(300, limit))),
-            )
-        return [m for m in (self._decode_im_msg(r) for r in rows) if m]
+            rows = self._fetchall(conn, sql, (channel_id, max(1, min(300, limit))))
+        return [m for m in (self._decode_im_msg(r, include_deleted=include_deleted) for r in rows) if m]
 
-    def get_im_message(self, mid: str) -> dict[str, Any] | None:
+    def get_im_message(self, mid: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
         with self._conn() as conn:
             r = self._fetchone(conn, "SELECT * FROM im_messages WHERE id=?", (mid,))
-        return self._decode_im_msg(r)
+        return self._decode_im_msg(r, include_deleted=include_deleted)
 
     def add_im_message(
         self,
@@ -656,6 +758,10 @@ class PlatformStoreMixin:
         task_id: str = "",
         run_id: str = "",
         meta: dict[str, Any] | None = None,
+        reply_to_msg_id: str = "",
+        forwarded_from_id: str = "",
+        msg_type: str = "text",
+        moderation_status: str = "passed",
     ) -> dict[str, Any]:
         mid = f"IM-{uuid.uuid4().hex[:10]}"
         now = _utcnow()
@@ -663,7 +769,9 @@ class PlatformStoreMixin:
             cur1 = self._exec(
                 conn,
                 "INSERT INTO im_messages(id, tenant_id, channel_id, sender_type, sender_id, sender_name, sender_avatar, "
-                "content, mentions_json, task_id, run_id, meta_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "content, mentions_json, task_id, run_id, meta_json, reply_to_msg_id, forwarded_from_id, msg_type, "
+                "moderation_status, recalled_at, deleted_at, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     mid,
                     tenant_id,
@@ -677,6 +785,12 @@ class PlatformStoreMixin:
                     task_id,
                     run_id,
                     json.dumps(meta or {}, ensure_ascii=False),
+                    reply_to_msg_id.strip(),
+                    forwarded_from_id.strip(),
+                    (msg_type or "text").strip(),
+                    (moderation_status or "passed").strip(),
+                    "",
+                    "",
                     now,
                 ),
             )

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core.container import Container
 from app.core.errors import ArgiError, argi_error_handler, unhandled_error_handler
 from app.core.security import AuthGateMiddleware
-from app.routers import admin, approvals, auth, capabilities, community, files, health, hermes, im, internal_llm, memory, phase3, platform, profile, sessions, tasks
+from app.routers import admin, approvals, auth, capabilities, community, files, health, hermes, im, im_p0, internal_llm, memory, phase3, platform, profile, sessions, tasks
 
 logging.basicConfig(
     level=os.environ.get("ARGI_LOG_LEVEL", "INFO").upper(),
@@ -75,6 +75,7 @@ def create_app(root: Path | str | None = None) -> FastAPI:
         community.router,
         community.media_router,
         im.router,
+        im_p0.router,
         im.notifications_router,
         phase3.kb_router,
         phase3.mail_router,

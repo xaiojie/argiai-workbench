@@ -52,6 +52,15 @@ ERROR_TABLE: dict[str, tuple[str, int]] = {
     "HERMES_WRITE_FAILED": ("写入 Hermes 配置失败", 502),
     "MODEL_UNAVAILABLE": ("大模型通道不可用或未配置有效 API Key", 502),
     "TOOL_FAILED": ("工具执行失败", 502),
+    "TOKEN_AUDIENCE_FORBIDDEN": ("当前应用令牌作用域不允许访问该接口", 403),
+    "IM_EMERGENCY_MUTED": ("平台或空间已开启 IM 应急静默保护", 403),
+    "IM_USER_MUTED": ("当前账号已被禁言，暂不可发送消息", 403),
+    "IM_USER_BANNED": ("当前账号已被限制使用 Argi IM", 403),
+    "IM_CHANNEL_MUTED": ("该群聊已开启全员禁言/封停保护", 403),
+    "IM_CHANNEL_DISSOLVED": ("该群聊已解散", 403),
+    "REAL_NAME_REQUIRED": ("当前已开启实名发言要求，请先绑定手机号完成核验", 403),
+    "GREETING_LIMIT_REACHED": ("未加好友最多发送 3 条招呼消息，请等待对方通过好友申请", 403),
+    "CONTENT_BLOCKED": ("内容命中平台合规安全策略，已被拦截", 422),
 }
 
 
