@@ -6,6 +6,8 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from app.core.i18n import extract_request_lang, localize_error_message
+
 
 class ArgiError(Exception):
     def __init__(self, code: str, message: str, status: int = 400, detail: dict[str, Any] | None = None):
@@ -73,12 +75,18 @@ def err(code: str, message: str | None = None, status: int | None = None, detail
     return ArgiError(code, message or default_msg, status or default_status, detail)
 
 
-async def argi_error_handler(_: Request, exc: ArgiError) -> JSONResponse:
-    return JSONResponse(exc.body(), status_code=exc.status)
+async def argi_error_handler(request: Request, exc: ArgiError) -> JSONResponse:
+    lang = extract_request_lang(request)
+    body = exc.body()
+    if lang != "zh":
+        body["message"] = localize_error_message(exc.code, exc.message, lang)
+    return JSONResponse(body, status_code=exc.status)
 
 
-async def unhandled_error_handler(_: Request, exc: Exception) -> JSONResponse:
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    lang = extract_request_lang(request)
+    msg = localize_error_message("INTERNAL_ERROR", "服务内部异常", lang)
     return JSONResponse(
-        {"code": "INTERNAL_ERROR", "message": "服务内部异常", "detail": {"reason": str(exc)[:240]}},
+        {"code": "INTERNAL_ERROR", "message": msg, "detail": {"reason": str(exc)[:240]}},
         status_code=500,
     )

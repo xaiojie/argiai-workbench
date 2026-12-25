@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowRight, KeyRound, Lock, ShieldCheck, Smartphone, Ticket, User, UserPlus, X } from "lucide-react";
 import { BrandMark } from "./BrandMark";
+import { CommunityLangSwitcher } from "./LangSwitcher";
 import {
   fetchPublicAuthConfig,
   getSavedAccount,
@@ -156,7 +157,10 @@ export function AuthModal({
         </button>
 
         <div className="argi-modal-brand">
-          <BrandMark />
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%" }}>
+            <BrandMark />
+            <CommunityLangSwitcher variant="inline" />
+          </div>
           <h3>{mode === "register" ? "注册 Argi 账号" : "登录 Argi 账号"}</h3>
           <p>{hint || "登录后即可启用真实 Argi 助理、同步个人中心收藏与无缝使用 AI 工作台。"}</p>
         </div>

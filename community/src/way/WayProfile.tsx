@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { Nav } from "./WayBits";
 import { useUiLang, useUiTheme } from "./i18n";
+import { CommunityLangSwitcher } from "./LangSwitcher";
 import { PRESET_AVATARS, UserAvatar } from "./UserAvatar";
 import {
   changeBackendPassword,
@@ -77,7 +78,7 @@ export function WayProfile({
 }) {
   const activeTab = tabOf(currentPath);
   const { theme, toggle: toggleTheme } = useUiTheme();
-  const { lang, setLang } = useUiLang();
+  useUiLang();
 
   const [data, setData] = React.useState<UnifiedProfileData | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -711,9 +712,7 @@ export function WayProfile({
               </div>
               <div className="argi-pref-row">
                 <span>界面语言</span>
-                <button type="button" className="argi-btn-secondary" onClick={() => setLang(lang === "zh" ? "en" : "zh")}>
-                  {lang === "zh" ? "切换 English" : "切换简体中文"}
-                </button>
+                <CommunityLangSwitcher variant="inline" />
               </div>
               <div className="argi-pref-row">
                 <span>当前账号（@{auth.subject}）</span>

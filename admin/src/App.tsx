@@ -50,6 +50,13 @@ import { ImOpsSection } from './components/ImOpsSection';
 import { IndustryToolsSection } from './components/IndustryToolsSection';
 import { EvolutionLabSection } from './components/EvolutionLabSection';
 import { BillingSection } from './components/BillingSection';
+import { I18nDomBridge, LangSwitcher } from './lib/i18n';
+
+const ADMIN_TITLES = {
+  zh: 'ArgiAI · 企业级管理后台',
+  ja: 'ArgiAI · エンタープライズ管理コンソール',
+  en: 'ArgiAI · Enterprise Admin Console',
+};
 
 type NavKey =
   | 'dashboard'
@@ -216,18 +223,31 @@ export const App: React.FC = () => {
 
   if (!authChecked) {
     return (
-      <div className="h-screen flex items-center justify-center bg-panel text-xs text-muted">
-        正在校验管理员权限与多租户上下文...
-      </div>
+      <>
+        <I18nDomBridge portalTitle={ADMIN_TITLES} />
+        <div className="h-screen flex items-center justify-center bg-panel text-xs text-muted">
+          正在校验管理员权限与多租户上下文...
+        </div>
+      </>
     );
   }
 
   if (!me) {
-    return <AdminLogin sessionExpired={sessionExpired} onSuccess={initSession} />;
+    return (
+      <>
+        <I18nDomBridge portalTitle={ADMIN_TITLES} />
+        <AdminLogin sessionExpired={sessionExpired} onSuccess={initSession} />
+      </>
+    );
   }
 
   if (!me.can_access_admin) {
-    return <AdminLogin forbiddenUser={me} onSwitchAccount={handleLogout} onSuccess={initSession} />;
+    return (
+      <>
+        <I18nDomBridge portalTitle={ADMIN_TITLES} />
+        <AdminLogin forbiddenUser={me} onSwitchAccount={handleLogout} onSuccess={initSession} />
+      </>
+    );
   }
 
   const hasPerm = (perm?: string) => {
@@ -331,6 +351,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-panel text-ink">
+      <I18nDomBridge portalTitle={ADMIN_TITLES} />
       {/* Desktop Sidebar */}
       <aside className="hidden md:block h-full shrink-0">{sidebarBody}</aside>
 
@@ -407,6 +428,7 @@ export const App: React.FC = () => {
               智能工作台
               <ArrowUpRight className="w-3.5 h-3.5" />
             </a>
+            <LangSwitcher variant="pill" />
             <button
               type="button"
               onClick={() => setDark((d) => !d)}

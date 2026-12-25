@@ -18,6 +18,7 @@ import { BrandMark } from "./BrandMark";
 import { UserAvatar } from "./UserAvatar";
 import { NAV_ITEMS } from "./wayNav";
 import { useUiLang, useUiTheme } from "./i18n";
+import { CommunityLangSwitcher } from "./LangSwitcher";
 import type { AuthState } from "./workbenchBridge";
 
 const MTAB: { label: string; route: string; module?: V2Module; icon: React.ReactNode }[] =
@@ -49,7 +50,7 @@ export function WayShell({
   onLogout: () => void;
   onOpenAssistant: () => void;
 }) {
-  const { lang, setLang, t } = useUiLang();
+  const { t } = useUiLang();
   const { theme, toggle: toggleTheme } = useUiTheme();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -139,6 +140,8 @@ export function WayShell({
               {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             </button>
 
+            <CommunityLangSwitcher variant="pill" />
+
             <a
               href="/workbench/"
               className="argi-wb-cta"
@@ -207,17 +210,17 @@ export function WayShell({
                         {typeof auth.creditsBalance === "number" ? `（${Math.round(auth.creditsBalance).toLocaleString()}）` : ""}
                       </span>
                     </a>
-                    <button
-                      type="button"
+                    <div
                       className="argi-ud-item"
-                      onClick={() => {
-                        setLang(lang === "zh" ? "en" : "zh");
-                        setMenuOpen(false);
-                      }}
+                      style={{ justifyContent: "space-between", cursor: "default" }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <Languages size={14} />
-                      <span>语言切换：{lang === "zh" ? "English" : "简体中文"}</span>
-                    </button>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <Languages size={14} />
+                        <span>{t("语言")}</span>
+                      </span>
+                      <CommunityLangSwitcher variant="inline" />
+                    </div>
                     <div className="argi-ud-sep" />
                     <button
                       type="button"

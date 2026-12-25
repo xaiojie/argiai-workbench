@@ -13,6 +13,13 @@ import { SettingsView } from './components/SettingsView';
 import { ProfileView, type ProfileSubTab } from './components/ProfileView';
 import { RechargeModal } from './components/RechargeModal';
 import { BrandMark } from './components/BrandMark';
+import { I18nDomBridge } from './lib/i18n';
+
+const WORKBENCH_TITLES = {
+  zh: 'ArgiAI · 智能工作台',
+  ja: 'ArgiAI · AIワークベンチ',
+  en: 'ArgiAI · AI Workbench',
+};
 
 function readInitialTab(): NavTab {
   const t = new URLSearchParams(window.location.search).get('tab');
@@ -322,18 +329,27 @@ export const App: React.FC = () => {
 
   if (!authChecked) {
     return (
-      <div className="h-screen flex items-center justify-center bg-surface text-xs text-muted">
-        正在初始化 ArgiAI 工作台...
-      </div>
+      <>
+        <I18nDomBridge portalTitle={WORKBENCH_TITLES} />
+        <div className="h-screen flex items-center justify-center bg-surface text-xs text-muted">
+          正在初始化 ArgiAI 工作台...
+        </div>
+      </>
     );
   }
 
   if (!subject) {
-    return <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub, true)} />;
+    return (
+      <>
+        <I18nDomBridge portalTitle={WORKBENCH_TITLES} />
+        <LoginView sessionExpired={sessionExpired} onSuccess={(sub) => bootstrapAuthed(sub, true)} />
+      </>
+    );
   }
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-surface text-ink">
+      <I18nDomBridge portalTitle={WORKBENCH_TITLES} />
       <Sidebar
         activeTab={activeTab}
         visibleTabs={visibleTabs}

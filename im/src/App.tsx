@@ -29,6 +29,13 @@ import { ContactsPane } from './components/ContactsPane';
 import { DigitalEmployeesPane } from './components/DigitalEmployeesPane';
 import { RightDrawer } from './components/RightDrawer';
 import { ImRechargeModal } from './components/ImRechargeModal';
+import { I18nDomBridge, LangSwitcher } from './lib/i18n';
+
+const IM_TITLES = {
+  zh: 'Argi IM · 人机协作沟通主阵地',
+  ja: 'Argi IM · AI協働メッセンジャー',
+  en: 'Argi IM · Human-AI Collaboration',
+};
 
 type RailTab = 'messages' | 'contacts' | 'employees' | 'tasks';
 type FilterKind = 'all' | 'group' | 'dm' | 'bot_dm';
@@ -173,14 +180,22 @@ export const App: React.FC = () => {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center text-xs text-muted">
-        正在连接 Argi IM...
-      </div>
+      <>
+        <I18nDomBridge portalTitle={IM_TITLES} />
+        <div className="min-h-screen bg-surface flex items-center justify-center text-xs text-muted">
+          正在连接 Argi IM...
+        </div>
+      </>
     );
   }
 
   if (!me) {
-    return <ImLoginView onAuthenticated={bootstrap} />;
+    return (
+      <>
+        <I18nDomBridge portalTitle={IM_TITLES} />
+        <ImLoginView onAuthenticated={bootstrap} />
+      </>
+    );
   }
 
   const activeChannel = channels.find((c) => c.id === activeChannelId) || null;
@@ -209,6 +224,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex bg-surface text-ink overflow-hidden">
+      <I18nDomBridge portalTitle={IM_TITLES} />
       {/* Toast */}
       {toast && (
         <div
@@ -296,6 +312,7 @@ export const App: React.FC = () => {
             <Compass className="w-4 h-4" />
             <span>社区</span>
           </a>
+          <LangSwitcher variant="rail" dropUp align="left" />
           <button
             type="button"
             onClick={() => setDark((d) => !d)}

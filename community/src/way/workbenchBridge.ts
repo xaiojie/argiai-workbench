@@ -4,6 +4,8 @@
  * 与工作台（/workbench/）共享同一源、同一标准 HS256 JWT（`argiai_auth_token`）与同一套后端用户档案/收藏/会话数据。
  */
 
+import { readUiLang, type UiLang } from "./i18n";
+
 const TOKEN_KEY = "argiai_auth_token";
 const LEGACY_TOKEN_KEY = "argiai_token";
 const LAST_ACCOUNT_KEY = "argiai_last_account";
@@ -108,6 +110,10 @@ export interface PublicCmsItem {
   updated_at: string;
   cms_edited?: boolean;
   has_body?: boolean;
+  orig_title?: string;
+  orig_summary?: string;
+  orig_body?: string;
+  translated_lang?: string;
 }
 
 export async function fetchPublicCmsContents(limit = 12): Promise<PublicCmsItem[]> {
@@ -138,9 +144,13 @@ export async function fetchCmsCatalogSnapshot(): Promise<{
   }
 }
 
-export async function fetchCmsContentById(id: string): Promise<PublicCmsItem | null> {
+export async function fetchCmsContentById(id: string, lang?: UiLang): Promise<PublicCmsItem | null> {
   try {
-    const resp = await fetch(`/api/community/contents/${encodeURIComponent(id)}`);
+    const l = lang || readUiLang();
+    const qs = l !== "zh" ? `?lang=${encodeURIComponent(l)}` : "";
+    const resp = await fetch(`/api/community/contents/${encodeURIComponent(id)}${qs}`, {
+      headers: { "X-Argi-Lang": l },
+    });
     if (!resp.ok) return null;
     return (await resp.json()) as PublicCmsItem;
   } catch {
@@ -148,9 +158,13 @@ export async function fetchCmsContentById(id: string): Promise<PublicCmsItem | n
   }
 }
 
-export async function fetchCmsContentByRoute(route: string): Promise<PublicCmsItem | null> {
+export async function fetchCmsContentByRoute(route: string, lang?: UiLang): Promise<PublicCmsItem | null> {
   try {
-    const resp = await fetch(`/api/community/contents/by-route?route=${encodeURIComponent(route)}`);
+    const l = lang || readUiLang();
+    const qs = l !== "zh" ? `&lang=${encodeURIComponent(l)}` : "";
+    const resp = await fetch(`/api/community/contents/by-route?route=${encodeURIComponent(route)}${qs}`, {
+      headers: { "X-Argi-Lang": l },
+    });
     if (!resp.ok) return null;
     return (await resp.json()) as PublicCmsItem;
   } catch {
@@ -162,6 +176,7 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "X-Argi-Lang": readUiLang(),
     ...((init.headers as Record<string, string>) || {}),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -181,7 +196,7 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export async function checkBackendAuth(): Promise<AuthState> {
   const token = getAuthToken();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { "X-Argi-Lang": readUiLang() };
   if (token) headers.Authorization = `Bearer ${token}`;
   try {
     const resp = await fetch("/api/auth/me", { headers });
@@ -384,7 +399,7 @@ export async function uploadBackendAvatar(file: File): Promise<{ avatar_url: str
   const token = getAuthToken();
   const fd = new FormData();
   fd.append("file", file);
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { "X-Argi-Lang": readUiLang() };
   if (token) headers.Authorization = `Bearer ${token}`;
   const resp = await fetch("/api/profile/avatar", { method: "POST", headers, body: fd });
   const data = await resp.json().catch(() => ({}));

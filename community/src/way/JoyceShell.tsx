@@ -398,11 +398,12 @@ export function JoyceShell({
           </button>
           <button
             type="button"
+            data-no-i18n="true"
             className="joyce-switch"
-            onClick={() => setLang(lang === "zh" ? "en" : "zh")}
+            onClick={() => setLang(lang === "zh" ? "ja" : lang === "ja" ? "en" : "zh")}
             title={t("切换语言")}
           >
-            <span className="label">{lang === "zh" ? "EN" : "中文"}</span>
+            <span className="label">{lang === "zh" ? "中文" : lang === "ja" ? "日本語" : "EN"}</span>
           </button>
           <button type="button" className="joyce-switch" onClick={onSwitchLayout} title={t("切换回浏览模式")}>
             <LayoutGrid size={14} />

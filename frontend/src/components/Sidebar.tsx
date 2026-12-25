@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type { HealthSummary, Session } from '../types/api';
+import { LangSwitcher } from '../lib/i18n';
 import { BrandMark } from './BrandMark';
 import { UserAvatar } from './UserAvatar';
 import type { ProfileSubTab } from './ProfileView';
@@ -258,6 +259,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </span>
         <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
       </a>
+      <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted">语言</span>
+        <LangSwitcher variant="inline" />
+      </div>
       <div className="h-px bg-line my-1" />
       <button
         type="button"
@@ -530,6 +535,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="text-[10px] text-muted truncate">{roleTitle || '个人中心'}</div>
           </div>
         </button>
+        <LangSwitcher variant="compact" dropUp align="right" />
         <button
           type="button"
           onClick={onToggleTheme}
@@ -623,6 +629,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Coins className="w-4 h-4" />
           </button>
         )}
+        <LangSwitcher variant="rail" dropUp align="left" />
         <button
           onClick={onToggleTheme}
           className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"

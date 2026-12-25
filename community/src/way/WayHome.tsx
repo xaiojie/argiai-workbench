@@ -7,6 +7,7 @@ import { providerLabel } from "../data/dataNature";
 import { imgByKey, imageOf, tintOf } from "./wayImages";
 import { EMPTY_CMS_SNAPSHOT, type CmsSnapshot } from "./cmsCatalog";
 import type { PublicCmsItem } from "./workbenchBridge";
+import { useDynamicText } from "./dynamicTranslate";
 import {
   SECTION_LABEL,
   articlesOfSection,
@@ -95,6 +96,8 @@ function DailyCard({
   onNavigate: Nav;
   lead?: boolean;
 }) {
+  const titleText = useDynamicText(a.title);
+  const leadText = useDynamicText(clamp60(a.lead));
   return (
     <article className={`daily-card s-${a.section}${lead ? " lead" : ""}`}>
       {lead ? (
@@ -115,10 +118,10 @@ function DailyCard({
                 onNavigate(`/community/daily/entry/${a.id}`);
               }}
             >
-              {a.title}
+              {titleText}
             </a>
           </h3>
-          <span className="dc-lead">{clamp60(a.lead)}</span>
+          <span className="dc-lead">{leadText}</span>
           <span className="dc-min">{a.minutes} 分钟</span>
         </div>
       </div>

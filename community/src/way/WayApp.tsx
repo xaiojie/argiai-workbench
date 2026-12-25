@@ -33,6 +33,7 @@ import { recordVisit } from "../data/navTrail";
 import { AuthModal } from "./AuthModal";
 import { AssistantDrawer } from "./AssistantDrawer";
 import { WayCmsArticle } from "./WayCmsArticle";
+import { CommunityI18nBridge } from "./LangSwitcher";
 import {
   buildCmsSnapshot,
   EMPTY_CMS_SNAPSHOT,
@@ -244,6 +245,7 @@ export default function WayApp() {
     const content = <div key={path} className="way-page-in">{children}</div>;
     const overlays = (
       <>
+        <CommunityI18nBridge />
         <AssistantDrawer
           open={assistantOpen}
           onClose={() => setAssistantOpen(false)}

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, KeyRound, Loader2, ShieldCheck, Smartphone, UserRound } from 'lucide-react';
 import { getSavedAccount, imApi, setSavedAccount, setToken } from '../lib/imApi';
+import { LangSwitcher } from '../lib/i18n';
 import { BrandMark } from './BrandMark';
 
 export const ImLoginView: React.FC<{
@@ -67,7 +68,10 @@ export const ImLoginView: React.FC<{
   };
 
   return (
-    <div className="min-h-screen bg-panel flex items-center justify-center p-4">
+    <div className="min-h-screen bg-panel flex items-center justify-center p-4 relative">
+      <div className="fixed top-4 right-4 z-30">
+        <LangSwitcher variant="pill" />
+      </div>
       <div className="w-full max-w-md rounded-3xl bg-surface border border-line shadow-xl p-7 space-y-6">
         <div className="space-y-2">
           <div className="flex items-center justify-between">

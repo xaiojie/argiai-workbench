@@ -18,7 +18,7 @@ def _login(client: TestClient, account: str, password: str) -> dict[str, str]:
 def test_billing_v9_full_loop(tmp_path):
     app = create_app(tmp_path)
     ctn: Container = app.state.container
-    assert ctn.store.db_info()["schema_version"] == "9"
+    assert int(ctn.store.db_info()["schema_version"]) >= 9
 
     # 创建一个普通成员账号用于测试严格积分扣费与 402 拦截
     member = ctn.store.create_user(

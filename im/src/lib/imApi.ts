@@ -1,3 +1,5 @@
+import { readUiLang } from './i18n';
+
 const TOKEN_KEY = 'argiai_auth_token';
 const LEGACY_TOKEN_KEY = 'argiai_token';
 const LAST_ACCOUNT_KEY = 'argiai_last_account';
@@ -64,6 +66,7 @@ export class ApiError extends Error {
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(init.headers || {});
+  headers.set('X-Argi-Lang', readUiLang());
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');

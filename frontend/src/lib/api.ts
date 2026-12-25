@@ -1,3 +1,4 @@
+import { readUiLang } from './i18n';
 import type {
   ApprovalItem,
   ApprovalMode,
@@ -91,6 +92,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(init.headers || {});
+  headers.set('X-Argi-Lang', readUiLang());
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }

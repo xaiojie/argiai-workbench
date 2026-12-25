@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -29,7 +30,7 @@ from app.store.billing_v9_ext import (
 from app.store.im_v8_ext import ImV8StoreMixin, make_argi_id_candidate
 from app.store.platform_ext import PlatformStoreMixin
 
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -761,6 +762,15 @@ CREATE TABLE IF NOT EXISTS redemption_codes (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS i18n_translations (
+  cache_key TEXT PRIMARY KEY,
+  target_lang TEXT NOT NULL,
+  source_hash TEXT NOT NULL,
+  source_preview TEXT DEFAULT '',
+  translated_text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_pmodels_provider ON provider_models(provider_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_im_conn_owner ON im_connectors(tenant_id, scope, owner_id);
 CREATE INDEX IF NOT EXISTS idx_im_conn_logs ON im_connector_logs(connector_id, created_at);
@@ -770,6 +780,7 @@ CREATE INDEX IF NOT EXISTS idx_im_reports_st ON im_reports(tenant_id, status, cr
 CREATE INDEX IF NOT EXISTS idx_credit_ledger_user ON credit_ledger(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders(user_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_redeem_batch ON redemption_codes(batch_no, status);
+CREATE INDEX IF NOT EXISTS idx_i18n_lang_hash ON i18n_translations(target_lang, source_hash);
 """
 
 # -------------------- MySQL 8.0+ / 8.4 InnoDB UTF8MB4 DDL --------------------
@@ -1613,6 +1624,17 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       KEY idx_redeem_batch (batch_no, status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS i18n_translations (
+      cache_key VARCHAR(64) PRIMARY KEY,
+      target_lang VARCHAR(12) NOT NULL,
+      source_hash VARCHAR(64) NOT NULL,
+      source_preview VARCHAR(240) NOT NULL DEFAULT '',
+      translated_text LONGTEXT NOT NULL,
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_i18n_lang_hash (target_lang, source_hash)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
 
 ALL_TABLES: tuple[str, ...] = (
@@ -1651,6 +1673,7 @@ ALL_TABLES: tuple[str, ...] = (
     "recharge_packages",
     "payment_orders",
     "redemption_codes",
+    "i18n_translations",
     "scheduled_jobs",
     "notifications",
     "kb_spaces",
@@ -4107,6 +4130,85 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
             if self.dialect == "mysql":
                 cur.close()
         return affected > 0
+
+    # ---------------- i18n Translations Cache (Schema v10) ----------------
+    @staticmethod
+    def _i18n_hashes(target_lang: str, text: str) -> tuple[str, str]:
+        lang = (target_lang or "").strip().lower()
+        src_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        cache_key = hashlib.sha256(f"{lang}:{src_hash}".encode("utf-8")).hexdigest()
+        return cache_key, src_hash
+
+    def get_i18n_translations_bulk(self, target_lang: str, texts: list[str]) -> dict[str, str]:
+        lang = (target_lang or "").strip().lower()
+        if lang not in ("en", "ja") or not texts:
+            return {}
+        key_to_src: dict[str, str] = {}
+        for raw in texts:
+            if not raw:
+                continue
+            ck, _ = self._i18n_hashes(lang, raw)
+            key_to_src[ck] = raw
+        if not key_to_src:
+            return {}
+        keys = list(key_to_src.keys())
+        out: dict[str, str] = {}
+        with self._conn() as conn:
+            for i in range(0, len(keys), 100):
+                chunk = keys[i : i + 100]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = self._fetchall(
+                    conn,
+                    f"SELECT cache_key, translated_text FROM i18n_translations WHERE cache_key IN ({placeholders})",
+                    tuple(chunk),
+                )
+                for r in rows:
+                    src = key_to_src.get(r["cache_key"])
+                    if src is not None and r.get("translated_text"):
+                        out[src] = str(r["translated_text"])
+        return out
+
+    def put_i18n_translations_bulk(self, target_lang: str, mapping: dict[str, str]) -> int:
+        lang = (target_lang or "").strip().lower()
+        if lang not in ("en", "ja") or not mapping:
+            return 0
+        now = utcnow()
+        written = 0
+        with self._lock, self._conn() as conn:
+            for src, dst in mapping.items():
+                if not src or not dst:
+                    continue
+                ck, sh = self._i18n_hashes(lang, src)
+                preview = src.replace("\n", " ").strip()[:200]
+                if self.dialect == "mysql":
+                    cur = self._exec(
+                        conn,
+                        """
+                        INSERT INTO i18n_translations
+                          (cache_key, target_lang, source_hash, source_preview, translated_text, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE
+                          translated_text=VALUES(translated_text),
+                          created_at=VALUES(created_at)
+                        """,
+                        (ck, lang, sh, preview, dst, now),
+                    )
+                    cur.close()
+                else:
+                    self._exec(
+                        conn,
+                        """
+                        INSERT INTO i18n_translations
+                          (cache_key, target_lang, source_hash, source_preview, translated_text, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(cache_key) DO UPDATE SET
+                          translated_text=excluded.translated_text,
+                          created_at=excluded.created_at
+                        """,
+                        (ck, lang, sh, preview, dst, now),
+                    )
+                written += 1
+        return written
 
     # ---------------- Metrics ----------------
     def stats(self, *, tenant_id: str | None = None) -> dict[str, int]:

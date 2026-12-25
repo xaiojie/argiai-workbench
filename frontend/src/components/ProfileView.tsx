@@ -23,6 +23,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { LangSwitcher } from '../lib/i18n';
 import type { UnifiedProfilePayload } from '../types/api';
 import { AVATAR_SWATCHES, PRESET_AVATARS, UserAvatar } from './UserAvatar';
 import { RechargeModal } from './RechargeModal';
@@ -935,6 +936,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     {dark ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5 text-brand" />}
                     {dark ? '切换浅色' : '切换深色'}
                   </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-surface border border-line flex-wrap">
+                  <div>
+                    <div className="text-xs font-semibold text-ink">界面语言</div>
+                    <div className="text-[11px] text-muted">全站四端同步（简体中文 / 日本語 / English）</div>
+                  </div>
+                  <LangSwitcher variant="inline" />
                 </div>
               </div>
 

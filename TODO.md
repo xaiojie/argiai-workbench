@@ -8,8 +8,8 @@
 > - ArgiAI 智能工作台（PWA）：http://119.29.206.75/workbench/
 > - 企业级多租户管理后台（仅直达 URL，前台零入口）：http://119.29.206.75/admin/
 > - 演示备用服务器：https://argi.papaclaoud.top/ （独立 IM：https://argi.papaclaoud.top/im/）
-> **技术栈状态**：`nousresearch/hermes-agent:latest` (v1.0.8，无 Key 内网代理 + 最小权限加固 + 可选方案 B 每用户独立短生命周期沙箱容器) + FastAPI + **MySQL 8.4.13**（Schema v9，46 张 InnoDB 表：含三层知识库、外部 IM 渠道、Argi IM 社交/风控/举报/合规表，以及积分钱包/账本、充值套餐/订单、卡密兑换与模型倍率计费体系）+ React 18 / Vite 6 / Tailwind 4 + TipTap 富文本编辑器  
-> **交付里程碑**：一期 MVP（含积分计费、模型倍率与可开关模拟/多渠道支付全栈闭环）、P1 平台运营开关、二期（多机器人群聊协作 + 每用户自助外部 IM 渠道中心 + 定时推送 + 社区消息互通）、三期（三层知识库 & 全链路 RAG 联动 + 飞书联动 + 邮件管家 + Odoo ERP + 进化实验室）、全站 5 大板块 282 篇文章专业重写、阿吉社区 43 项文案对齐与 **Argi IM 独立端 P0 全量闭环**均已完成开发、双服上线与自动化验收（27/27 pytest 绿灯 + 真实浏览器端到端验收 0 报错）。
+> **技术栈状态**：`nousresearch/hermes-agent:latest` (v1.0.8，无 Key 内网代理 + 最小权限加固 + 可选方案 B 每用户独立短生命周期沙箱容器) + FastAPI + **MySQL 8.4.13**（Schema v10，47 张 InnoDB 表：含三层知识库、外部 IM 渠道、Argi IM 社交/风控/举报/合规表、积分钱包/订单/卡密计费体系，以及 `i18n_translations` 多语言持久化翻译缓存表）+ React 18 / Vite 6 / Tailwind 4 + TipTap 富文本编辑器  
+> **交付里程碑**：一期 MVP（含积分计费、模型倍率与可开关模拟/多渠道支付全栈闭环 + **整站中日英三语 i18n 国际化**）、P1 平台运营开关、二期（多机器人群聊协作 + 每用户自助外部 IM 渠道中心 + 定时推送 + 社区消息互通）、三期（三层知识库 & 全链路 RAG 联动 + 飞书联动 + 邮件管家 + Odoo ERP + 进化实验室）、全站 5 大板块 282 篇文章专业重写、阿吉社区 43 项文案对齐与 **Argi IM 独立端 P0 全量闭环**均已完成开发、双服上线与自动化验收（28/28 pytest 绿灯 + 真实浏览器端到端验收 0 报错）。
 
 ---
 
@@ -17,7 +17,11 @@
 
 ### 1. 一期核心底座与多端门户（M1–M3）
 - [x] **三端同域一体化部署 + 平滑迁移甲方公网服务器 `119.29.206.75`**：阿吉社区（`/`）+ 智能工作台（`/workbench/`）+ 管理后台（`/admin/`）单入口 Nginx 部署上线，独立 `argiai-mysql` 容器 + 每日 `03:30` 自动滚动备份（`ops/backup-mysql.sh`）
-- [x] **MySQL 8.4.13 全量持久化（Schema v9 · 46 表）**：无缝自动升级 Schema v4 → v5 → v6 → v7 → v8 → v9（含 `users.phone`、三层知识库、每用户外部 IM 渠道、Argi IM 社交风控表，以及 `credit_wallets`、`credit_ledger`、`recharge_packages`、`payment_orders`、`redemption_codes` 积分与支付全套表）
+- [x] **MySQL 8.4.13 全量持久化（Schema v10 · 47 表）**：无缝自动升级 Schema v4 → v10（含三层知识库、每用户外部 IM 渠道、Argi IM 社交风控表、积分与支付全套表，以及 `i18n_translations` 多语言持久化翻译缓存表）
+- [x] **整站 i18n 国际化多语言（首版中日英三语：`简体中文` / `日本語` / `English`，2026-12-25 全栈落地）**：
+  - **四端统一语言持久化与跨端同步**：阿吉社区（`/`）、智能工作台（`/workbench/`）、Argi IM（`/im/`）、企业级管理后台（`/admin/`）共享 `localStorage` 语言键（`argiai_lang` / `way-lang`）与跨标签同步事件，登录前后均提供显眼的三语切换组件（保留母语自称 `简体中文` / `日本語` / `English`），同步切换 `<html lang>` 与页面 `<title>`
+  - **双层无损本地化引擎**：自包含高精度中日英词典 + 40+ 参数化正则模板（积分余额、倍率、阅读时长、分页、日期、复合标签）+ React 18 安全无损 DOM 文本/属性桥接器（严格排除代码块、流式 Markdown 与 TipTap 富文本编辑区，切回简体中文 100% 无损复原）
+  - **全栈后端多语言与动态内容缓存翻译**：四端请求自动携带 `X-Argi-Lang` 请求头，后端 38 项统一错误码及鉴权拦截按需本地化；新增 MySQL `i18n_translations` 持久缓存表与限流保护的 `POST /api/i18n/translate` 及 `GET /api/community/contents/{id}?lang=ja|en`，支持阿吉社区动态卡片与文章详情按需三语翻译并提供「查看中文原文 / 原文を表示」一键切换
 - [x] **一期 MVP 积分计费、模型倍率与可开关模拟/多渠道支付体系（2026-12-25 全栈落地）**：
   - **高精度原子积分账本**：统一换算 `¥1 = 1,000 积分`（底层整数 `micro_credits`，`1 积分 = 1,000 micro_credits`，金额整数分 `amount_fen`），基准单价 `2.0 积分 / 1K Tokens`；新老用户自动发放体验赠金（默认 `2,000 积分`，后台可调），优先消耗赠送积分、再扣充值积分，超管默认免扣费（可调）
   - **全站 6 大 AI 消费入口统一计费与上游真实 Token 采集**：覆盖工作台对话（Hermes & Direct，含 `/internal/llm/v1/*` 真实 `usage` 采集）、异步任务、Argi IM `@数字员工`（真人互聊免费）、外部 IM 渠道入站、邮件管家 AI 辅助与 Cron 定时推送；余额不足原子拦截返回 HTTP `402 INSUFFICIENT_CREDITS`，前端自动保留用户输入草稿并无损唤起充值弹窗

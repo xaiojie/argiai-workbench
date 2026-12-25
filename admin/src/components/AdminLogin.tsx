@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, Lock, ShieldAlert, ShieldCheck, User } from 'lucide-react';
 import { adminApi, getSavedAccount, setSavedAccount, setToken, type AuthMe } from '../lib/adminApi';
+import { LangSwitcher } from '../lib/i18n';
 import { BrandMark } from './BrandMark';
 
 export const AdminLogin: React.FC<{
@@ -17,7 +18,10 @@ export const AdminLogin: React.FC<{
 
   if (forbiddenUser) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-panel px-4">
+      <div className="min-h-screen flex items-center justify-center bg-panel px-4 relative">
+        <div className="fixed top-4 right-4 z-30">
+          <LangSwitcher variant="pill" />
+        </div>
         <div className="w-full max-w-md bg-surface border border-line rounded-3xl shadow-sm p-8 text-center space-y-4">
           <div className="w-12 h-12 rounded-2xl bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
             <ShieldAlert className="w-6 h-6" />
@@ -74,7 +78,10 @@ export const AdminLogin: React.FC<{
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-panel px-4">
+    <div className="min-h-screen flex items-center justify-center bg-panel px-4 relative">
+      <div className="fixed top-4 right-4 z-30">
+        <LangSwitcher variant="pill" />
+      </div>
       <div className="w-full max-w-sm bg-surface border border-line rounded-3xl shadow-sm p-7">
         <div className="mb-6 space-y-2.5">
           <BrandMark height={26} />

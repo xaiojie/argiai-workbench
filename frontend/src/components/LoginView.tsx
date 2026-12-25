@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, KeyRound, Lock, ShieldCheck, Smartphone, Ticket, User, UserPlus } from 'lucide-react';
 import { api, getSavedAccount, setSavedAccount, setToken } from '../lib/api';
+import { LangSwitcher } from '../lib/i18n';
 import { BrandMark } from './BrandMark';
 
 interface LoginViewProps {
@@ -134,7 +135,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
   const hasExtraModes = pubCfg.phone_sms_login || pubCfg.self_register;
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-panel px-4 py-8">
+    <div className="min-h-screen flex items-center justify-center bg-panel px-4 py-8 relative">
+      <div className="fixed top-4 right-4 z-30">
+        <LangSwitcher variant="pill" />
+      </div>
       <div className="w-full max-w-sm bg-surface border border-line rounded-3xl shadow-sm p-7">
         <div className="mb-5 space-y-2.5">
           <BrandMark height={28} />

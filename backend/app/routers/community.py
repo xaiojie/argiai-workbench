@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 
 from app.core.container import Container
 from app.core.errors import err
+from app.core.i18n import extract_request_lang, normalize_lang, translate_texts_with_cache
 from app.routers.deps import get_container
 
 router = APIRouter(prefix="/api/community", tags=["阿吉社区动态内容"])
@@ -44,23 +45,70 @@ def list_public_contents(
     return res
 
 
+def _localize_cms_item(ctn: Container, item: dict, lang: str) -> dict:
+    target = normalize_lang(lang)
+    if target == "zh":
+        return item
+    out = dict(item)
+    meta_texts = [
+        str(item.get("title") or ""),
+        str(item.get("summary") or ""),
+        str(item.get("kind") or ""),
+        str(item.get("status_label") or ""),
+    ]
+    tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+    meta_texts.extend(str(t) for t in tags if t)
+    meta_map = translate_texts_with_cache(ctn, meta_texts, target, is_rich_body=False)
+
+    out["orig_title"] = item.get("title") or ""
+    out["orig_summary"] = item.get("summary") or ""
+    out["orig_body"] = item.get("body") or ""
+    out["translated_lang"] = target
+
+    if item.get("title"):
+        out["title"] = meta_map.get(item["title"], item["title"])
+    if item.get("summary"):
+        out["summary"] = meta_map.get(item["summary"], item["summary"])
+    if item.get("kind"):
+        out["kind"] = meta_map.get(item["kind"], item["kind"])
+    if item.get("status_label"):
+        out["status_label"] = meta_map.get(item["status_label"], item["status_label"])
+    if tags:
+        out["tags"] = [meta_map.get(str(t), str(t)) for t in tags]
+
+    body = str(item.get("body") or "")
+    if body:
+        body_map = translate_texts_with_cache(ctn, [body], target, is_rich_body=True)
+        out["body"] = body_map.get(body, body)
+    return out
+
+
 @router.get("/contents/by-route")
 def get_public_content_by_route(
+    request: Request,
     route: str = Query(..., min_length=1),
+    lang: str | None = None,
     ctn: Container = Depends(get_container),
 ):
     item = ctn.store.get_community_content_by_source_route(route)
     if not item or item.get("status") != "published":
         raise err("NOT_FOUND", "内容不存在或尚未发布")
-    return item
+    effective_lang = normalize_lang(lang) if lang else extract_request_lang(request)
+    return _localize_cms_item(ctn, item, effective_lang)
 
 
 @router.get("/contents/{content_id}")
-def get_public_content(content_id: str, ctn: Container = Depends(get_container)):
+def get_public_content(
+    content_id: str,
+    request: Request,
+    lang: str | None = None,
+    ctn: Container = Depends(get_container),
+):
     item = ctn.store.get_community_content(content_id)
     if not item or item.get("status") != "published":
         raise err("NOT_FOUND", "内容不存在或尚未发布")
-    return item
+    effective_lang = normalize_lang(lang) if lang else extract_request_lang(request)
+    return _localize_cms_item(ctn, item, effective_lang)
 
 
 @media_router.get("/{filename}")

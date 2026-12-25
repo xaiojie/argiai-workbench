@@ -7,6 +7,7 @@ import { readFav, toggleFav } from "./WayDetail";
 import { cmsItemToCatalogItem, toRenderableHtml, type CmsSnapshot } from "./cmsCatalog";
 import { ArgiTryBanner } from "./CmsRichBlock";
 import { fetchCmsContentById, type PublicCmsItem } from "./workbenchBridge";
+import { useUiLang } from "./i18n";
 
 export function WayCmsArticle({
   id,
@@ -17,9 +18,11 @@ export function WayCmsArticle({
   onNavigate: Nav;
   cms: CmsSnapshot;
 }) {
+  const { lang } = useUiLang();
   const [article, setArticle] = React.useState<PublicCmsItem | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [notFound, setNotFound] = React.useState(false);
+  const [showOriginal, setShowOriginal] = React.useState(false);
   const [faved, setFaved] = React.useState(() => readFav().includes(`/article/${id}`));
   const [copied, setCopied] = React.useState(false);
 
@@ -27,7 +30,8 @@ export function WayCmsArticle({
     let alive = true;
     setLoading(true);
     setNotFound(false);
-    fetchCmsContentById(id).then((res) => {
+    setShowOriginal(false);
+    fetchCmsContentById(id, lang).then((res) => {
       if (!alive) return;
       if (!res) {
         setNotFound(true);
@@ -40,7 +44,7 @@ export function WayCmsArticle({
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, lang]);
 
   React.useEffect(() => {
     if (!copied) return;
@@ -78,8 +82,11 @@ export function WayCmsArticle({
   const modLabel = MODULE_LABEL[mod] || "阿吉社区";
   const modHref = MODULE_HREF[mod] || "/";
   const secEntry = (MODULE_MENU[mod] || []).find((s) => s.route === article.section_route);
-  const html = toRenderableHtml(article.body || "", article.body_format);
-  const plainLen = (article.body || "").replace(/<[^>]+>/g, "").trim().length;
+  const displayTitle = showOriginal && article.orig_title ? article.orig_title : article.title;
+  const displaySummary = showOriginal && article.orig_summary !== undefined ? article.orig_summary : article.summary;
+  const displayBody = showOriginal && article.orig_body ? article.orig_body : article.body || "";
+  const html = toRenderableHtml(displayBody, article.body_format);
+  const plainLen = displayBody.replace(/<[^>]+>/g, "").trim().length;
   const readMins = Math.max(1, Math.round(plainLen / 360));
   const routeKey = `/article/${article.id}`;
 
@@ -124,9 +131,35 @@ export function WayCmsArticle({
             ) : null}
             <span className="argi-cms-kind">{article.kind || "文章"}</span>
             {article.status_label ? <span className="way-tag way-tag-green">{article.status_label}</span> : null}
+            {article.translated_lang && article.orig_title ? (
+              <button
+                type="button"
+                data-no-i18n="true"
+                onClick={() => setShowOriginal((v) => !v)}
+                style={{
+                  marginLeft: "auto",
+                  border: "1px solid var(--w-line, rgba(148,163,184,0.3))",
+                  borderRadius: 999,
+                  padding: "3px 10px",
+                  fontSize: 11.5,
+                  background: "var(--w-bg-soft, rgba(124,58,237,0.08))",
+                  color: "var(--w-brand, #7c3aed)",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                }}
+              >
+                {article.translated_lang === "ja"
+                  ? showOriginal
+                    ? "🌐 日本語訳を表示"
+                    : "🌐 日本語に翻訳済み · 原文を表示"
+                  : showOriginal
+                    ? "🌐 Show English Translation"
+                    : "🌐 Translated to English · Show Original"}
+              </button>
+            ) : null}
           </div>
 
-          <h1 className="argi-article-title">{article.title}</h1>
+          <h1 className="argi-article-title">{displayTitle}</h1>
 
           <div className="argi-article-meta">
             <span>作者 <b>{article.author || "阿吉社区"}</b></span>
@@ -164,7 +197,7 @@ export function WayCmsArticle({
             </div>
           </div>
 
-          {article.summary ? <p className="argi-article-lead">{article.summary}</p> : null}
+          {displaySummary ? <p className="argi-article-lead">{displaySummary}</p> : null}
 
           {article.cover_url ? (
             <div className="argi-article-cover">

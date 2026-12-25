@@ -14,6 +14,7 @@ from typing import Any
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from app.core.i18n import extract_request_lang, localize_error_message
 from app.core.rbac import DEFAULT_TENANT_ID, Principal
 from app.store.sqlite_store import utcnow
 
@@ -27,6 +28,7 @@ WHITELIST = frozenset({
     "/api/auth/sms/send",
     "/api/auth/login-phone",
     "/api/community/contents",
+    "/api/i18n/translate",
     "/api/docs",
     "/api/openapi.json",
 })
@@ -408,19 +410,32 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
         token = extract_token(request)
         claims = self.container.auth.verify(token)
         principal, err_code = self.container.auth.resolve_principal(claims)
+        lang = extract_request_lang(request)
         if not principal:
             if err_code == "ACCOUNT_DISABLED":
                 return JSONResponse(
-                    {"code": "ACCOUNT_DISABLED", "message": "当前账号已被管理员禁用，请联系管理员", "detail": {"path": path}},
+                    {
+                        "code": "ACCOUNT_DISABLED",
+                        "message": localize_error_message("ACCOUNT_DISABLED", "当前账号已被管理员禁用，请联系管理员", lang),
+                        "detail": {"path": path},
+                    },
                     status_code=403,
                 )
             if err_code == "TENANT_SUSPENDED":
                 return JSONResponse(
-                    {"code": "TENANT_SUSPENDED", "message": "所属租户已暂停服务，请联系平台管理员", "detail": {"path": path}},
+                    {
+                        "code": "TENANT_SUSPENDED",
+                        "message": localize_error_message("TENANT_SUSPENDED", "所属租户已暂停服务，请联系平台管理员", lang),
+                        "detail": {"path": path},
+                    },
                     status_code=403,
                 )
             return JSONResponse(
-                {"code": "AUTH_REQUIRED", "message": "需要登录后才能访问该接口", "detail": {"path": path}},
+                {
+                    "code": "AUTH_REQUIRED",
+                    "message": localize_error_message("AUTH_REQUIRED", "需要登录后才能访问该接口", lang),
+                    "detail": {"path": path},
+                },
                 status_code=401,
             )
         # 应用级 audience/scope 边界隔离：纯社区受限 Token 不允许直调执行引擎或管理后台接口
@@ -435,7 +450,11 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(
                     {
                         "code": "TOKEN_AUDIENCE_FORBIDDEN",
-                        "message": "当前社区受限令牌无权直接调用执行引擎或管理接口，请通过工作台或交换令牌访问",
+                        "message": localize_error_message(
+                            "TOKEN_AUDIENCE_FORBIDDEN",
+                            "当前社区受限令牌无权直接调用执行引擎或管理接口，请通过工作台或交换令牌访问",
+                            lang,
+                        ),
                         "detail": {"aud": aud, "path": path},
                     },
                     status_code=403,

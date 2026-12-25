@@ -11,6 +11,7 @@ import { imageOf, tintOf } from "./wayImages";
 import { TypeIcon } from "./TypeIcon";
 import { ToolBrandBadge } from "./BrandIcons";
 import { providerLabel } from "../data/dataNature";
+import { useDynamicText } from "./dynamicTranslate";
 
 export type Nav = (path: string) => void;
 
@@ -131,6 +132,8 @@ export function ItemCard({
   const fields = fieldPairs(item);
   const external = item.route.startsWith("http");
   const tint = tintOf(item);
+  const titleText = useDynamicText(normalize(item.title));
+  const summaryText = useDynamicText(normalize(item.summary));
   return (
     <a
       className="way-card way-card-media"
@@ -161,9 +164,9 @@ export function ItemCard({
       </div>
       <div className="way-card-body">
         <div className="way-card-top">
-          <h3>{normalize(item.title)}</h3>
+          <h3>{titleText}</h3>
         </div>
-        <p>{normalize(item.summary)}</p>
+        <p>{summaryText}</p>
         {fields.length ? (
           <div className="way-fields">
             {fields.map((f, i) => (
@@ -216,6 +219,7 @@ export function CoverCard({
   void toneIndex;
   const tint = tintOf(item);
   const st = statusOf(item);
+  const titleText = useDynamicText(normalize(item.title));
   /* 活动卡在点开前就要能判断「还能不能去」：状态 + 时间都写进卡片 */
   const when = (item.facts ?? [])
     .map(normalize)
@@ -237,7 +241,7 @@ export function CoverCard({
         {item.type}
       </span>
       <span className={`co-status ${st.tone}`}>{st.text}</span>
-      <h3>{normalize(item.title)}</h3>
+      <h3>{titleText}</h3>
       <span className="meta">
         {when ? `${when} · ` : ""}
         {providerLabel(normalize(item.provider), item)}
