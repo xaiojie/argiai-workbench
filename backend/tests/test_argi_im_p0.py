@@ -38,7 +38,7 @@ def test_schema_v8_argi_id_and_token_audience_isolation(client: TestClient, auth
     me = client.get("/api/auth/me", headers=auth_headers)
     assert me.status_code == 200
     assert me.json()["argi_id"].startswith("argi_")
-    assert client.app.state.container.store.schema_version() == "8"
+    assert int(client.app.state.container.store.schema_version()) >= 8
 
     # 2. Exchange restricted community-only JWT token -> cannot call Hermes or create tasks!
     ex = client.post("/api/auth/token/exchange", headers=auth_headers, json={"target_audience": "community"})
@@ -182,7 +182,7 @@ def test_r05_r06_r07_r04_digital_employees_quotas_dual_confirm_and_stranger_turn
     acc = client.post(f"/api/im/friends/{fid}/decide", headers=h1, json={"decision": "accept"})
     assert acc.status_code == 200 and acc.json()["item"]["status"] == "accepted"
     r4 = client.post(f"/api/im/channels/{bdm_cid}/messages", headers=h2, json={"content": "授权后继续协作"})
-    assert r4.status_code == 200 and "免费体验轮次已用完" not in r4.json()["bot_replies"][0]["content"]
+    assert r4.status_code == 200 and not r4.json()["bot_replies"][0]["content"].startswith("⚠️")
 
 
 def test_task_card_4_stages_basic_im_ops_and_community_binding(client: TestClient, auth_headers: dict[str, str]):

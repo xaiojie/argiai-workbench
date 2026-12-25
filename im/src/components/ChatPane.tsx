@@ -70,6 +70,8 @@ export const ChatPane: React.FC<{
   onToggleRightDrawer: (tab?: 'tasks' | 'settings') => void;
   onChannelUpdated: () => Promise<void>;
   onTasksChanged: () => void;
+  onOpenRecharge?: (hint?: string) => void;
+  onCreditsChanged?: () => void;
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({
   me,
@@ -82,6 +84,8 @@ export const ChatPane: React.FC<{
   onToggleRightDrawer,
   onChannelUpdated,
   onTasksChanged,
+  onOpenRecharge,
+  onCreditsChanged,
   onToast,
 }) => {
   const [messages, setMessages] = useState<any[]>([]);
@@ -308,10 +312,18 @@ export const ChatPane: React.FC<{
         onEnd: () => {
           if (activeChannelRef.current !== targetCid) return;
           streamEnded = true;
+          onCreditsChanged?.();
           tryRelease();
         },
-        onError: (err) => {
+        onError: (err: any) => {
           if (activeChannelRef.current !== targetCid) return;
+          if (err?.code === 'INSUFFICIENT_CREDITS' || err?.status === 402) {
+            setDraft(text);
+            setMessages((prev) => prev.filter((m) => m.id !== optimisticKey));
+            cleanupStream();
+            onOpenRecharge?.(err?.message || '积分余额不足，请先充值或使用兑换码后继续与数字员工协作');
+            return;
+          }
           onToast(err.message || '消息发送失败', false);
           setMessages((prev) => prev.map((m) => (m.id === optimisticKey ? { ...m, _sendStatus: 'failed' } : m)));
           cleanupStream();

@@ -106,6 +106,9 @@ export interface AuthMe {
   job_title?: string;
   real_name_status: string;
   im_status: string;
+  credits_balance?: number;
+  billing_enabled?: boolean;
+  credits_exempt?: boolean;
   permissions: string[];
   features: Record<string, boolean>;
 }
@@ -193,6 +196,16 @@ export const imApi = {
   submitReport: (body: { target_type: 'message' | 'channel' | 'user' | 'bot'; target_id: string; channel_id?: string; reason: string; detail?: string }) =>
     req<{ item: any }>('/api/im/reports', { method: 'POST', body: JSON.stringify(body) }),
   listNotifications: () => req<{ items: any[]; unread: number }>('/api/notifications'),
+
+  // Billing & Credits
+  getBillingWallet: () => req<{ wallet: any; config: any; channels: any[]; sandbox_enabled: boolean; redeem_code_enabled: boolean }>('/api/billing/wallet'),
+  getBillingPackages: () => req<{ packages: any[]; channels: any[]; sandbox_enabled: boolean; redeem_code_enabled: boolean; config: any }>('/api/billing/packages'),
+  createPaymentOrder: (body: { package_id?: string; custom_amount_cny?: number; channel: string }) =>
+    req<{ order: any; pay_info: any }>('/api/billing/orders', { method: 'POST', body: JSON.stringify(body) }),
+  sandboxPayOrder: (orderNo: string) =>
+    req<{ ok: boolean; already_paid: boolean; order: any; wallet: any }>(`/api/billing/orders/${encodeURIComponent(orderNo)}/sandbox-pay`, { method: 'POST' }),
+  redeemCreditCode: (code: string) =>
+    req<{ ok: boolean; code: string; credits: number; wallet: any }>('/api/billing/redeem', { method: 'POST', body: JSON.stringify({ code }) }),
 };
 
 export interface ImStreamHandlers {
@@ -230,13 +243,15 @@ export function streamChannelMessage(
       });
       if (!resp.ok) {
         let msg = `发送失败 (${resp.status})`;
+        let code = 'HTTP_ERROR';
         try {
           const j = await resp.json();
           if (j?.message) msg = j.message;
+          if (j?.code) code = j.code;
         } catch {
           // ignore
         }
-        throw new Error(msg);
+        throw new ApiError(msg, resp.status, code);
       }
       if (!resp.body) {
         handlers.onEnd?.();

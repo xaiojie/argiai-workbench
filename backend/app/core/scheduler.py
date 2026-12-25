@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from app.core.billing import settle_simple_chat_call
 from app.core.im_connectors import send_connector_message
 
 logger = logging.getLogger("argiai.scheduler")
@@ -151,6 +152,21 @@ class CronScheduler:
                     max_tokens=1024,
                 )
                 reply_text = (resp.get("content") or "").strip()
+                if reply_text:
+                    try:
+                        settle_simple_chat_call(
+                            self.ctn,
+                            tenant_id=tid,
+                            username=job.get("created_by") or "owner",
+                            model=resp.get("model") or cfg.get("model") or "",
+                            raw_usage=resp.get("usage"),
+                            prompt_text=job["prompt"],
+                            completion_text=reply_text,
+                            latency_ms=int(resp.get("ms") or 0),
+                            source_scene="cron",
+                        )
+                    except Exception:
+                        pass
             if not reply_text:
                 reply_text = f"【定时推送 · {job['name']}】\n指令：{job['prompt']}\n（当前未检测到可用大模型 Key，已按规则完成定时触发记录）"
         except Exception as exc:

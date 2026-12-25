@@ -61,6 +61,10 @@ ERROR_TABLE: dict[str, tuple[str, int]] = {
     "REAL_NAME_REQUIRED": ("当前已开启实名发言要求，请先绑定手机号完成核验", 403),
     "GREETING_LIMIT_REACHED": ("未加好友最多发送 3 条招呼消息，请等待对方通过好友申请", 403),
     "CONTENT_BLOCKED": ("内容命中平台合规安全策略，已被拦截", 422),
+    "INSUFFICIENT_CREDITS": ("积分余额不足，请先充值或使用兑换码", 402),
+    "PAYMENT_CHANNEL_DISABLED": ("该支付方式当前未开启，请选择其他支付方式", 422),
+    "ORDER_NOT_FOUND": ("充值订单不存在", 404),
+    "REDEEM_CODE_INVALID": ("兑换码无效、已过期或已被使用", 422),
 }
 
 

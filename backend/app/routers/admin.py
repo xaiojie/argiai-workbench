@@ -1921,6 +1921,10 @@ class CreateProviderModelBody(BaseModel):
     enabled: bool = True
     is_default: bool = False
     sort_order: int = 0
+    billing_mode: str | None = None
+    input_multiplier: float | None = None
+    output_multiplier: float | None = None
+    fixed_credits: float | None = None
 
 
 class UpdateProviderModelBody(BaseModel):
@@ -1932,6 +1936,10 @@ class UpdateProviderModelBody(BaseModel):
     enabled: bool | None = None
     is_default: bool | None = None
     sort_order: int | None = None
+    billing_mode: str | None = None
+    input_multiplier: float | None = None
+    output_multiplier: float | None = None
+    fixed_credits: float | None = None
 
 
 class BatchProviderModelsBody(BaseModel):
@@ -2243,6 +2251,10 @@ def admin_create_provider_model(
         sort_order=body.sort_order,
         source="manual",
         preserve_existing_config=False,
+        billing_mode=body.billing_mode,
+        input_multiplier=body.input_multiplier,
+        output_multiplier=body.output_multiplier,
+        fixed_credits=body.fixed_credits,
     )
     hermes_sync = None
     if item["is_default"]:

@@ -5,6 +5,7 @@ import {
   Bot,
   Check,
   CheckSquare,
+  Coins,
   Compass,
   Copy,
   Hash,
@@ -27,6 +28,7 @@ import { ChatPane } from './components/ChatPane';
 import { ContactsPane } from './components/ContactsPane';
 import { DigitalEmployeesPane } from './components/DigitalEmployeesPane';
 import { RightDrawer } from './components/RightDrawer';
+import { ImRechargeModal } from './components/ImRechargeModal';
 
 type RailTab = 'messages' | 'contacts' | 'employees' | 'tasks';
 type FilterKind = 'all' | 'group' | 'dm' | 'bot_dm';
@@ -57,7 +59,21 @@ export const App: React.FC = () => {
   const [drawerTick, setDrawerTick] = useState(0);
   const [highlightMid, setHighlightMid] = useState('');
   const [copiedId, setCopiedId] = useState(false);
+  const [creditsBalance, setCreditsBalance] = useState<number>(0);
+  const [billingEnabled, setBillingEnabled] = useState<boolean>(true);
+  const [rechargeOpen, setRechargeOpen] = useState(false);
+  const [rechargeHint, setRechargeHint] = useState('');
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+
+  const refreshCredits = async () => {
+    try {
+      const res = await imApi.getBillingWallet();
+      if (typeof res.wallet?.balance === 'number') setCreditsBalance(res.wallet.balance);
+      if (typeof res.config?.billing_enabled === 'boolean') setBillingEnabled(res.config.billing_enabled);
+    } catch {
+      // ignore
+    }
+  };
 
   const showToast = (msg: string, ok = true) => {
     setToast({ msg, ok });
@@ -104,6 +120,8 @@ export const App: React.FC = () => {
         return;
       }
       setMe(user);
+      if (typeof user.credits_balance === 'number') setCreditsBalance(user.credits_balance);
+      if (typeof user.billing_enabled === 'boolean') setBillingEnabled(user.billing_enabled);
       setAuthChecked(true);
 
       const sp = new URLSearchParams(window.location.search);
@@ -248,6 +266,20 @@ export const App: React.FC = () => {
 
         {/* Bottom Switchers (Community & Workbench ONLY — ZERO /admin links!) */}
         <div className="flex flex-col items-center gap-2 w-full px-2">
+          {billingEnabled && (
+            <button
+              type="button"
+              onClick={() => {
+                setRechargeHint('');
+                setRechargeOpen(true);
+              }}
+              title={`可用积分：${creditsBalance} · 点击充值`}
+              className="w-11 h-11 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold bg-brand-soft/60 text-brand hover:bg-brand hover:text-white transition cursor-pointer"
+            >
+              <Coins className="w-4 h-4" />
+              <span>充值</span>
+            </button>
+          )}
           <a
             href="/workbench/"
             title="进入 ArgiAI 智能工作台"
@@ -303,7 +335,22 @@ export const App: React.FC = () => {
             <div className="p-3 border-b border-line space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="text-sm font-bold text-ink">Argi IM</div>
+                  <div className="text-sm font-bold text-ink flex items-center gap-1.5">
+                    <span>Argi IM</span>
+                    {billingEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRechargeHint('');
+                          setRechargeOpen(true);
+                        }}
+                        className="px-1.5 py-0.5 rounded-full bg-brand-soft text-brand text-[10px] font-semibold hover:bg-brand hover:text-white transition cursor-pointer"
+                        title="点击充值积分"
+                      >
+                        ⚡ {Math.round(creditsBalance).toLocaleString()}
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={handleCopyArgiId}
@@ -415,6 +462,11 @@ export const App: React.FC = () => {
             }}
             onChannelUpdated={() => refreshData(activeChannelId)}
             onTasksChanged={() => setDrawerTick((n) => n + 1)}
+            onOpenRecharge={(hint) => {
+              setRechargeHint(hint || '');
+              setRechargeOpen(true);
+            }}
+            onCreditsChanged={refreshCredits}
             onToast={showToast}
           />
 
@@ -483,6 +535,18 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <ImRechargeModal
+        open={rechargeOpen}
+        hint={rechargeHint}
+        onClose={() => {
+          setRechargeOpen(false);
+          setRechargeHint('');
+        }}
+        onRecharged={(bal) => {
+          setCreditsBalance(bal);
+          showToast(`积分充值成功，当前余额 ${bal} 积分`);
+        }}
+      />
     </div>
   );
 };

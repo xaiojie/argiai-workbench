@@ -57,6 +57,8 @@ interface WorkspaceChatProps {
   onApprovalsChanged: () => void;
   onPromotedToTask: (taskId: string) => void;
   onOpenSettings: () => void;
+  onOpenRecharge?: (hint?: string) => void;
+  onCreditsChanged?: () => void;
 }
 
 interface LiveState {
@@ -131,6 +133,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   onApprovalsChanged,
   onPromotedToTask,
   onOpenSettings,
+  onOpenRecharge,
+  onCreditsChanged,
 }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -813,6 +817,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               };
             }
             if (ev.type === 'receipt') {
+              const charged = Number(ev.payload?.usage?.credits_charged || 0);
+              if (charged > 0) {
+                setToast(`本轮对话消耗 ${charged} 积分（${ev.payload?.usage?.total_tokens || 0} tokens）`);
+                onCreditsChanged?.();
+              } else {
+                onCreditsChanged?.();
+              }
               return {
                 ...prev,
                 status: String(ev.payload.status || 'succeeded'),
@@ -874,6 +885,12 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         },
       );
     } catch (err: any) {
+      if (err?.code === 'INSUFFICIENT_CREDITS' || err?.status === 402) {
+        setInput(prompt);
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        onOpenRecharge?.(err?.message || '积分余额不足，请先充值或兑换卡密后继续对话');
+        return;
+      }
       setToast(err?.message || '发送失败');
       loadSession(sessionId);
     }
@@ -1517,6 +1534,28 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       <span className="font-medium truncate">
                         {activeModel?.display_name || '默认模型'}
                       </span>
+                      {activeModel && (
+                        <span
+                          className={`hidden sm:inline px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
+                            activeModel.billing_mode === 'free'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-subtle text-muted'
+                          }`}
+                          title={
+                            activeModel.billing_mode === 'free'
+                              ? '当前模型限时免费（0 积分）'
+                              : activeModel.billing_mode === 'per_call'
+                                ? `按次计费：${activeModel.fixed_credits || 0} 积分/次`
+                                : `输入 ${activeModel.input_multiplier ?? 1}x / 输出 ${activeModel.output_multiplier ?? 4}x`
+                          }
+                        >
+                          {activeModel.billing_mode === 'free'
+                            ? '限免'
+                            : activeModel.billing_mode === 'per_call'
+                              ? `${activeModel.fixed_credits || 0}分/次`
+                              : `${activeModel.input_multiplier ?? 1}x`}
+                        </span>
+                      )}
                       {activeModel?.capabilities?.includes('reasoning') && (
                         <span className="hidden sm:inline px-1.5 py-0.5 rounded-md text-[10px] bg-brand-soft text-brand font-semibold shrink-0">
                           思考
@@ -1594,6 +1633,26 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                                         </div>
                                       </div>
                                       <div className="flex items-center gap-1 shrink-0">
+                                        <span
+                                          className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
+                                            m.billing_mode === 'free'
+                                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                              : 'bg-subtle text-muted'
+                                          }`}
+                                          title={
+                                            m.billing_mode === 'free'
+                                              ? '限免模型（0 积分）'
+                                              : m.billing_mode === 'per_call'
+                                                ? `按次计费 ${m.fixed_credits || 0} 积分/次`
+                                                : `输入倍率 ${m.input_multiplier ?? 1}x · 输出倍率 ${m.output_multiplier ?? 4}x`
+                                          }
+                                        >
+                                          {m.billing_mode === 'free'
+                                            ? '限免'
+                                            : m.billing_mode === 'per_call'
+                                              ? `${m.fixed_credits || 0}分/次`
+                                              : `${m.input_multiplier ?? 1}x/${m.output_multiplier ?? 4}x`}
+                                        </span>
                                         {m.capabilities?.includes('reasoning') && (
                                           <span className="text-[9px] px-1.5 py-0.5 rounded bg-brand/10 text-brand font-medium">
                                             推理

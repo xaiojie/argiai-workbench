@@ -19,10 +19,17 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_QUOTAS, DEFAULT_TENANT_ID, SYSTEM_ROLES
+from app.store.billing_v9_ext import (
+    BillingV9StoreMixin,
+    MICRO_PER_CREDIT,
+    credits_to_micro,
+    infer_default_multipliers,
+    micro_to_credits,
+)
 from app.store.im_v8_ext import ImV8StoreMixin, make_argi_id_candidate
 from app.store.platform_ext import PlatformStoreMixin
 
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -668,12 +675,101 @@ CREATE TABLE IF NOT EXISTS im_reports (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS credit_wallets (
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL DEFAULT 'user',
+  owner_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  paid_micro INTEGER NOT NULL DEFAULT 0,
+  grant_micro INTEGER NOT NULL DEFAULT 0,
+  frozen_micro INTEGER NOT NULL DEFAULT 0,
+  daily_free_date TEXT DEFAULT '',
+  total_recharged_fen INTEGER NOT NULL DEFAULT 0,
+  total_consumed_micro INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS credit_ledger (
+  id TEXT PRIMARY KEY,
+  wallet_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL DEFAULT '',
+  tx_type TEXT NOT NULL,
+  delta_micro INTEGER NOT NULL,
+  balance_after_micro INTEGER NOT NULL DEFAULT 0,
+  ref_type TEXT DEFAULT '',
+  ref_id TEXT DEFAULT '',
+  model_id TEXT DEFAULT '',
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  multiplier_info TEXT DEFAULT '',
+  title TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recharge_packages (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subtitle TEXT DEFAULT '',
+  price_fen INTEGER NOT NULL,
+  credits_micro INTEGER NOT NULL,
+  bonus_micro INTEGER NOT NULL DEFAULT 0,
+  badge TEXT DEFAULT '',
+  limit_per_user INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_orders (
+  order_no TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'default',
+  user_id TEXT NOT NULL,
+  username TEXT NOT NULL DEFAULT '',
+  package_id TEXT DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  amount_fen INTEGER NOT NULL,
+  credits_micro INTEGER NOT NULL,
+  bonus_micro INTEGER NOT NULL DEFAULT 0,
+  channel TEXT NOT NULL DEFAULT 'sandbox',
+  pay_method TEXT NOT NULL DEFAULT 'qr',
+  status TEXT NOT NULL DEFAULT 'pending',
+  trade_no TEXT DEFAULT '',
+  pay_url TEXT DEFAULT '',
+  qr_code TEXT DEFAULT '',
+  raw_notify_json TEXT DEFAULT '{}',
+  paid_at TEXT DEFAULT '',
+  expires_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS redemption_codes (
+  id TEXT PRIMARY KEY,
+  batch_no TEXT NOT NULL DEFAULT '',
+  code TEXT UNIQUE NOT NULL,
+  credits_micro INTEGER NOT NULL,
+  max_uses INTEGER NOT NULL DEFAULT 1,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  used_by_json TEXT DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active',
+  expires_at TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_by TEXT DEFAULT 'owner',
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_pmodels_provider ON provider_models(provider_id, enabled);
 CREATE INDEX IF NOT EXISTS idx_im_conn_owner ON im_connectors(tenant_id, scope, owner_id);
 CREATE INDEX IF NOT EXISTS idx_im_conn_logs ON im_connector_logs(connector_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_im_friends_pair ON im_friendships(requester_type, requester_id, target_type, target_id);
 CREATE INDEX IF NOT EXISTS idx_im_mod_logs ON im_moderation_logs(tenant_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_im_reports_st ON im_reports(tenant_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_credit_ledger_user ON credit_ledger(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders(user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_redeem_batch ON redemption_codes(batch_no, status);
 """
 
 # -------------------- MySQL 8.0+ / 8.4 InnoDB UTF8MB4 DDL --------------------
@@ -1419,6 +1515,104 @@ MYSQL_DDL_STATEMENTS: list[str] = [
       KEY idx_im_reports_t (tenant_id, status, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS credit_wallets (
+      id VARCHAR(96) PRIMARY KEY,
+      owner_type VARCHAR(24) NOT NULL DEFAULT 'user',
+      owner_id VARCHAR(64) NOT NULL,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      paid_micro BIGINT NOT NULL DEFAULT 0,
+      grant_micro BIGINT NOT NULL DEFAULT 0,
+      frozen_micro BIGINT NOT NULL DEFAULT 0,
+      daily_free_date VARCHAR(16) NOT NULL DEFAULT '',
+      total_recharged_fen BIGINT NOT NULL DEFAULT 0,
+      total_consumed_micro BIGINT NOT NULL DEFAULT 0,
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_wallets_tenant (tenant_id, owner_type)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS credit_ledger (
+      id VARCHAR(64) PRIMARY KEY,
+      wallet_id VARCHAR(96) NOT NULL,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      user_id VARCHAR(64) NOT NULL DEFAULT '',
+      tx_type VARCHAR(32) NOT NULL,
+      delta_micro BIGINT NOT NULL,
+      balance_after_micro BIGINT NOT NULL DEFAULT 0,
+      ref_type VARCHAR(32) NOT NULL DEFAULT '',
+      ref_id VARCHAR(96) NOT NULL DEFAULT '',
+      model_id VARCHAR(191) NOT NULL DEFAULT '',
+      prompt_tokens INT NOT NULL DEFAULT 0,
+      completion_tokens INT NOT NULL DEFAULT 0,
+      multiplier_info VARCHAR(255) NOT NULL DEFAULT '',
+      title VARCHAR(255) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_credit_ledger_user (user_id, created_at),
+      KEY idx_credit_ledger_t (tenant_id, tx_type, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS recharge_packages (
+      id VARCHAR(64) PRIMARY KEY,
+      title VARCHAR(128) NOT NULL,
+      subtitle VARCHAR(255) NOT NULL DEFAULT '',
+      price_fen INT NOT NULL,
+      credits_micro BIGINT NOT NULL,
+      bonus_micro BIGINT NOT NULL DEFAULT 0,
+      badge VARCHAR(48) NOT NULL DEFAULT '',
+      limit_per_user INT NOT NULL DEFAULT 0,
+      sort_order INT NOT NULL DEFAULT 0,
+      enabled TINYINT NOT NULL DEFAULT 1,
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      order_no VARCHAR(64) PRIMARY KEY,
+      tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+      user_id VARCHAR(64) NOT NULL,
+      username VARCHAR(128) NOT NULL DEFAULT '',
+      package_id VARCHAR(64) NOT NULL DEFAULT '',
+      title VARCHAR(191) NOT NULL DEFAULT '',
+      amount_fen INT NOT NULL,
+      credits_micro BIGINT NOT NULL,
+      bonus_micro BIGINT NOT NULL DEFAULT 0,
+      channel VARCHAR(32) NOT NULL DEFAULT 'sandbox',
+      pay_method VARCHAR(32) NOT NULL DEFAULT 'qr',
+      status VARCHAR(32) NOT NULL DEFAULT 'pending',
+      trade_no VARCHAR(128) NOT NULL DEFAULT '',
+      pay_url TEXT,
+      qr_code TEXT,
+      raw_notify_json LONGTEXT,
+      paid_at VARCHAR(40) NOT NULL DEFAULT '',
+      expires_at VARCHAR(40) NOT NULL DEFAULT '',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_orders_user (user_id, status, created_at),
+      KEY idx_orders_tenant (tenant_id, status, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS redemption_codes (
+      id VARCHAR(64) PRIMARY KEY,
+      batch_no VARCHAR(64) NOT NULL DEFAULT '',
+      code VARCHAR(64) NOT NULL,
+      credits_micro BIGINT NOT NULL,
+      max_uses INT NOT NULL DEFAULT 1,
+      used_count INT NOT NULL DEFAULT 0,
+      used_by_json LONGTEXT,
+      status VARCHAR(24) NOT NULL DEFAULT 'active',
+      expires_at VARCHAR(40) NOT NULL DEFAULT '',
+      note VARCHAR(255) NOT NULL DEFAULT '',
+      created_by VARCHAR(128) NOT NULL DEFAULT 'owner',
+      created_at VARCHAR(40) NOT NULL,
+      UNIQUE KEY uk_redeem_code (code),
+      KEY idx_redeem_batch (batch_no, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
 
 ALL_TABLES: tuple[str, ...] = (
@@ -1452,6 +1646,11 @@ ALL_TABLES: tuple[str, ...] = (
     "im_moderation_rules",
     "im_moderation_logs",
     "im_reports",
+    "credit_wallets",
+    "credit_ledger",
+    "recharge_packages",
+    "payment_orders",
+    "redemption_codes",
     "scheduled_jobs",
     "notifications",
     "kb_spaces",
@@ -1529,6 +1728,13 @@ _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("kb_documents", "scope", "VARCHAR(24) NOT NULL DEFAULT 'tenant'"),
     ("kb_documents", "owner_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
     ("scheduled_jobs", "target_connector_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("provider_models", "billing_mode", "VARCHAR(24) NOT NULL DEFAULT 'token'"),
+    ("provider_models", "input_multiplier", "DOUBLE NOT NULL DEFAULT 1.0"),
+    ("provider_models", "output_multiplier", "DOUBLE NOT NULL DEFAULT 4.0"),
+    ("provider_models", "fixed_credits_micro", "BIGINT NOT NULL DEFAULT 0"),
+    ("token_usage", "credits_charged_micro", "BIGINT NOT NULL DEFAULT 0"),
+    ("token_usage", "billing_rate_json", "TEXT"),
+    ("token_usage", "source_scene", "VARCHAR(32) NOT NULL DEFAULT 'workbench_chat'"),
 ]
 
 
@@ -1566,7 +1772,7 @@ def _scope_tenant(tenant_id: str | None) -> str | None:
     return val
 
 
-class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
+class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
     """统一多引擎持久化存储（自动识别 mysql:// 使用 PyMySQL 8.0+，否则回落 SQLite WAL）。"""
 
     def __init__(self, target: str | Path):
@@ -1589,6 +1795,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
         self._seed_defaults()
         self._seed_platform_defaults()
         self._seed_im_v8_defaults()
+        self._seed_billing_v9_defaults()
 
     # ---------------- Connection & Dialect Primitives ----------------
     @contextmanager
@@ -2148,6 +2355,10 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
             )
             if self.dialect == "mysql":
                 cur.close()
+        try:
+            self.ensure_user_wallet(uid, tenant_id)
+        except Exception:
+            pass
         return self.get_user(uid)  # type: ignore[return-value]
 
     def update_user(self, uid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
@@ -3387,18 +3598,22 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
         cost_cny: float = 0.0,
         latency_ms: int = 0,
         status: str = "succeeded",
+        credits_charged_micro: int = 0,
+        billing_rate_json: str = "",
+        source_scene: str = "workbench_chat",
     ) -> dict[str, Any]:
         uid = f"USG-{uuid.uuid4().hex[:10]}"
         now = utcnow()
         p_t = max(0, int(prompt_tokens))
         c_t = max(0, int(completion_tokens))
         tot = max(p_t + c_t, int(total_tokens))
+        cm = max(0, int(credits_charged_micro))
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
                 "INSERT INTO token_usage(id, tenant_id, user_id, username, run_id, session_id, task_id, runner, provider, model, "
-                "prompt_tokens, completion_tokens, total_tokens, cost_cny, latency_ms, status, created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "prompt_tokens, completion_tokens, total_tokens, cost_cny, latency_ms, status, credits_charged_micro, billing_rate_json, source_scene, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     uid,
                     tenant_id or DEFAULT_TENANT_ID,
@@ -3416,12 +3631,22 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
                     round(float(cost_cny), 6),
                     max(0, int(latency_ms)),
                     status,
+                    cm,
+                    billing_rate_json or "",
+                    (source_scene or "workbench_chat")[:32],
                     now,
                 ),
             )
             if self.dialect == "mysql":
                 cur.close()
-        return {"id": uid, "total_tokens": tot, "cost_cny": round(float(cost_cny), 6), "created_at": now}
+        return {
+            "id": uid,
+            "total_tokens": tot,
+            "cost_cny": round(float(cost_cny), 6),
+            "credits_charged_micro": cm,
+            "credits_charged": micro_to_credits(cm),
+            "created_at": now,
+        }
 
     def usage_analytics(self, *, tenant_id: str | None = None, days: int = 14) -> dict[str, Any]:
         sc = _scope_tenant(tenant_id)
@@ -3674,6 +3899,12 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
         d["is_default"] = bool(d.get("is_default"))
         d["context_length"] = int(d.get("context_length") or 128000)
         d["sort_order"] = int(d.get("sort_order") or 0)
+        d["billing_mode"] = str(d.get("billing_mode") or "token")
+        d["input_multiplier"] = round(float(d.get("input_multiplier") if d.get("input_multiplier") is not None else 1.0), 4)
+        d["output_multiplier"] = round(float(d.get("output_multiplier") if d.get("output_multiplier") is not None else 4.0), 4)
+        fm = max(0, int(d.get("fixed_credits_micro") or 0))
+        d["fixed_credits_micro"] = fm
+        d["fixed_credits"] = micro_to_credits(fm)
         try:
             caps = json.loads(d.pop("capabilities_json", None) or '["chat","tools"]')
             d["capabilities"] = caps if isinstance(caps, list) else ["chat", "tools"]
@@ -3724,6 +3955,10 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
         sort_order: int = 0,
         source: str = "fetched",
         preserve_existing_config: bool = False,
+        billing_mode: str | None = None,
+        input_multiplier: float | None = None,
+        output_multiplier: float | None = None,
+        fixed_credits: float | None = None,
     ) -> dict[str, Any]:
         pid = provider_id.strip()
         raw_mid = model_id.strip()
@@ -3732,7 +3967,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
         now = utcnow()
         if existing:
             if preserve_existing_config:
-                # 拉取同步时保留管理员已经自定义好的展示名、图标、开关与默认态
+                # 拉取同步时保留管理员已经自定义好的展示名、图标、开关、倍率与默认态
                 return existing
             patch: dict[str, Any] = {
                 "display_name": display_name.strip() or existing["display_name"],
@@ -3744,7 +3979,23 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
                 "is_default": is_default,
                 "sort_order": sort_order,
             }
+            if billing_mode is not None:
+                patch["billing_mode"] = billing_mode
+            if input_multiplier is not None:
+                patch["input_multiplier"] = input_multiplier
+            if output_multiplier is not None:
+                patch["output_multiplier"] = output_multiplier
+            if fixed_credits is not None:
+                patch["fixed_credits"] = fixed_credits
             return self.update_provider_model(key, patch) or existing
+
+        inf_mode, inf_in, inf_out = infer_default_multipliers(raw_mid)
+        bm = (billing_mode or inf_mode).strip().lower()
+        if bm not in ("token", "per_call", "free"):
+            bm = "token"
+        in_mul = max(0.0, float(input_multiplier if input_multiplier is not None else inf_in))
+        out_mul = max(0.0, float(output_multiplier if output_multiplier is not None else inf_out))
+        fx_micro = credits_to_micro(fixed_credits) if fixed_credits is not None else 0
 
         caps_json = json.dumps(capabilities if capabilities is not None else ["chat", "tools"], ensure_ascii=False)
         with self._lock, self._conn() as conn:
@@ -3755,8 +4006,9 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
             cur = self._exec(
                 conn,
                 "INSERT INTO provider_models(id, provider_id, model_id, display_name, icon, group_name, capabilities_json, "
-                "context_length, enabled, is_default, sort_order, source, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "context_length, enabled, is_default, sort_order, source, billing_mode, input_multiplier, output_multiplier, "
+                "fixed_credits_micro, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     key,
                     pid,
@@ -3770,6 +4022,10 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
                     1 if is_default else 0,
                     int(sort_order or 0),
                     (source or "fetched").strip(),
+                    bm,
+                    in_mul,
+                    out_mul,
+                    fx_micro,
                     now,
                     now,
                 ),
@@ -3786,6 +4042,18 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin):
         for k in ("display_name", "icon", "group_name", "source"):
             if k in patch and patch[k] is not None:
                 cols[k] = str(patch[k]).strip()
+        if "billing_mode" in patch and patch["billing_mode"] is not None:
+            bm = str(patch["billing_mode"]).strip().lower()
+            if bm in ("token", "per_call", "free"):
+                cols["billing_mode"] = bm
+        if "input_multiplier" in patch and patch["input_multiplier"] is not None:
+            cols["input_multiplier"] = max(0.0, round(float(patch["input_multiplier"]), 4))
+        if "output_multiplier" in patch and patch["output_multiplier"] is not None:
+            cols["output_multiplier"] = max(0.0, round(float(patch["output_multiplier"]), 4))
+        if "fixed_credits_micro" in patch and patch["fixed_credits_micro"] is not None:
+            cols["fixed_credits_micro"] = max(0, int(patch["fixed_credits_micro"]))
+        elif "fixed_credits" in patch and patch["fixed_credits"] is not None:
+            cols["fixed_credits_micro"] = max(0, credits_to_micro(patch["fixed_credits"]))
         if "capabilities" in patch and isinstance(patch["capabilities"], list):
             cols["capabilities_json"] = json.dumps([str(c).strip() for c in patch["capabilities"] if str(c).strip()], ensure_ascii=False)
         if "context_length" in patch and patch["context_length"] is not None:

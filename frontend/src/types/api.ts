@@ -14,6 +14,9 @@ export interface AuthMe {
   avatar_color?: string;
   avatar_url?: string;
   role_title?: string;
+  credits_balance?: number;
+  billing_enabled?: boolean;
+  credits_exempt?: boolean;
   features?: Record<string, boolean>;
   auth_enabled: boolean;
 }
@@ -29,6 +32,11 @@ export interface UserProfile {
   avatar_color: string;
   avatar_url?: string;
   email?: string;
+  credits_balance?: number;
+  paid_credits?: number;
+  grant_credits?: number;
+  billing_enabled?: boolean;
+  credits_exempt?: boolean;
   preferences?: Record<string, any>;
 }
 
@@ -98,6 +106,10 @@ export interface AvailableModelItem {
   capabilities: string[];
   context_length: number;
   is_default: boolean;
+  billing_mode?: 'token' | 'per_call' | 'free';
+  input_multiplier?: number;
+  output_multiplier?: number;
+  fixed_credits?: number;
 }
 
 export interface AvailableModelProvider {

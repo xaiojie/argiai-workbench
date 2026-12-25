@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.core.billing import assert_sufficient_credits
 from app.core.container import Container
 from app.core.errors import err
 from app.core.rbac import Principal
@@ -74,6 +75,13 @@ def create_task(
     if body.run_immediately:
         if ctn.runs.active_count() >= ctn.max_parallel(principal.tenant_id):
             raise err("CONCURRENCY_LIMIT")
+        assert_sufficient_credits(
+            ctn,
+            tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+            username=principal.username,
+            is_super_admin=principal.is_super_admin,
+        )
         prompt = body.description.strip() or body.title.strip()
         run = ctn.runs.start(
             RunRequest(
@@ -142,6 +150,14 @@ def run_task(
             return {"run_id": old_rid, "status": old["status"] if old else "queued", "deduped": True}
     if ctn.runs.active_count() >= ctn.max_parallel(principal.tenant_id):
         raise err("CONCURRENCY_LIMIT")
+    assert_sufficient_credits(
+        ctn,
+        tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        username=principal.username,
+        is_super_admin=principal.is_super_admin,
+        model_key=task.get("model") or "",
+    )
 
     payload = body or RunTaskBody()
     prompt = (payload.prompt or task.get("description") or task["title"]).strip()

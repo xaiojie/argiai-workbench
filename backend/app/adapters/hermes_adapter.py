@@ -15,6 +15,7 @@ from typing import Any, Iterator
 
 import httpx
 
+from app.core.billing import pop_proxy_llm_usage_since
 from app.core.pricing import normalize_usage
 from app.core.redact import collect_runtime_secrets, redact_secrets
 from app.core.runtime import RunContext, RunRequest
@@ -40,6 +41,7 @@ class HermesRunner:
         memory,
         skills,
         policy,
+        billing_settle=None,
     ):
         self.endpoint = endpoint.rstrip("/")
         if not self.endpoint.endswith("/v1"):
@@ -52,6 +54,7 @@ class HermesRunner:
         self.memory = memory
         self.skills = skills
         self.policy = policy
+        self.billing_settle = billing_settle
 
     def _headers(self, *, sse: bool = False) -> dict[str, str]:
         h = {"Content-Type": "application/json"}
@@ -533,28 +536,55 @@ class HermesRunner:
         )
         artifact = self._save_artifact(req, ctx, hermes_rid, model, text, tool_log)
         elapsed_ms = int((time.time() - t0) * 1000)
+        raw_u = detail.get("usage") if isinstance(detail.get("usage"), dict) else None
+        if not raw_u or not (raw_u.get("prompt_tokens") or raw_u.get("total_tokens")):
+            proxy_u = pop_proxy_llm_usage_since(t0, model)
+            if proxy_u:
+                raw_u = proxy_u
         usage_info = normalize_usage(
-            detail.get("usage") if isinstance(detail.get("usage"), dict) else None,
+            raw_u,
             prompt_text=req.prompt + "\n" + "\n".join(m.get("content", "") for m in req.history[-8:]),
             completion_text=text + "\n" + reasoning,
             model=model,
         )
         try:
-            self.store.record_token_usage(
-                tenant_id=ctx.tenant_id,
-                username=ctx.subject,
-                run_id=ctx.run_id,
-                session_id=req.session_id,
-                task_id=req.task_id,
-                runner=self.name,
-                model=model,
-                prompt_tokens=usage_info["prompt_tokens"],
-                completion_tokens=usage_info["completion_tokens"],
-                total_tokens=usage_info["total_tokens"],
-                cost_cny=usage_info["cost_cny"],
-                latency_ms=elapsed_ms,
-                status="succeeded" if ok else "failed",
-            )
+            if self.billing_settle:
+                billed = self.billing_settle(
+                    tenant_id=ctx.tenant_id,
+                    username=ctx.subject,
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    runner=self.name,
+                    model=model,
+                    model_key=req.model_key,
+                    prompt_tokens=usage_info["prompt_tokens"],
+                    completion_tokens=usage_info["completion_tokens"],
+                    total_tokens=usage_info["total_tokens"],
+                    cost_cny=usage_info["cost_cny"],
+                    latency_ms=elapsed_ms,
+                    status="succeeded" if ok else "failed",
+                    source_scene="task" if req.kind == "task" else "workbench_chat",
+                )
+                usage_info["credits_charged"] = billed.get("credits_charged", 0.0)
+                usage_info["balance_after"] = billed.get("balance_after")
+                usage_info["billing_exempt"] = billed.get("exempt", False)
+            else:
+                self.store.record_token_usage(
+                    tenant_id=ctx.tenant_id,
+                    username=ctx.subject,
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    runner=self.name,
+                    model=model,
+                    prompt_tokens=usage_info["prompt_tokens"],
+                    completion_tokens=usage_info["completion_tokens"],
+                    total_tokens=usage_info["total_tokens"],
+                    cost_cny=usage_info["cost_cny"],
+                    latency_ms=elapsed_ms,
+                    status="succeeded" if ok else "failed",
+                )
         except Exception:
             pass
         yield self.receipts.emit(

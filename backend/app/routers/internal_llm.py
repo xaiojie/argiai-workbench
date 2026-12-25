@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 from typing import Any
 
 import httpx
@@ -15,6 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.adapters.openai_client import _pick_proxy
+from app.core.billing import record_proxy_llm_usage
 from app.core.container import Container
 from app.routers.deps import get_container
 
@@ -90,10 +92,15 @@ async def internal_chat_completions(request: Request, ctn: Container = Depends(g
         try:
             async with httpx.AsyncClient(timeout=timeout, trust_env=False, proxy=proxy) as client:
                 r = await client.post(target_url, json=payload, headers=headers)
-            return JSONResponse(
-                content=r.json() if "json" in (r.headers.get("content-type") or "").lower() else {"raw": r.text},
-                status_code=r.status_code,
-            )
+            body_out = r.json() if "json" in (r.headers.get("content-type") or "").lower() else {"raw": r.text}
+            if isinstance(body_out, dict) and isinstance(body_out.get("usage"), dict):
+                u = body_out["usage"]
+                record_proxy_llm_usage(
+                    model=real_model,
+                    prompt_tokens=int(u.get("prompt_tokens") or u.get("input_tokens") or 0),
+                    completion_tokens=int(u.get("completion_tokens") or u.get("output_tokens") or 0),
+                )
+            return JSONResponse(content=body_out, status_code=r.status_code)
         except Exception as exc:
             return JSONResponse(
                 {"error": {"message": f"Upstream proxy error: {type(exc).__name__}", "type": "upstream_error"}},
@@ -101,6 +108,7 @@ async def internal_chat_completions(request: Request, ctn: Container = Depends(g
             )
 
     async def _stream_gen():
+        buf = ""
         try:
             async with httpx.AsyncClient(timeout=timeout, trust_env=False, proxy=proxy) as client:
                 async with client.stream("POST", target_url, json=payload, headers=headers) as resp:
@@ -110,6 +118,24 @@ async def internal_chat_completions(request: Request, ctn: Container = Depends(g
                         return
                     async for chunk in resp.aiter_bytes():
                         if chunk:
+                            try:
+                                buf += chunk.decode("utf-8", errors="ignore")
+                                while "\n" in buf:
+                                    line, buf = buf.split("\n", 1)
+                                    ls = line.strip()
+                                    if ls.startswith("data:") and '"usage"' in ls:
+                                        p = ls[5:].strip()
+                                        if p and p != "[DONE]":
+                                            obj = json.loads(p)
+                                            u = obj.get("usage") if isinstance(obj, dict) else None
+                                            if isinstance(u, dict):
+                                                record_proxy_llm_usage(
+                                                    model=real_model,
+                                                    prompt_tokens=int(u.get("prompt_tokens") or u.get("input_tokens") or 0),
+                                                    completion_tokens=int(u.get("completion_tokens") or u.get("output_tokens") or 0),
+                                                )
+                            except Exception:
+                                pass
                             yield chunk
         except Exception as exc:
             yield f'data: {{"error": {{"message": "Upstream stream interrupted: {type(exc).__name__}"}}}}\n\ndata: [DONE]\n\n'.encode("utf-8")

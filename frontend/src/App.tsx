@@ -11,12 +11,19 @@ import { BrainView } from './components/BrainView';
 import { EnterpriseAppsView } from './components/EnterpriseAppsView';
 import { SettingsView } from './components/SettingsView';
 import { ProfileView, type ProfileSubTab } from './components/ProfileView';
+import { RechargeModal } from './components/RechargeModal';
 import { BrandMark } from './components/BrandMark';
 
 function readInitialTab(): NavTab {
   const t = new URLSearchParams(window.location.search).get('tab');
   if (t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat' || t === 'profile' || t === 'im' || t === 'apps') return t;
   return 'chat';
+}
+
+function readInitialProfileSubTab(): ProfileSubTab {
+  const s = new URLSearchParams(window.location.search).get('sub');
+  if (s === 'billing' || s === 'edit' || s === 'saved' || s === 'security' || s === 'overview') return s;
+  return 'overview';
 }
 
 class ModuleErrorBoundary extends React.Component<
@@ -69,7 +76,12 @@ export const App: React.FC = () => {
   const [permissions, setPermissions] = useState<string[]>([]);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>(readInitialTab);
-  const [profileSubTab, setProfileSubTab] = useState<ProfileSubTab>('overview');
+  const [profileSubTab, setProfileSubTab] = useState<ProfileSubTab>(readInitialProfileSubTab);
+  const [creditsBalance, setCreditsBalance] = useState<number>(0);
+  const [billingEnabled, setBillingEnabled] = useState<boolean>(true);
+  const [creditsExempt, setCreditsExempt] = useState<boolean>(false);
+  const [rechargeOpen, setRechargeOpen] = useState<boolean>(() => new URLSearchParams(window.location.search).get('recharge') === '1');
+  const [rechargeHint, setRechargeHint] = useState<string>('');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(
     () => (localStorage.getItem('argiai_theme') || localStorage.getItem('way-theme')) === 'dark',
@@ -117,6 +129,9 @@ export const App: React.FC = () => {
         setCanAutoApprove(Boolean(me.can_auto_approve));
         setFeatures(me.features || {});
         setPermissions(me.permissions || []);
+        if (typeof me.credits_balance === 'number') setCreditsBalance(me.credits_balance);
+        if (typeof me.billing_enabled === 'boolean') setBillingEnabled(me.billing_enabled);
+        if (typeof me.credits_exempt === 'boolean') setCreditsExempt(me.credits_exempt);
       }
     } catch {
       // ignore
@@ -221,6 +236,9 @@ export const App: React.FC = () => {
           setCanAutoApprove(Boolean(me.can_auto_approve));
           setFeatures(me.features || {});
           setPermissions(me.permissions || []);
+          if (typeof me.credits_balance === 'number') setCreditsBalance(me.credits_balance);
+          if (typeof me.billing_enabled === 'boolean') setBillingEnabled(me.billing_enabled);
+          if (typeof me.credits_exempt === 'boolean') setCreditsExempt(me.credits_exempt);
           await bootstrapAuthed(me.subject);
           return;
         }
@@ -339,6 +357,13 @@ export const App: React.FC = () => {
         avatarColor={avatarColor}
         avatarUrl={avatarUrl}
         roleTitle={roleTitle}
+        creditsBalance={creditsBalance}
+        billingEnabled={billingEnabled}
+        creditsExempt={creditsExempt}
+        onOpenRecharge={() => {
+          setRechargeHint('');
+          setRechargeOpen(true);
+        }}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
         onLogout={handleLogout}
@@ -382,6 +407,11 @@ export const App: React.FC = () => {
                 setActiveTab('tasks');
               }}
               onOpenSettings={() => setActiveTab('settings')}
+              onOpenRecharge={(hint) => {
+                setRechargeHint(hint || '');
+                setRechargeOpen(true);
+              }}
+              onCreditsChanged={refreshProfileIdentity}
             />
           )}
           {activeTab === 'im' && isFeatOn('im_group_chat') && (
@@ -415,6 +445,7 @@ export const App: React.FC = () => {
               dark={dark}
               onToggleTheme={() => setDark((d) => !d)}
               onProfileUpdated={refreshProfileIdentity}
+              onCreditsChanged={refreshProfileIdentity}
               onOpenSession={(sid) => {
                 if (sid) setActiveSessionId(sid);
                 setActiveTab('chat');
@@ -438,6 +469,18 @@ export const App: React.FC = () => {
           </ModuleErrorBoundary>
         </main>
       </div>
+      <RechargeModal
+        open={rechargeOpen}
+        hint={rechargeHint}
+        onClose={() => {
+          setRechargeOpen(false);
+          setRechargeHint('');
+        }}
+        onRecharged={(bal) => {
+          setCreditsBalance(bal);
+          refreshProfileIdentity();
+        }}
+      />
     </div>
   );
 };

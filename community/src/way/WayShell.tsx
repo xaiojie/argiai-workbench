@@ -1,6 +1,7 @@
 import React from "react";
 import {
   ChevronDown,
+  Coins,
   Languages,
   LogOut,
   MessagesSquare,
@@ -198,6 +199,13 @@ export function WayShell({
                     <a href="/im/" className="argi-ud-item">
                       <MessagesSquare size={14} />
                       <span>{t("Argi IM")}</span>
+                    </a>
+                    <a href="/workbench/?tab=profile&sub=billing" className="argi-ud-item">
+                      <Coins size={14} />
+                      <span>
+                        {t("积分充值与账单")}
+                        {typeof auth.creditsBalance === "number" ? `（${Math.round(auth.creditsBalance).toLocaleString()}）` : ""}
+                      </span>
                     </a>
                     <button
                       type="button"

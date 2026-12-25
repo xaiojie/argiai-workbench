@@ -98,6 +98,7 @@ class DirectAgentRunner:
         mcp,
         policy,
         max_steps: int = 8,
+        billing_settle=None,
     ):
         self.model = model_client
         self.store = store
@@ -108,6 +109,7 @@ class DirectAgentRunner:
         self.mcp = mcp
         self.policy = policy
         self.max_steps = max(2, int(max_steps))
+        self.billing_settle = billing_settle
 
     def _build_system_prompt(self, req: RunRequest) -> str:
         parts = [
@@ -437,21 +439,43 @@ class DirectAgentRunner:
             model=model_used,
         )
         try:
-            self.store.record_token_usage(
-                tenant_id=ctx.tenant_id,
-                username=ctx.subject,
-                run_id=ctx.run_id,
-                session_id=req.session_id,
-                task_id=req.task_id,
-                runner=self.name,
-                model=model_used,
-                prompt_tokens=usage_info["prompt_tokens"],
-                completion_tokens=usage_info["completion_tokens"],
-                total_tokens=usage_info["total_tokens"],
-                cost_cny=usage_info["cost_cny"],
-                latency_ms=elapsed_ms,
-                status="succeeded",
-            )
+            if self.billing_settle:
+                billed = self.billing_settle(
+                    tenant_id=ctx.tenant_id,
+                    username=ctx.subject,
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    runner=self.name,
+                    model=model_used,
+                    model_key=req.model_key,
+                    prompt_tokens=usage_info["prompt_tokens"],
+                    completion_tokens=usage_info["completion_tokens"],
+                    total_tokens=usage_info["total_tokens"],
+                    cost_cny=usage_info["cost_cny"],
+                    latency_ms=elapsed_ms,
+                    status="succeeded",
+                    source_scene="task" if req.kind == "task" else "workbench_chat",
+                )
+                usage_info["credits_charged"] = billed.get("credits_charged", 0.0)
+                usage_info["balance_after"] = billed.get("balance_after")
+                usage_info["billing_exempt"] = billed.get("exempt", False)
+            else:
+                self.store.record_token_usage(
+                    tenant_id=ctx.tenant_id,
+                    username=ctx.subject,
+                    run_id=ctx.run_id,
+                    session_id=req.session_id,
+                    task_id=req.task_id,
+                    runner=self.name,
+                    model=model_used,
+                    prompt_tokens=usage_info["prompt_tokens"],
+                    completion_tokens=usage_info["completion_tokens"],
+                    total_tokens=usage_info["total_tokens"],
+                    cost_cny=usage_info["cost_cny"],
+                    latency_ms=elapsed_ms,
+                    status="succeeded",
+                )
         except Exception:
             pass
         yield self.receipts.emit(

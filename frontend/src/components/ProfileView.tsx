@@ -7,11 +7,13 @@ import {
   Camera,
   CheckCircle2,
   CheckSquare,
+  Coins,
   KeyRound,
   Loader2,
   LogOut,
   MessageSquare,
   Moon,
+  Receipt,
   RotateCcw,
   Save,
   ShieldAlert,
@@ -23,14 +25,16 @@ import {
 import { api } from '../lib/api';
 import type { UnifiedProfilePayload } from '../types/api';
 import { AVATAR_SWATCHES, PRESET_AVATARS, UserAvatar } from './UserAvatar';
+import { RechargeModal } from './RechargeModal';
 
-export type ProfileSubTab = 'overview' | 'edit' | 'saved' | 'security';
+export type ProfileSubTab = 'overview' | 'billing' | 'edit' | 'saved' | 'security';
 
 interface ProfileViewProps {
   initialSubTab?: ProfileSubTab;
   dark: boolean;
   onToggleTheme: () => void;
   onProfileUpdated: () => void;
+  onCreditsChanged?: () => void;
   onOpenSession: (sessionId: string) => void;
   onOpenTasks: (taskId?: string) => void;
   onOpenBrain: () => void;
@@ -52,6 +56,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   dark,
   onToggleTheme,
   onProfileUpdated,
+  onCreditsChanged,
   onOpenSession,
   onOpenTasks,
   onOpenBrain,
@@ -78,11 +83,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [confirmPwd, setConfirmPwd] = useState('');
   const [pwdSaving, setPwdSaving] = useState(false);
 
+  // Billing tab state
+  const [ledgerItems, setLedgerItems] = useState<any[]>([]);
+  const [orderItems, setOrderItems] = useState<any[]>([]);
+  const [modelRates, setModelRates] = useState<any[]>([]);
+  const [billingLoading, setBillingLoading] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadBillingDetails = async () => {
+    setBillingLoading(true);
+    try {
+      const [lRes, oRes, pRes] = await Promise.all([
+        api.listCreditLedger('', 60),
+        api.listPaymentOrders(30),
+        api.getBillingPackages(),
+      ]);
+      setLedgerItems(lRes.items || []);
+      setOrderItems(oRes.items || []);
+      setModelRates(pRes.model_rates || []);
+    } catch {
+      // ignore
+    } finally {
+      setBillingLoading(false);
+    }
+  };
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  useEffect(() => {
+    if (subTab === 'billing') {
+      loadBillingDetails();
+    }
+  }, [subTab]);
 
   const load = async () => {
     setLoading(true);
@@ -362,6 +397,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'overview', label: '工作台概览' },
+            { id: 'billing', label: '积分与账单' },
             { id: 'edit', label: '头像与个人资料' },
             { id: 'saved', label: '社区收藏与报名' },
             { id: 'security', label: '账号与安全' },
@@ -384,6 +420,133 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {loading && !data ? (
           <div className="py-12 text-center text-xs text-muted">正在加载个人中心数据...</div>
         ) : null}
+
+        {/* Tab 1.5: Credits Recharge, Model Rates & Billing Ledger */}
+        {subTab === 'billing' && (
+          <div className="space-y-5">
+            <section className="p-5 rounded-3xl bg-panel border border-line">
+              <RechargeModal
+                embedded
+                onRecharged={() => {
+                  load();
+                  loadBillingDetails();
+                  onProfileUpdated();
+                  onCreditsChanged?.();
+                }}
+              />
+            </section>
+
+            {/* Transparent Model Multiplier Table */}
+            {modelRates.length > 0 && (
+              <section className="p-5 rounded-2xl bg-panel border border-line space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+                    <Coins className="w-4 h-4 text-brand" />
+                    当前模型计费倍率公示
+                  </h2>
+                  <span className="text-[11px] text-muted">基准价：2 积分 / 1K Tokens（¥1 = 1,000 积分）</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {modelRates.map((m) => (
+                    <div key={m.id} className="p-3 rounded-xl bg-surface border border-line flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-ink truncate">{m.display_name}</div>
+                        <div className="text-[10px] font-mono text-muted truncate">{m.model_id}</div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                          m.billing_mode === 'free'
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-brand-soft text-brand'
+                        }`}
+                      >
+                        {m.billing_mode === 'free'
+                          ? '限免'
+                          : m.billing_mode === 'per_call'
+                            ? `${m.fixed_credits} 积分/次`
+                            : `入 ${m.input_multiplier}x / 出 ${m.output_multiplier}x`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Orders & Credit Ledger */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <section className="p-5 rounded-2xl bg-panel border border-line space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-brand" />
+                    充值订单记录（{orderItems.length}）
+                  </h2>
+                  {billingLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-muted" />}
+                </div>
+                {orderItems.length === 0 ? (
+                  <p className="text-xs text-muted py-6 text-center">暂无充值订单</p>
+                ) : (
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    {orderItems.map((o) => (
+                      <div key={o.order_no} className="p-3 rounded-xl bg-surface border border-line text-xs flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-ink truncate">{o.title}</div>
+                          <div className="text-[10px] font-mono text-muted mt-0.5">
+                            {o.order_no} · {o.channel} · {formatShortTime(o.created_at)}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-bold text-brand">¥{Number(o.amount_cny).toFixed(2)}</div>
+                          <span
+                            className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold ${
+                              o.status === 'paid'
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : o.status === 'refunded'
+                                  ? 'bg-red-500/15 text-red-600'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {o.status === 'paid' ? `已到账 +${o.total_credits}` : o.status === 'refunded' ? '已退款' : o.status === 'pending_review' ? '待审核' : '待支付'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="p-5 rounded-2xl bg-panel border border-line space-y-3">
+                <h2 className="text-sm font-bold text-ink flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-brand" />
+                  积分变动与消耗明细（{ledgerItems.length}）
+                </h2>
+                {ledgerItems.length === 0 ? (
+                  <p className="text-xs text-muted py-6 text-center">暂无积分流水</p>
+                ) : (
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    {ledgerItems.map((l) => (
+                      <div key={l.id} className="p-3 rounded-xl bg-surface border border-line text-xs flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-medium text-ink truncate">{l.title || l.tx_type}</div>
+                          <div className="text-[10px] text-muted mt-0.5 truncate">
+                            {formatShortTime(l.created_at)}
+                            {l.prompt_tokens || l.completion_tokens ? ` · 入 ${l.prompt_tokens} / 出 ${l.completion_tokens} tok` : ''}
+                            {l.multiplier_info ? ` · ${l.multiplier_info}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className={`font-bold font-mono ${l.delta_credits >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-ink'}`}>
+                            {l.delta_credits >= 0 ? `+${l.delta_credits}` : l.delta_credits}
+                          </div>
+                          <div className="text-[10px] text-muted font-mono">余 {l.balance_after}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        )}
 
         {/* Tab 1: Overview */}
         {subTab === 'overview' && data && (

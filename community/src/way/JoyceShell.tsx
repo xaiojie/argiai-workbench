@@ -284,7 +284,19 @@ export function JoyceShell({
     } catch (err: any) {
       writer.cancel();
       setStreaming(false);
-      if (err?.status === 401) {
+      if (err?.status === 402 || String(err?.message || "").includes("积分")) {
+        setChat((prev) =>
+          prev.map((m) =>
+            m.id === aiId
+              ? {
+                  ...m,
+                  streaming: false,
+                  text: `⚠️ ${err?.message || "积分余额不足"} — [点击前往工作台积分充值中心](/workbench/?tab=profile&sub=billing)`,
+                }
+              : m,
+          ),
+        );
+      } else if (err?.status === 401) {
         onAuthExpired?.();
         setChat((prev) =>
           prev.map((m) =>

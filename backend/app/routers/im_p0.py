@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from app.core.billing import assert_sufficient_credits
 from app.core.container import Container
 from app.core.errors import err
 from app.core.im_moderation import (
@@ -890,6 +891,14 @@ def run_channel_task_api(
     task = ctn.store.get_task(task_id, tenant_id=principal.tenant_id)
     if not task:
         raise err("TASK_NOT_FOUND", "任务不存在")
+    assert_sufficient_credits(
+        ctn,
+        tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        username=principal.username,
+        is_super_admin=principal.is_super_admin,
+        model_key=task.get("model") or "",
+    )
     runner = task.get("runner") or ctn.default_runner(tenant_id=principal.tenant_id)
     run_obj = ctn.runs.start(
         RunRequest(

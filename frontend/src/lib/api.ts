@@ -78,11 +78,13 @@ export function setSavedAccount(account: string): void {
 export class ApiError extends Error {
   status: number;
   code: string;
+  detail?: Record<string, any>;
 
-  constructor(message: string, status: number, code = 'API_ERROR') {
+  constructor(message: string, status: number, code = 'API_ERROR', detail?: Record<string, any>) {
     super(message);
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -119,7 +121,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       setToken('');
       unauthorizedListener?.();
     }
-    throw new ApiError(data?.message || `请求失败 (${resp.status})`, resp.status, data?.code || 'HTTP_ERROR');
+    throw new ApiError(
+      data?.message || `请求失败 (${resp.status})`,
+      resp.status,
+      data?.code || 'HTTP_ERROR',
+      data?.detail,
+    );
   }
   return data as T;
 }
@@ -870,4 +877,60 @@ export const api = {
       `/api/odoo/write-approve/${encodeURIComponent(approvalId)}`,
       { method: 'POST', body: JSON.stringify({ decision, note }) },
     ),
+
+  // Billing, Credits Wallet & Payment Channels (Schema v9)
+  getBillingWallet: () =>
+    request<{
+      wallet: {
+        id: string;
+        balance: number;
+        paid_credits: number;
+        grant_credits: number;
+        total_recharged_cny: number;
+        total_consumed_credits: number;
+        exempt?: boolean;
+      };
+      config: any;
+      channels: Array<{ id: string; name: string; desc: string; badge?: string; is_sandbox?: boolean }>;
+      sandbox_enabled: boolean;
+      redeem_code_enabled: boolean;
+    }>('/api/billing/wallet'),
+  getBillingPackages: () =>
+    request<{
+      packages: any[];
+      channels: Array<{ id: string; name: string; desc: string; badge?: string; is_sandbox?: boolean }>;
+      sandbox_enabled: boolean;
+      redeem_code_enabled: boolean;
+      config: any;
+      model_rates: any[];
+    }>('/api/billing/packages'),
+  listCreditLedger: (txType = '', limit = 80) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (txType) qs.set('tx_type', txType);
+    return request<{ items: any[]; total: number }>(`/api/billing/ledger?${qs.toString()}`);
+  },
+  listPaymentOrders: (limit = 50) =>
+    request<{ items: any[]; total: number }>(`/api/billing/orders?limit=${limit}`),
+  createPaymentOrder: (body: { package_id?: string; custom_amount_cny?: number; channel: string }) =>
+    request<{ order: any; pay_info: any }>('/api/billing/orders', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getPaymentOrder: (orderNo: string) =>
+    request<{ order: any; wallet: any }>(`/api/billing/orders/${encodeURIComponent(orderNo)}`),
+  sandboxPayOrder: (orderNo: string) =>
+    request<{ ok: boolean; already_paid: boolean; order: any; wallet: any }>(
+      `/api/billing/orders/${encodeURIComponent(orderNo)}/sandbox-pay`,
+      { method: 'POST' },
+    ),
+  submitManualTransfer: (orderNo: string, payerNote: string) =>
+    request<{ order: any }>(`/api/billing/orders/${encodeURIComponent(orderNo)}/manual-submit`, {
+      method: 'POST',
+      body: JSON.stringify({ payer_note: payerNote }),
+    }),
+  redeemCreditCode: (code: string) =>
+    request<{ ok: boolean; code: string; credits: number; wallet: any }>('/api/billing/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
 };

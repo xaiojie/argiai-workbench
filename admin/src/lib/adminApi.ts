@@ -705,4 +705,63 @@ export const adminApi = {
     req<{ item: any }>(`/api/evolution/proposals/${encodeURIComponent(pid)}/rollback`, { method: 'POST' }),
   deleteEvolutionProposal: (pid: string) =>
     req<{ id: string; deleted: boolean }>(`/api/evolution/proposals/${encodeURIComponent(pid)}`, { method: 'DELETE' }),
+
+  // ==================== 计费、积分钱包、模型倍率、卡密与多渠道支付（Schema v9） ====================
+  getBillingOverview: (params?: { tenant_id?: string; days?: number }) =>
+    req<{ summary: any; daily: any[]; billing_config: any; payment_channels: any }>(
+      `/api/admin/billing/overview${qs(params || {})}`,
+    ),
+  getBillingConfig: () =>
+    req<{ billing_config: any; payment_channels: any }>('/api/admin/billing/config'),
+  saveBillingConfig: (body: { billing_config?: Record<string, any>; payment_channels?: Record<string, any> }) =>
+    req<{ billing_config: any; payment_channels: any }>('/api/admin/billing/config', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  autoPriceModels: (profit_margin = 1.5) =>
+    req<{ ok: boolean; updated: number; items: any[] }>('/api/admin/billing/models/auto-price', {
+      method: 'POST',
+      body: JSON.stringify({ profit_margin }),
+    }),
+  updateModelBilling: (
+    modelKey: string,
+    body: { billing_mode?: string; input_multiplier?: number; output_multiplier?: number; fixed_credits?: number },
+  ) =>
+    req<{ item: any }>(`/api/admin/billing/models/${encodeURI(modelKey)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  listBillingPackages: () => req<{ items: any[]; total: number }>('/api/admin/billing/packages'),
+  upsertBillingPackage: (body: any) =>
+    req<{ item: any }>('/api/admin/billing/packages', { method: 'POST', body: JSON.stringify(body) }),
+  deleteBillingPackage: (pid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/admin/billing/packages/${encodeURIComponent(pid)}`, {
+      method: 'DELETE',
+    }),
+  listBillingOrders: (params?: { tenant_id?: string; status?: string; channel?: string; limit?: number }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/billing/orders${qs(params || {})}`),
+  approveManualOrder: (orderNo: string) =>
+    req<any>(`/api/admin/billing/orders/${encodeURIComponent(orderNo)}/approve-manual`, { method: 'POST' }),
+  refundBillingOrder: (orderNo: string, note = '') =>
+    req<any>(`/api/admin/billing/orders/${encodeURIComponent(orderNo)}/refund`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
+  listBillingWallets: (tenant_id?: string) =>
+    req<{ items: any[]; total: number }>(`/api/admin/billing/wallets${qs({ tenant_id })}`),
+  adjustUserWallet: (body: { user_id: string; delta_credits: number; bucket: 'grant' | 'paid'; note?: string }) =>
+    req<any>('/api/admin/billing/wallets/adjust', { method: 'POST', body: JSON.stringify(body) }),
+  listBillingLedger: (params?: { tenant_id?: string; user_id?: string; tx_type?: string; limit?: number }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/billing/ledger${qs(params || {})}`),
+  listRedemptionCodes: (params?: { batch_no?: string; status?: string; limit?: number }) =>
+    req<{ items: any[]; total: number }>(`/api/admin/billing/redemption-codes${qs(params || {})}`),
+  createRedemptionCodes: (body: { credits: number; count: number; max_uses?: number; expires_at?: string; note?: string }) =>
+    req<{ batch_no: string; items: any[]; total: number; csv: string }>('/api/admin/billing/redemption-codes', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeRedemptionCode: (cid: string) =>
+    req<{ id: string; revoked: boolean }>(`/api/admin/billing/redemption-codes/${encodeURIComponent(cid)}/revoke`, {
+      method: 'POST',
+    }),
 };

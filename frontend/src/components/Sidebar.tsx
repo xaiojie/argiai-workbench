@@ -5,6 +5,7 @@ import {
   Briefcase,
   Check,
   CheckSquare,
+  Coins,
   Compass,
   KeyRound,
   LogOut,
@@ -49,6 +50,10 @@ interface SidebarProps {
   avatarColor: string;
   avatarUrl: string;
   roleTitle: string;
+  creditsBalance?: number;
+  billingEnabled?: boolean;
+  creditsExempt?: boolean;
+  onOpenRecharge?: () => void;
   dark: boolean;
   onToggleTheme: () => void;
   onLogout: () => void;
@@ -89,6 +94,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   avatarColor,
   avatarUrl,
   roleTitle,
+  creditsBalance = 0,
+  billingEnabled = true,
+  creditsExempt = false,
+  onOpenRecharge,
   dark,
   onToggleTheme,
   onLogout,
@@ -199,6 +208,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <UserRound className="w-3.5 h-3.5" />
         个人中心
+      </button>
+      <button
+        type="button"
+        onClick={() => jumpProfile('billing')}
+        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs text-ink hover:bg-brand-soft hover:text-brand transition cursor-pointer text-left"
+      >
+        <span className="flex items-center gap-2">
+          <Coins className="w-3.5 h-3.5 text-brand" />
+          积分充值与账单
+        </span>
+        <span className="text-[10px] font-mono text-brand font-semibold">
+          {Math.round(creditsBalance).toLocaleString()}
+        </span>
       </button>
       <button
         type="button"
@@ -453,6 +475,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
+      {/* Credits Balance & Quick Recharge Strip */}
+      {billingEnabled && (
+        <div className="px-2.5 pb-2 shrink-0">
+          <div
+            className={`px-3 py-2 rounded-2xl border flex items-center justify-between gap-2 ${
+              !creditsExempt && creditsBalance < 50
+                ? 'bg-amber-500/10 border-amber-500/35'
+                : 'bg-surface border-line'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => jumpProfile('billing')}
+              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+              title="查看积分明细与账单"
+            >
+              <Coins className="w-4 h-4 text-brand shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] text-muted leading-none">可用积分</div>
+                <div className="text-xs font-bold text-ink truncate mt-0.5">
+                  {creditsBalance >= 1000
+                    ? creditsBalance.toLocaleString('zh-CN', { maximumFractionDigits: 1 })
+                    : Math.round(creditsBalance * 100) / 100}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                onOpenRecharge?.();
+              }}
+              className="px-2.5 py-1 rounded-full bg-brand text-white text-[11px] font-semibold hover:opacity-90 transition cursor-pointer shrink-0"
+            >
+              充值
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Footer: Interactive Avatar Menu */}
       <div className="p-2.5 border-t border-line flex items-center justify-between shrink-0 gap-1.5 relative" ref={accountMenuRef}>
         {accountPopover}
@@ -551,6 +613,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <div className="flex flex-col items-center gap-2">
         {collapsed ? accountPopover : null}
+        {billingEnabled && (
+          <button
+            type="button"
+            onClick={() => onOpenRecharge?.()}
+            className="w-9 h-9 rounded-xl flex items-center justify-center bg-brand-soft/70 text-brand hover:bg-brand hover:text-white transition cursor-pointer"
+            title={`当前积分：${creditsBalance} · 点击充值`}
+          >
+            <Coins className="w-4 h-4" />
+          </button>
+        )}
         <button
           onClick={onToggleTheme}
           className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"

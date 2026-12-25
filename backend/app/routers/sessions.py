@@ -6,6 +6,7 @@ import threading
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from app.core.billing import assert_sufficient_credits
 from app.core.container import Container
 from app.core.errors import err
 from app.core.rbac import Principal
@@ -185,6 +186,14 @@ def send_message(
     if runner not in ("hermes", "direct"):
         runner = ctn.default_runner()
     chosen_model_key = (body.model_key if body.model_key is not None else session.get("model_key") or "").strip()
+    assert_sufficient_credits(
+        ctn,
+        tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        username=principal.username,
+        is_super_admin=principal.is_super_admin,
+        model_key=chosen_model_key,
+    )
     chosen_approval = (body.approval_mode or session.get("approval_mode") or "high_risk").strip()
     if chosen_approval not in ("high_risk", "always", "auto"):
         chosen_approval = "high_risk"

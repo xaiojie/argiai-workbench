@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.core.billing import assert_sufficient_credits, settle_simple_chat_call
 from app.core.container import Container
 from app.core.errors import err
 from app.core.integrations import (
@@ -829,6 +830,13 @@ def ai_assist_mail(
         raise err("NOT_FOUND", "邮件不存在")
     if not principal.is_super_admin and msg["tenant_id"] != principal.tenant_id:
         raise err("AUTH_FORBIDDEN", "无权跨租户处理邮件")
+    assert_sufficient_credits(
+        ctn,
+        tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        username=principal.username,
+        is_super_admin=principal.is_super_admin,
+    )
     summary_text = ""
     draft_text = ""
     cfg = ctn.model_config(tenant_id=msg["tenant_id"])
@@ -849,6 +857,23 @@ def ai_assist_mail(
                 max_tokens=900,
             )
             raw = (resp.get("content") or "").strip()
+            if raw:
+                try:
+                    settle_simple_chat_call(
+                        ctn,
+                        tenant_id=msg["tenant_id"],
+                        user_id=principal.user_id,
+                        username=principal.username,
+                        is_super_admin=principal.is_super_admin,
+                        model=resp.get("model") or cfg.get("model") or "",
+                        raw_usage=resp.get("usage"),
+                        prompt_text=msg["body"][:4000],
+                        completion_text=raw,
+                        latency_ms=int(resp.get("ms") or 0),
+                        source_scene="mail_ai",
+                    )
+                except Exception:
+                    pass
             try:
                 m = raw[raw.find("{"):raw.rfind("}") + 1]
                 parsed = json.loads(m)
@@ -909,6 +934,13 @@ async def ai_assist_mail_stream(
         raise err("NOT_FOUND", "邮件不存在")
     if not principal.is_super_admin and msg["tenant_id"] != principal.tenant_id:
         raise err("AUTH_FORBIDDEN", "无权跨租户处理邮件")
+    assert_sufficient_credits(
+        ctn,
+        tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        username=principal.username,
+        is_super_admin=principal.is_super_admin,
+    )
 
     async def event_gen():
         def _sse(event: str, data: dict[str, Any]) -> str:
@@ -937,12 +969,31 @@ async def ai_assist_mail_stream(
                         },
                     ]
                     parts: list[str] = []
+                    stream_u: dict[str, Any] | None = None
                     for chnk in mc.stream_chat(prompt_msgs, temperature=0.35):
                         if chnk.get("type") == "content" and chnk.get("text"):
                             t = str(chnk["text"])
                             parts.append(t)
                             loop.call_soon_threadsafe(q.put_nowait, ("delta", t))
-                    loop.call_soon_threadsafe(q.put_nowait, ("done", "".join(parts)))
+                        elif chnk.get("type") == "usage" and isinstance(chnk.get("usage"), dict):
+                            stream_u = chnk["usage"]
+                    out_txt = "".join(parts)
+                    try:
+                        settle_simple_chat_call(
+                            ctn,
+                            tenant_id=msg["tenant_id"],
+                            user_id=principal.user_id,
+                            username=principal.username,
+                            is_super_admin=principal.is_super_admin,
+                            model=cfg.get("model") or "",
+                            raw_usage=stream_u,
+                            prompt_text=msg["body"][:4000],
+                            completion_text=out_txt,
+                            source_scene="mail_ai",
+                        )
+                    except Exception:
+                        pass
+                    loop.call_soon_threadsafe(q.put_nowait, ("done", out_txt))
                     return
             except Exception as exc:
                 loop.call_soon_threadsafe(q.put_nowait, ("error", str(exc)))
@@ -1439,6 +1490,23 @@ def generate_retrospective_proposal(
                 max_tokens=900,
             )
             raw = (resp.get("content") or "").strip()
+            if raw:
+                try:
+                    settle_simple_chat_call(
+                        ctn,
+                        tenant_id=msg["tenant_id"],
+                        user_id=principal.user_id,
+                        username=principal.username,
+                        is_super_admin=principal.is_super_admin,
+                        model=resp.get("model") or cfg.get("model") or "",
+                        raw_usage=resp.get("usage"),
+                        prompt_text=msg["body"][:4000],
+                        completion_text=raw,
+                        latency_ms=int(resp.get("ms") or 0),
+                        source_scene="mail_ai",
+                    )
+                except Exception:
+                    pass
             parsed = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
             title = str(parsed.get("title") or title)[:120]
             diagnosis = str(parsed.get("diagnosis") or diagnosis)

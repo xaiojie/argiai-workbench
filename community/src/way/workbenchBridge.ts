@@ -68,6 +68,8 @@ export interface AuthState {
   roleTitle: string;
   canAccessAdmin?: boolean;
   tenantName?: string;
+  creditsBalance?: number;
+  billingEnabled?: boolean;
   features?: Record<string, boolean>;
   permissions?: string[];
 }
@@ -198,6 +200,8 @@ export async function checkBackendAuth(): Promise<AuthState> {
       roleTitle: String(data.role_title || "ArgiAI 成员"),
       canAccessAdmin: Boolean(data.can_access_admin),
       tenantName: String(data.tenant_name || ""),
+      creditsBalance: typeof data.credits_balance === "number" ? data.credits_balance : undefined,
+      billingEnabled: typeof data.billing_enabled === "boolean" ? data.billing_enabled : true,
       features: data.features && typeof data.features === "object" ? data.features : undefined,
       permissions: Array.isArray(data.permissions) ? data.permissions : [],
     };
@@ -247,6 +251,8 @@ export async function loginBackend(account: string, password: string, remember =
     roleTitle: String(data.role_title || "ArgiAI 工作台成员"),
     canAccessAdmin: Boolean(data.can_access_admin),
     tenantName: String(data.tenant_name || ""),
+    creditsBalance: typeof data.credits_balance === "number" ? data.credits_balance : undefined,
+    billingEnabled: typeof data.billing_enabled === "boolean" ? data.billing_enabled : true,
     features: data.features && typeof data.features === "object" ? data.features : undefined,
     permissions: Array.isArray(data.permissions) ? data.permissions : [],
   };

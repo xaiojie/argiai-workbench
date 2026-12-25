@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.core.billing import assert_sufficient_credits, settle_simple_chat_call
 from app.core.container import Container
 from app.core.errors import err
 from app.core.im_moderation import assert_user_can_speak_im, moderate_im_content
@@ -742,6 +743,21 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
             resp = mc.chat(messages=prompt_msgs, max_tokens=900)
             content = (resp.get("content") or "").strip()
             if content:
+                try:
+                    settle_simple_chat_call(
+                        ctn,
+                        tenant_id=tenant_id,
+                        username=username,
+                        model_key=resolved.get("model_key") or bot.get("model_key") or "",
+                        model=resp.get("model") or resolved["model"],
+                        raw_usage=resp.get("usage"),
+                        prompt_text=user_prompt,
+                        completion_text=content,
+                        latency_ms=int(resp.get("ms") or 0),
+                        source_scene="argi_im",
+                    )
+                except Exception:
+                    pass
                 return content
     except Exception as exc:
         return f"（@{bot['handle']} 调用大模型异常：{exc}）"
@@ -783,6 +799,22 @@ def send_channel_message(
 
     safe_content = mod_in["text"]
     raw_mentions = list(dict.fromkeys(m.lower() for m in _MENTION_RE.findall(safe_content)))
+    targets = _resolve_target_bots_for_channel(
+        ctn,
+        ch=ch,
+        principal=principal,
+        raw_mentions=raw_mentions,
+        invoke_bots=body.invoke_bots,
+    )
+    if targets:
+        assert_sufficient_credits(
+            ctn,
+            tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+            username=principal.username,
+            is_super_admin=principal.is_super_admin,
+            model_key=targets[0].get("model_key") or "",
+        )
     user_msg = ctn.store.add_im_message(
         tenant_id=ch["tenant_id"],
         channel_id=cid,
@@ -803,13 +835,6 @@ def send_channel_message(
     ctn.store.mark_channel_read(cid, principal.user_id, user_msg["id"])
 
     bot_replies: list[dict[str, Any]] = []
-    targets = _resolve_target_bots_for_channel(
-        ctn,
-        ch=ch,
-        principal=principal,
-        raw_mentions=raw_mentions,
-        invoke_bots=body.invoke_bots,
-    )
     if targets:
         history = ctn.store.list_im_messages(cid, limit=16)
         for bot in targets:
@@ -902,6 +927,24 @@ async def send_channel_message_stream(
 
     content_text = mod_in["text"]
     raw_mentions = list(dict.fromkeys(m.lower() for m in _MENTION_RE.findall(content_text)))
+    targets = await asyncio.to_thread(
+        _resolve_target_bots_for_channel,
+        ctn,
+        ch=ch,
+        principal=principal,
+        raw_mentions=raw_mentions,
+        invoke_bots=body.invoke_bots,
+    )
+    if targets:
+        await asyncio.to_thread(
+            assert_sufficient_credits,
+            ctn,
+            tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+            username=principal.username,
+            is_super_admin=principal.is_super_admin,
+            model_key=targets[0].get("model_key") or "",
+        )
     user_msg = await asyncio.to_thread(
         ctn.store.add_im_message,
         tenant_id=ch["tenant_id"],
@@ -918,15 +961,6 @@ async def send_channel_message_stream(
         moderation_status=mod_in["status"],
     )
     await asyncio.to_thread(ctn.store.mark_channel_read, cid, principal.user_id, user_msg["id"])
-
-    targets = await asyncio.to_thread(
-        _resolve_target_bots_for_channel,
-        ctn,
-        ch=ch,
-        principal=principal,
-        raw_mentions=raw_mentions,
-        invoke_bots=body.invoke_bots,
-    )
 
     async def event_gen():
         def _sse(event: str, data: dict[str, Any]) -> str:
@@ -1000,12 +1034,33 @@ async def send_channel_message_stream(
                                 tenant_id=ch["tenant_id"],
                             )
                             parts: list[str] = []
+                            stream_usage: dict[str, Any] | None = None
+                            t_bot0 = time.time()
                             for chnk in mc.stream_chat(prompt_msgs, temperature=0.4):
                                 if chnk.get("type") == "content" and chnk.get("text"):
                                     txt = str(chnk["text"])
                                     parts.append(txt)
                                     loop.call_soon_threadsafe(q.put_nowait, ("delta", txt))
+                                elif chnk.get("type") == "usage" and isinstance(chnk.get("usage"), dict):
+                                    stream_usage = chnk["usage"]
                             final_text = "".join(parts).strip() or _bot_fallback_reply(b, content_text)
+                            try:
+                                settle_simple_chat_call(
+                                    ctn,
+                                    tenant_id=ch["tenant_id"],
+                                    user_id=principal.user_id,
+                                    username=principal.username,
+                                    is_super_admin=principal.is_super_admin,
+                                    model_key=resolved.get("model_key") or b.get("model_key") or "",
+                                    model=resolved["model"],
+                                    raw_usage=stream_usage,
+                                    prompt_text=content_text,
+                                    completion_text=final_text,
+                                    latency_ms=int((time.time() - t_bot0) * 1000),
+                                    source_scene="argi_im",
+                                )
+                            except Exception:
+                                pass
                             loop.call_soon_threadsafe(q.put_nowait, ("done", final_text))
                         else:
                             fb = _bot_fallback_reply(b, content_text)
@@ -1483,6 +1538,22 @@ def _run_connector_inbound_ai(
                 max_tokens=1000,
             )
             reply_text = (resp.get("content") or "").strip()
+            if reply_text:
+                try:
+                    settle_simple_chat_call(
+                        ctn,
+                        tenant_id=tid,
+                        username=owner_username,
+                        model_key=resolved.get("model_key") or mkey,
+                        model=resp.get("model") or model_used,
+                        raw_usage=resp.get("usage"),
+                        prompt_text=user_text,
+                        completion_text=reply_text,
+                        latency_ms=int(resp.get("ms") or 0),
+                        source_scene="external_im",
+                    )
+                except Exception:
+                    pass
     except Exception as exc:
         reply_text = f"⚠️ 调用模型异常：{exc}"
 

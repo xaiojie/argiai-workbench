@@ -83,6 +83,10 @@ export const ModelManagementView: React.FC<{
   const [mCaps, setMCaps] = useState<string[]>(['chat', 'tools']);
   const [mEnabled, setMEnabled] = useState(true);
   const [mIsDefault, setMIsDefault] = useState(false);
+  const [mBillingMode, setMBillingMode] = useState<'token_multiplier' | 'per_call' | 'free'>('token_multiplier');
+  const [mInMul, setMInMul] = useState<number>(1);
+  const [mOutMul, setMOutMul] = useState<number>(2);
+  const [mFixedCredits, setMFixedCredits] = useState<number>(0);
 
   useEffect(() => {
     if (initialProviderFilter !== undefined) {
@@ -301,6 +305,10 @@ export const ModelManagementView: React.FC<{
     setMCaps(['chat', 'tools']);
     setMEnabled(true);
     setMIsDefault(false);
+    setMBillingMode('token_multiplier');
+    setMInMul(1);
+    setMOutMul(2);
+    setMFixedCredits(0);
     setModelModalOpen(true);
   };
 
@@ -315,6 +323,10 @@ export const ModelManagementView: React.FC<{
     setMCaps(Array.isArray(m.capabilities) ? m.capabilities : ['chat', 'tools']);
     setMEnabled(Boolean(m.enabled));
     setMIsDefault(Boolean(m.is_default));
+    setMBillingMode((m.billing_mode || 'token_multiplier') as 'token_multiplier' | 'per_call' | 'free');
+    setMInMul(Number(m.input_multiplier ?? 1));
+    setMOutMul(Number(m.output_multiplier ?? 2));
+    setMFixedCredits(Number(m.fixed_credits ?? 0));
     setModelModalOpen(true);
   };
 
@@ -330,6 +342,10 @@ export const ModelManagementView: React.FC<{
           context_length: mCtx,
           enabled: mEnabled,
           is_default: mIsDefault,
+          billing_mode: mBillingMode,
+          input_multiplier: Number(mInMul),
+          output_multiplier: Number(mOutMul),
+          fixed_credits: Number(mFixedCredits),
         });
         onToast(`已更新模型「${mDisplayName.trim() || editingModel.model_id}」${res?.hermes_sync?.ok ? '并同步至 Hermes' : ''}`);
       } else {
@@ -347,6 +363,10 @@ export const ModelManagementView: React.FC<{
           context_length: mCtx,
           enabled: mEnabled,
           is_default: mIsDefault,
+          billing_mode: mBillingMode,
+          input_multiplier: Number(mInMul),
+          output_multiplier: Number(mOutMul),
+          fixed_credits: Number(mFixedCredits),
         });
         onToast(`已添加模型「${mDisplayName.trim() || mModelId.trim()}」`);
       }
@@ -870,6 +890,21 @@ export const ModelManagementView: React.FC<{
                             <span className="text-[10px] font-mono text-muted ml-1">
                               {Math.round((m.context_length || 128000) / 1000)}K
                             </span>
+                            <Badge
+                              tone={
+                                m.billing_mode === 'free'
+                                  ? 'green'
+                                  : m.billing_mode === 'per_call'
+                                    ? 'amber'
+                                    : 'blue'
+                              }
+                            >
+                              {m.billing_mode === 'free'
+                                ? '限免'
+                                : m.billing_mode === 'per_call'
+                                  ? `${Number(m.fixed_credits ?? 0)} 积分/次`
+                                  : `入 ${Number(m.input_multiplier ?? 1)}x / 出 ${Number(m.output_multiplier ?? 2)}x`}
+                            </Badge>
                           </div>
                         </td>
                         <td className="py-2.5 px-3 text-center">
@@ -1142,6 +1177,60 @@ export const ModelManagementView: React.FC<{
                 onChange={(e) => setMCtx(Number(e.target.value) || 128000)}
                 className="w-full px-3 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink"
               />
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-subtle/60 border border-line space-y-2.5">
+            <div className="text-xs font-semibold text-ink">积分计费与模型倍率（同步至「计费、积分与支付」调价台）</div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-muted mb-1">计费模式</label>
+                <select
+                  value={mBillingMode}
+                  onChange={(e) => setMBillingMode(e.target.value as 'token_multiplier' | 'per_call' | 'free')}
+                  className="w-full px-2.5 py-2 text-xs bg-panel border border-line rounded-xl text-ink"
+                >
+                  <option value="token_multiplier">按 Token 倍率</option>
+                  <option value="per_call">按次固定积分</option>
+                  <option value="free">限时免费 (0 积分)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-muted mb-1">输入倍率 (x)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  disabled={mBillingMode !== 'token_multiplier'}
+                  value={mInMul}
+                  onChange={(e) => setMInMul(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-muted mb-1">输出倍率 (x)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  disabled={mBillingMode !== 'token_multiplier'}
+                  value={mOutMul}
+                  onChange={(e) => setMOutMul(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-muted mb-1">按次固定积分</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  disabled={mBillingMode !== 'per_call'}
+                  value={mFixedCredits}
+                  onChange={(e) => setMFixedCredits(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 text-xs font-mono bg-panel border border-line rounded-xl text-ink disabled:opacity-50"
+                />
+              </div>
             </div>
           </div>
 

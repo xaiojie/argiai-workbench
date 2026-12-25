@@ -4,6 +4,7 @@ import {
   Briefcase,
   Building2,
   ClipboardList,
+  Coins,
   Cpu,
   Database,
   FileSearch,
@@ -48,12 +49,14 @@ import { PlatformSwitchesSection } from './components/PlatformSwitchesSection';
 import { ImOpsSection } from './components/ImOpsSection';
 import { IndustryToolsSection } from './components/IndustryToolsSection';
 import { EvolutionLabSection } from './components/EvolutionLabSection';
+import { BillingSection } from './components/BillingSection';
 
 type NavKey =
   | 'dashboard'
   | 'tenants'
   | 'users'
   | 'roles'
+  | 'billing'
   | 'features'
   | 'platform'
   | 'capabilities'
@@ -83,6 +86,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'tenants', label: '租户与配额', icon: Building2, perm: 'tenant.read' },
       { id: 'users', label: '用户与账号', icon: Users, perm: 'user.read' },
       { id: 'roles', label: '角色与 RBAC', icon: Shield, perm: 'role.read' },
+      { id: 'billing', label: '计费、积分与支付', icon: Coins, perm: 'admin.access' },
     ],
   },
   {
@@ -437,6 +441,9 @@ export const App: React.FC = () => {
             )}
             {activeNav === 'roles' && (
               <RolesSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'billing' && (
+              <BillingSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
             )}
             {activeNav === 'features' && (
               <FeaturesPolicySection me={me} scopeTenant={scopeTenant} tenants={tenants} onToast={showToast} />

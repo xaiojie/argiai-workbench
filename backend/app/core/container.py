@@ -11,6 +11,7 @@ from app.adapters.hermes_bridge import HermesBridge
 from app.adapters.local_fs import LocalFiles
 from app.adapters.mcp_adapter import McpManager
 from app.adapters.openai_client import OpenAICompatClient, mask_key
+from app.core.billing import get_billing_config, settle_usage_and_charge
 from app.adapters.skill_adapter import SkillAdapter
 from app.adapters.sqlite_memory import MemoryAdapter
 from app.core.cms_catalog import sync_community_catalog
@@ -219,6 +220,8 @@ class Container:
         if user:
             role = self.store.get_role(user["role_id"]) or {}
             tenant = self.store.get_tenant(user["tenant_id"]) or {}
+            wallet = self.store.get_wallet_view(user["id"], user["tenant_id"])
+            bcfg = get_billing_config(self)
             return {
                 "id": user["id"],
                 "account": user["username"],
@@ -241,6 +244,11 @@ class Container:
                 "status": user.get("status") or "active",
                 "last_login_at": user.get("last_login_at") or "",
                 "preferences": user.get("preferences") or {},
+                "credits_balance": wallet["balance"],
+                "paid_credits": wallet["paid_credits"],
+                "grant_credits": wallet["grant_credits"],
+                "billing_enabled": bool(bcfg.get("billing_enabled", True)),
+                "credits_exempt": bool(bcfg.get("super_admin_exempt", True) and user["role_id"] == "super_admin"),
             }
         saved = self.store.get_settings("user_profile")
         return {
@@ -402,6 +410,10 @@ class Container:
                 "capabilities": m["capabilities"],
                 "context_length": m["context_length"],
                 "is_default": m["is_default"],
+                "billing_mode": m.get("billing_mode", "token"),
+                "input_multiplier": m.get("input_multiplier", 1.0),
+                "output_multiplier": m.get("output_multiplier", 4.0),
+                "fixed_credits": m.get("fixed_credits", 0.0),
             }
             flat.append(item)
             if m["is_default"] and not default_key:
@@ -567,6 +579,7 @@ class Container:
             memory=self.memory if self.is_feature_enabled(tenant_id, "memory") else None,
             skills=self.skills if self.is_feature_enabled(tenant_id, "skills") else None,
             policy=self.policy,
+            billing_settle=lambda **kw: settle_usage_and_charge(self, **kw),
         )
 
     def make_direct_runner(self, tenant_id: str | None = None, model_override: dict[str, Any] | None = None) -> DirectAgentRunner:
@@ -584,6 +597,7 @@ class Container:
             mcp=self.mcp if self.is_feature_enabled(tenant_id, "mcp") else None,
             policy=self.policy,
             max_steps=int(self.config.get("executor.max_steps", 10) or 10),
+            billing_settle=lambda **kw: settle_usage_and_charge(self, **kw),
         )
 
     def make_runner(
