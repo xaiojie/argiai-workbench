@@ -306,6 +306,11 @@ export function AssistantDrawer({
           </div>
         </div>
 
+        <div className="argi-drawer-slogan">
+          <b>陪你把想法理清楚</b>
+          <span>当方向还不明确时，先聊一聊，再找到适合自己的路径。</span>
+        </div>
+
         <div className="argi-drawer-chips">
           {suggestions.map((s) => (
             <button key={s.label} type="button" onClick={() => sendPrompt(s.prompt)} disabled={streaming}>

@@ -471,6 +471,10 @@ export function JoyceShell({
 
           {aiTab === "ask" ? (
             <div className="joyce-ask">
+              <div className="argi-drawer-slogan">
+                <b>陪你把想法理清楚</b>
+                <span>当方向还不明确时，先聊一聊，再找到适合自己的路径。</span>
+              </div>
               <div className="joyce-ctx-bar">
                 <span>当前浏览：{ctxLabel}</span>
                 <a

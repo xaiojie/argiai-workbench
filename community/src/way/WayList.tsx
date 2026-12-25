@@ -72,7 +72,17 @@ export function WayList({
   const barAction = BAR_ACTION[config.route];
   /** v8.19：个别列表页的归档口径说明（写在结果区下方，随内容滚动） */
   const LIST_NOTE: Record<string, string> = {
-    "/community/daily": "往期归档只保留近半年；更早的期次会整理进知识库。",
+    "/community/daily": "每天 08:00 一期（AI资讯、人物访谈、活动现场、行业观点）；往期归档保留近半年，更早期次整理进知识库。",
+    "/community/opportunities": "按招聘、组队、项目接单三类组织；内容由发布方提供，运营核验后发布。",
+    "/community/co-creation": "发起和参与作品或项目；加入后进入站内协作群交流，成果以作品形式进入内容创作作品区。",
+    "/learning/co-learning": "免费的小组学习：定一个共同目标，按节奏一起推进。",
+    "/capabilities/tools": "按形式区分应用软件、Skill、MCP；用途可另行筛选，详细费用以各工具官网为准。",
+    "/capabilities/workflows": "支持查看输入、步骤与所需工具；行业为可选标签。",
+    "/capabilities/solutions": "方案内容以提供方图文资料为主，平台协助整理；行业标签可选。",
+    "/capabilities/datasets": "按文本、图片、音频、视频、多模态与结构化数据分类；行业标签可选。",
+    "/creation/columns": "有主理人的长期栏目：涵盖高校专区、签约专栏、作者专栏与系列专栏。",
+    "/creation/authors": "汇集作者与制作团队的代表作品、擅长题材和合作方式。",
+    "/creation/ips": "汇集角色设定、世界观与开放创作素材，使用边界以各条目授权说明为准。",
   };
   const listNote = LIST_NOTE[config.route];
   const initialQ =
@@ -271,6 +281,9 @@ export function WayList({
         </p>
         <h1 style={{ fontSize: 40 }}>{normalize(config.eyebrow || MODULE_LABEL[config.module])}</h1>
         {config.title ? <p className="lead">{normalize(config.title)}</p> : null}
+        {config.summary && config.summary !== config.title ? (
+          <p className="way-hero-note">{normalize(config.summary)}</p>
+        ) : null}
 
         <form
           className="way-search"

@@ -289,9 +289,10 @@
 }
 
 .way-hero .lead {
-  color: var(--w-txt-2);
-  font-size: 16.5px;
-  max-width: 660px;
+  color: var(--w-txt);
+  font-size: 18px;
+  font-weight: 700;
+  max-width: 680px;
   margin: 0 auto;
 }
 
@@ -326,11 +327,11 @@
 
 /* 页面头第三层：一句说明（比副标题轻，不抢主视觉） */
 .way-hero-note {
-  max-width: 620px;
-  margin: 12px auto 0;
-  font-size: 13.5px;
-  line-height: 1.75;
-  color: var(--w-txt-3);
+  max-width: 640px;
+  margin: 8px auto 0;
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--w-txt-2);
 }
 
 /* 搜索框（waytoagi 胶囊式居中） */
@@ -488,6 +489,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none;
+  white-space: nowrap;
 }
 
 .way-zone-head h2 .dot {
@@ -505,6 +508,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+.way-zone-head .sum-title {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--w-txt-2);
+}
+
+.way-zone-head .sum-sep {
+  opacity: 0.55;
+}
+
+.way-zone-head .sum-sub {
+  color: var(--w-txt-3);
+}
+
+@media (max-width: 760px) {
+  .way-zone-head {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .way-zone-head .sum {
+    order: 3;
+    flex-basis: 100%;
+    white-space: normal;
+  }
 }
 
 .way-zone-head .more {
@@ -1465,8 +1494,9 @@
    社区首页（/ = 阿吉社区）
    ============================================================ */
 .way-home-hero-compact { padding: 44px 0 8px; }
-.way-home-hero-compact h1 { font-size: 40px; letter-spacing: -1px; margin-bottom: 12px; }
-.way-home-hero-compact .lead { font-size: 15.5px; }
+.way-home-hero-compact h1 { font-size: 40px; letter-spacing: -1px; margin-bottom: 10px; }
+.way-home-hero-compact .lead { font-size: 18px; font-weight: 700; color: var(--w-txt); margin: 0; }
+.way-home-hero-compact .way-hero-note { margin: 8px 0 0; max-width: 560px; font-size: 14.5px; line-height: 1.7; color: var(--w-txt-2); }
 .way-home-hero-compact .way-search { margin-top: 20px; }
 
 /* 其他板块紧凑入口 */
@@ -5688,5 +5718,50 @@ html.dark .msg-bubble.mine {
 }
 [data-theme="dark"] .argi-md strong,
 html.dark .argi-md strong { color: #f3f4f6; }
+
+/* —— 43项定稿文案：阿吉助理 / 个人空间价值标语 —— */
+.argi-drawer-slogan {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--w-line);
+  background: color-mix(in srgb, var(--w-purple, #7c3aed) 6%, var(--w-bg-soft));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+.argi-drawer-slogan b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--w-txt);
+}
+.argi-drawer-slogan span {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--w-txt-2);
+}
+.argi-prof-banner {
+  padding: 4px 2px 2px;
+}
+.argi-prof-banner .way-brandmark {
+  margin: 0 0 4px;
+}
+.argi-prof-banner h2 {
+  margin: 0 0 4px;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.4px;
+  color: var(--w-ink);
+}
+.argi-prof-banner-sub {
+  margin: 0;
+  font-size: 14px;
+  color: var(--w-txt-2);
+}
+.argi-prof-gate-sub {
+  margin: -4px 0 12px !important;
+  font-size: 15px !important;
+  font-weight: 600;
+  color: var(--w-txt) !important;
+}
 
 

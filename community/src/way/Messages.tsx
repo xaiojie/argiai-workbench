@@ -292,8 +292,9 @@ export function MessagesPage({
           </button>
         </div>
 
-        <h1 className="msg-title">消息中心</h1>
-        <p className="msg-sub">Argi 多机器人协作群、定时推送通知、圈子群与主理人私信全栈互通。</p>
+        <p className="way-brandmark" style={{ marginTop: 8, marginBottom: 4 }}>Argi · 消息中心</p>
+        <h1 className="msg-title">让对话继续发生</h1>
+        <p className="msg-sub">你关心的人和事，有了回应，就从这里继续。</p>
 
         <div className="msg-grid">
           <aside className="msg-list">

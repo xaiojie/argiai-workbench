@@ -131,7 +131,8 @@ export function WayProfile({
           <div className="argi-prof-gate-ico">
             <UserRound size={28} />
           </div>
-          <h1>登录查看你的个人中心</h1>
+          <h1>你的经历，就是你的故事</h1>
+          <p className="argi-prof-gate-sub">从一次学习到一份作品，让每一步都有迹可循。</p>
           <p>
             登录后将自动打通你的 <b>ArgiAI 智能工作台</b>（对话记录、正式任务、第二大脑记忆与安全审批）以及你在 <b>阿吉社区</b> 的收藏与报名档案。
           </p>
@@ -265,6 +266,11 @@ export function WayProfile({
         style={{ display: "none" }}
         onChange={handleAvatarUpload}
       />
+      <header className="argi-prof-banner">
+        <p className="way-brandmark">Argi · 个人空间</p>
+        <h2>你的经历，就是你的故事</h2>
+        <p className="argi-prof-banner-sub">从一次学习到一份作品，让每一步都有迹可循。</p>
+      </header>
       {/* 顶部真实用户档案卡 */}
       <section className="argi-prof-hero">
         <div className="argi-prof-id">

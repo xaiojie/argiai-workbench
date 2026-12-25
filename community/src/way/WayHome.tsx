@@ -1,7 +1,7 @@
 import React from "react";
 import { ArrowRight, Bot, Pin, Search, Sparkles, Users } from "lucide-react";
 import type { V2CatalogItem } from "../data/v2PageCatalog";
-import { CoverCard, ItemCard, type Nav } from "./WayBits";
+import { CoverCard, ItemCard, renderZoneSum, type Nav } from "./WayBits";
 import { normalize, statusOf } from "./wayLang";
 import { providerLabel } from "../data/dataNature";
 import { imgByKey, imageOf, tintOf } from "./wayImages";
@@ -44,7 +44,7 @@ function Zone({
           <i className="dot" />
           {title}
         </h2>
-        {sum ? <span className="sum">{sum}</span> : null}
+        {renderZoneSum(sum)}
         {moreRoute ? (
           <a
             className="more"
@@ -383,7 +383,8 @@ export function WayHome({
           <div className="way-hero-txt">
             <p className="way-brandmark">ARGI · 开源 AI 社区与智能工作台</p>
             <h1>阿吉社区</h1>
-            <p className="lead">让热爱找到方向 — 发现前沿课程、AI 工具、开源硬件，并一键唤起你的专属智能工作台。</p>
+            <p className="lead">让热爱找到方向</p>
+            <p className="way-hero-note">不论你刚刚出发，还是已经在路上，这里都有值得一起探索的人和事。</p>
             <form className="way-search" onSubmit={submit}>
               <span className="ico">
                 <Search size={17} />
@@ -479,7 +480,7 @@ export function WayHome({
       {/* 阿吉观察 */}
       <Zone
         title="阿吉观察"
-        sum="观察AI，启发未来"
+        sum="读懂变化，看见可能 · 从一条资讯出发，看见技术与真实世界的连接。"
         moreRoute="/community/daily"
         onNavigate={onNavigate}
       >
@@ -490,10 +491,10 @@ export function WayHome({
         </div>
       </Zone>
 
-      {/* 活动（暂称「活动」，不用「本周活动」） */}
+      {/* 活动（暂称「活动」，不用「本周活动」；保留原副句） */}
       <Zone
         title="活动"
-        sum="每一次聚在一起，都可能是一次新的开始"
+        sum="让想法相遇，让行动发生 · 每一次聚在一起，都可能是一次新的开始"
         moreRoute="/community/events"
         onNavigate={onNavigate}
       >
@@ -504,8 +505,8 @@ export function WayHome({
         </div>
       </Zone>
 
-      {/* 圈子 */}
-      <Zone title="圈子" sum="因为共同的兴趣相遇，在持续交流中共同成长。" moreRoute="/community/circles" onNavigate={onNavigate}>
+      {/* 圈子（保留原副句） */}
+      <Zone title="圈子" sum="找到伙伴，一起走远 · 因为共同的兴趣相遇，在持续交流中共同成长。" moreRoute="/community/circles" onNavigate={onNavigate}>
         <div className="way-grid">
           {circles.map((it) => (
             <CircleCard key={it.id} it={it} onNavigate={onNavigate} />
@@ -514,7 +515,7 @@ export function WayHome({
       </Zone>
 
       {/* 点将台 */}
-      <Zone title="点将台" sum="预算和周期写在第一行，投递用站内档案" moreRoute="/community/opportunities" onNavigate={onNavigate}>
+      <Zone title="点将台" sum="好机会，从彼此看见开始 · 无论寻找工作、项目还是伙伴，先让彼此知道正在寻找什么。" moreRoute="/community/opportunities" onNavigate={onNavigate}>
         <div className="way-grid">
           {oppCards.map((it) => (
             <OppCard key={it.id} it={it} onNavigate={onNavigate} />
@@ -523,7 +524,7 @@ export function WayHome({
       </Zone>
 
       {/* 知识库（v8.18：升级为与圈子同级的内容区） */}
-      <Zone title="知识库" sum="社区里被反复引用的经验与结论" moreRoute="/community/knowledge" onNavigate={onNavigate}>
+      <Zone title="知识库" sum="让知识在分享中生长 · 不只收藏答案，也记录问题、过程和新的发现。" moreRoute="/community/knowledge" onNavigate={onNavigate}>
         <div className="way-grid">
           {knowledgeCards.map((it, i) => (
             <ItemCard key={it.id} item={it} onNavigate={onNavigate} siblingIndex={i} />
@@ -532,7 +533,7 @@ export function WayHome({
       </Zone>
 
       {/* 共创 */}
-      <Zone title="共创" sum="教材、剧本、案例手册，认领一块就能开始" moreRoute="/community/co-creation" onNavigate={onNavigate}>
+      <Zone title="共创" sum="每个人都能贡献一部分 · 好的成果不必来自同一种能力，而来自彼此愿意接力。" moreRoute="/community/co-creation" onNavigate={onNavigate}>
         <div className="way-grid">
           {coCreationCards.map((it, i) => (
             <ItemCard key={it.id} item={it} onNavigate={onNavigate} siblingIndex={i} />
@@ -541,7 +542,7 @@ export function WayHome({
       </Zone>
 
       {/* OPC 空间 */}
-      <Zone title="OPC 空间" sum="线下工位与线上房间，按真实档期开放" moreRoute="/community/opc" onNavigate={onNavigate}>
+      <Zone title="OPC 空间" sum="让独立创造不再孤单 · 一个人可以开始，一群人可以一起把事情做好。" moreRoute="/community/opc" onNavigate={onNavigate}>
         <div className="way-grid">
           {opcCards.map((it, i) => (
             <ItemCard key={it.id} item={it} onNavigate={onNavigate} siblingIndex={i} />
@@ -556,7 +557,7 @@ export function WayHome({
       <section className="way-assist-strip">
         <Bot size={17} />
         <span>
-          拿不准选哪个？右下角问 <b>Argi 助理</b>：比参数、筛内容、整理资料都行。
+          <b>Argi 助理 · 陪你把想法理清楚</b> — 当方向还不明确时，先聊一聊，再找到适合自己的路径。
         </span>
         <Users size={15} style={{ opacity: 0.5 }} />
       </section>

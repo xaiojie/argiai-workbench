@@ -59,6 +59,20 @@ export function SubNav({
 }
 
 /* ---------------- 分区标题 ---------------- */
+export function renderZoneSum(raw?: string) {
+  if (!raw) return null;
+  const text = normalize(raw);
+  const idx = text.indexOf(" · ");
+  if (idx === -1) return <span className="sum">{text}</span>;
+  return (
+    <span className="sum">
+      <em className="sum-title">{text.slice(0, idx)}</em>
+      <span className="sum-sep"> · </span>
+      <span className="sum-sub">{text.slice(idx + 3)}</span>
+    </span>
+  );
+}
+
 export function SectionHead({
   title,
   summary,
@@ -78,7 +92,7 @@ export function SectionHead({
         <i className="dot" />
         {title}
       </h2>
-      {summary ? <span className="sum">{normalize(summary)}</span> : null}
+      {renderZoneSum(summary)}
       {moreRoute ? (
         <a
           className="more"

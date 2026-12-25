@@ -31,7 +31,10 @@ export function WayLanding({
         <p className="way-brandmark">Argi · {MODULE_LABEL[config.module]}</p>
         {/* v8.23：去掉各模块页统一挂的「，从这里开始」，标题只留模块名 */}
         <h1>{MODULE_LABEL[config.module]}</h1>
-        <p className="lead">{normalize(config.summary)}</p>
+        {config.title ? <p className="lead">{normalize(config.title)}</p> : null}
+        {config.summary && config.summary !== config.title ? (
+          <p className="way-hero-note">{normalize(config.summary)}</p>
+        ) : null}
         <span className="lead-en">
           {config.module === "learning" && "Learn · Practice · Build"}
           {config.module === "capabilities" && "Models · Tools · Agents · Datasets"}
