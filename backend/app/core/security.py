@@ -28,6 +28,7 @@ WHITELIST = frozenset({
     "/api/auth/sms/send",
     "/api/auth/login-phone",
     "/api/community/contents",
+    "/api/community/pack-samples",
     "/api/i18n/translate",
     "/api/docs",
     "/api/openapi.json",
@@ -444,6 +445,7 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
             restricted_exec = (
                 path.startswith("/api/hermes/")
                 or path.startswith("/api/admin/")
+                or path.startswith("/api/packs")
                 or (path.startswith("/api/tasks") and request.method in ("POST", "PUT", "PATCH", "DELETE"))
             )
             if restricted_exec:

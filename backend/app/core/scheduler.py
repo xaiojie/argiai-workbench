@@ -109,6 +109,10 @@ class CronScheduler:
                 logger.warning("cron tick error: %s", exc)
 
     def _tick(self) -> None:
+        try:
+            self.ctn.store.expire_pack_intents()
+        except Exception:
+            logger.exception("行业包审批到期巡检失败")
         now = datetime.now()
         min_key = now.strftime("%Y%m%d%H%M")
         # 只保留当前分钟的防重记录

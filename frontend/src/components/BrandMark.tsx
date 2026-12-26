@@ -13,7 +13,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({ height = 24, showWordmark 
   return (
     <span className="inline-flex items-center select-none" style={{ gap: Math.round(height * 0.36) }}>
       <img
-        src="/img/brand/argi-icon.png"
+        src={import.meta.env.BASE_URL + 'img/brand/argi-icon.png'}
         alt="Argi"
         style={{ height, width: 'auto' }}
         className="object-contain"
@@ -21,7 +21,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({ height = 24, showWordmark 
       />
       {showWordmark && (
         <img
-          src="/img/brand/argi-wordmark.png"
+          src={import.meta.env.BASE_URL + 'img/brand/argi-wordmark.png'}
           alt="ARGI"
           style={{ height: Math.round(height * 0.5), width: 'auto' }}
           className="object-contain dark:invert dark:brightness-200"

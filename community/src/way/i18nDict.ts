@@ -30,6 +30,11 @@ const CJK_RE = /[\u4e00-\u9fff]/;
 /** 精确词条：[English, 日本語] */
 export const EXACT_DICT: Record<string, [string, string]> = {
   // ==================== 品牌与跨端门户 ====================
+  '行业包预览': ['Industry pack preview', '業種別パックのプレビュー'],
+  '只读样例 · 虚构商品': ['Read-only example · Fictional product', '閲覧用サンプル · 架空の商品'],
+  'DEMO-001　智能割草机　配件为替换刀片': ['DEMO-001 · Smart mower with replacement blades', 'DEMO-001　スマート芝刈り機と交換用ブレード'],
+  '商品资料整理 → 人工审核 → 交付清单 → 回执核对': ['Product brief → Human review → Handoff → Receipt check', '商品情報 → 人の確認 → 引き渡し → 受領確認'],
+  '在工作台查看授权与开通': ['Check access in Workbench', 'ワークベンチで利用権限を確認'],
   '阿吉社区': ['Argi Community', 'Argi コミュニティ'],
   'Argi · 阿吉社区': ['Argi · Community', 'Argi · コミュニティ'],
   'ARGI · 开源 AI 社区与智能工作台': ['ARGI · Open AI Community & Workbench', 'ARGI · オープン AI コミュニティ＆ワークベンチ'],

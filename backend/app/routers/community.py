@@ -17,6 +17,16 @@ media_router = APIRouter(prefix="/api/cms-media", tags=["CMS 公开媒体"])
 _MEDIA_FILE_RE = re.compile(r"^[a-zA-Z0-9_-]{3,80}\.(png|jpg|jpeg|webp|gif)$")
 
 
+@router.get("/pack-samples")
+def public_pack_samples(ctn: Container = Depends(get_container)):
+    # 匿名访客仅能看到上架目录公开字段。无需创建租户、实例、任务或授予连接权限。
+    with ctn.store._conn() as conn:
+        rows = ctn.store._fetchall(conn, """
+            SELECT slug,name,description FROM pack_definition
+            WHERE listed=1 ORDER BY created_at DESC,slug LIMIT 100""")
+    return {"items": rows}
+
+
 @router.get("/contents")
 def list_public_contents(
     module: str | None = None,

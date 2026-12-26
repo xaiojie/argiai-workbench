@@ -469,6 +469,10 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 
   // 仅在新消息入列或工具/审批块变化且用户位于底部时贴底滚动，绝不在每个 token 帧反复打断 smooth 滚动动画
   useEffect(() => {
+    if (!messages.length && !live) {
+      if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+      return;
+    }
     if (!isNearBottomRef.current) return;
     const id = window.requestAnimationFrame(() => scrollToBottom(true));
     return () => window.cancelAnimationFrame(id);

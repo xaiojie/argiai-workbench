@@ -8,11 +8,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.store.pack_ext import PACK_TABLES
 from app.store.sqlite_store import SqliteStore
 
 MIGRATE_TABLES: list[str] = [
     "sessions",
     "tasks",
+    *PACK_TABLES,
+    "pack_approval_intents",
+    "pack_knowledge",
     "runs",
     "messages",
     "receipts",
@@ -43,6 +47,13 @@ def main() -> None:
     summary: dict[str, int] = {}
 
     with dst._conn() as conn:
+        # 新库初始化已创建 AI 硬件样板。若目标仍是空目录，沿用原库的上下架状态和默认版本。
+        if "pack_definition" in src_tables:
+            prior = src.execute("SELECT listed,active_version FROM pack_definition WHERE id='ai-hardware'").fetchone()
+            if prior and not dst._fetchone(conn, "SELECT id FROM pack_entitlement LIMIT 1"):
+                dst._exec(conn, "UPDATE pack_definition SET listed=?,active_version=? "
+                          "WHERE id='ai-hardware' AND active_version='1.0.0' AND listed=1", tuple(prior)).close()
+
         for tbl in MIGRATE_TABLES:
             if tbl not in src_tables:
                 summary[tbl] = 0

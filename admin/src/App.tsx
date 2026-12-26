@@ -17,6 +17,7 @@ import {
   MessagesSquare,
   Moon,
   Newspaper,
+  Package,
   Server,
   Shield,
   ShieldAlert,
@@ -48,6 +49,7 @@ import { CmsSection } from './components/CmsSection';
 import { PlatformSwitchesSection } from './components/PlatformSwitchesSection';
 import { ImOpsSection } from './components/ImOpsSection';
 import { IndustryToolsSection } from './components/IndustryToolsSection';
+import { PacksSection } from './components/PacksSection';
 import { EvolutionLabSection } from './components/EvolutionLabSection';
 import { BillingSection } from './components/BillingSection';
 import { I18nDomBridge, LangSwitcher } from './lib/i18n';
@@ -69,6 +71,7 @@ type NavKey =
   | 'capabilities'
   | 'cms'
   | 'im_ops'
+  | 'packs'
   | 'industry'
   | 'evolution'
   | 'records'
@@ -109,6 +112,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: '协作、行业与进化',
     items: [
       { id: 'im_ops', label: 'Argi IM 与风控治理', icon: MessagesSquare, perm: 'admin.access' },
+      { id: 'packs', label: '行业包与授权', icon: Package, perm: 'admin.access' },
       { id: 'industry', label: '知识库 / 邮件 / Odoo', icon: Briefcase, perm: 'admin.access' },
       { id: 'evolution', label: '轻量进化实验室', icon: FlaskConical, perm: 'admin.access' },
     ],
@@ -180,6 +184,7 @@ export const App: React.FC = () => {
 
   const initSession = async (user: AuthMe) => {
     setMe(user);
+    if (!user.is_super_admin) setActiveNav((current) => current === 'packs' ? 'dashboard' : current);
     setSessionExpired(false);
     const initScope = user.is_super_admin ? '*' : user.tenant_id;
     setScopeTenant(initScope);
@@ -273,7 +278,7 @@ export const App: React.FC = () => {
 
       <nav className="flex-1 overflow-y-auto p-3 space-y-4">
         {NAV_GROUPS.map((grp) => {
-          const visible = grp.items.filter((i) => hasPerm(i.perm));
+          const visible = grp.items.filter((i) => hasPerm(i.perm) && (i.id !== 'packs' || me.is_super_admin));
           if (visible.length === 0) return null;
           return (
             <div key={grp.title}>
@@ -383,7 +388,7 @@ export const App: React.FC = () => {
                 <select
                   value={scopeTenant}
                   onChange={(e) => handleChangeScope(e.target.value)}
-                  className="max-w-[180px] sm:max-w-[260px] truncate px-2.5 py-1.5 text-xs font-medium bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
+                  className="min-w-0 max-w-[180px] sm:max-w-[260px] truncate px-2.5 py-1.5 text-xs font-medium bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
                 >
                   <option value="*">全平台视角（所有租户）</option>
                   {tenants.map((t) => (
@@ -394,9 +399,9 @@ export const App: React.FC = () => {
                 </select>
               </div>
             ) : (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-soft text-brand text-xs font-semibold">
-                <Lock className="w-3 h-3" />
-                <span>租户隔离：{me.tenant_name}</span>
+              <div className="inline-flex min-w-0 items-center gap-1.5 px-3 py-1 rounded-full bg-brand-soft text-brand text-xs font-semibold">
+                <Lock className="w-3 h-3 shrink-0" />
+                <span className="truncate">租户隔离：{me.tenant_name}</span>
               </div>
             )}
 
@@ -423,9 +428,10 @@ export const App: React.FC = () => {
             </a>
             <a
               href="/workbench/"
+              title="智能工作台"
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-brand-soft text-brand hover:bg-brand hover:text-white transition"
             >
-              智能工作台
+              <span className="max-sm:sr-only">智能工作台</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
             </a>
             <LangSwitcher variant="pill" />
@@ -481,6 +487,9 @@ export const App: React.FC = () => {
             )}
             {activeNav === 'im_ops' && (
               <ImOpsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'packs' && me.is_super_admin && (
+              <PacksSection key={scopeTenant} scopeTenant={scopeTenant} onToast={showToast} />
             )}
             {activeNav === 'industry' && (
               <IndustryToolsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />

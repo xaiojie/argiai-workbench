@@ -4,6 +4,7 @@ import { api, setToken, setUnauthorizedHandler } from './lib/api';
 import type { HealthSummary, Session } from './types/api';
 import { LoginView } from './components/LoginView';
 import { Sidebar, type NavTab } from './components/Sidebar';
+import { PackWorkspace } from './components/packs/PackWorkspace';
 import { WorkspaceChat } from './components/WorkspaceChat';
 import { ImWorkspaceView } from './components/ImWorkspaceView';
 import { TasksView } from './components/TasksView';
@@ -74,6 +75,7 @@ class ModuleErrorBoundary extends React.Component<
 export const App: React.FC = () => {
   const [authChecked, setAuthChecked] = useState(false);
   const [subject, setSubject] = useState('');
+  const [packUser, setPackUser] = useState({ id: '', tenant: '' });
   const [displayName, setDisplayName] = useState('');
   const [avatarColor, setAvatarColor] = useState('#7C3AED');
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -120,6 +122,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setSubject('');
+      setPackUser({ id: '', tenant: '' });
       setSessionExpired(true);
     });
     return () => setUnauthorizedHandler(null);
@@ -129,6 +132,7 @@ export const App: React.FC = () => {
     try {
       const me = await api.me();
       if (me.authenticated) {
+        setPackUser({ id: me.user_id || me.subject, tenant: me.tenant_id || '' });
         setDisplayName(me.display_name || me.subject);
         setAvatarColor(me.avatar_color || '#7C3AED');
         setAvatarUrl(me.avatar_url || '');
@@ -224,7 +228,11 @@ export const App: React.FC = () => {
     ]);
     if (requestedSession || params.has('ask') || params.has('ref_route') || params.has('next') || params.has('tab') || params.has('channel')) {
       try {
-        window.history.replaceState({}, '', window.location.pathname);
+        const retained = new URLSearchParams();
+        for (const key of ['pack_slug', 'pack_instance']) {
+          if (params.get(key)) retained.set(key, params.get(key)!);
+        }
+        window.history.replaceState({}, '', window.location.pathname + (retained.size ? '?' + retained : ''));
       } catch {
         // ignore
       }
@@ -236,6 +244,7 @@ export const App: React.FC = () => {
       try {
         const me = await api.me();
         if (me.authenticated) {
+          setPackUser({ id: me.user_id || me.subject, tenant: me.tenant_id || '' });
           setDisplayName(me.display_name || me.subject);
           setAvatarColor(me.avatar_color || '#7C3AED');
           setAvatarUrl(me.avatar_url || '');
@@ -301,6 +310,7 @@ export const App: React.FC = () => {
       // ignore
     }
     setToken('');
+    setPackUser({ id: '', tenant: '' });
     setSessionExpired(false);
     setSubject('');
   };
@@ -350,44 +360,51 @@ export const App: React.FC = () => {
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-surface text-ink">
       <I18nDomBridge portalTitle={WORKBENCH_TITLES} />
-      <Sidebar
-        activeTab={activeTab}
-        visibleTabs={visibleTabs}
-        readOnly={readOnlyChat}
-        onSelectTab={setActiveTab}
-        onOpenProfile={(sub = 'overview') => {
-          setProfileSubTab(sub);
-          setActiveTab('profile');
-        }}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelectSession={setActiveSessionId}
-        onCreateSession={handleCreateSession}
-        onRenameSession={handleRenameSession}
-        onDeleteSession={handleDeleteSession}
-        health={health}
-        pendingApprovals={pendingApprovals}
-        unreadNotifications={unreadNotifications}
-        subject={subject}
-        displayName={displayName || subject}
-        avatarColor={avatarColor}
-        avatarUrl={avatarUrl}
-        roleTitle={roleTitle}
-        creditsBalance={creditsBalance}
-        billingEnabled={billingEnabled}
-        creditsExempt={creditsExempt}
-        onOpenRecharge={() => {
-          setRechargeHint('');
-          setRechargeOpen(true);
-        }}
-        dark={dark}
-        onToggleTheme={() => setDark((d) => !d)}
-        onLogout={handleLogout}
-        mobileOpen={mobileOpen}
-        onCloseMobile={() => setMobileOpen(false)}
-      />
-
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+      <PackWorkspace
+        key={subject}
+        userId={packUser.id}
+        tenantId={packUser.tenant}
+        canRead={isFeatOn('tasks') && (hasPerm('task.read') || hasPerm('task.*'))}
+        canUseKnowledge={isFeatOn('knowledge_base')}
+        canRun={isFeatOn('tasks') && (hasPerm('task.write') || hasPerm('task.*'))}
+        canApprove={hasPerm('approval.decide') || hasPerm('approval.*')}
+        sidebar={<Sidebar
+          activeTab={activeTab}
+          visibleTabs={visibleTabs}
+          readOnly={readOnlyChat}
+          onSelectTab={setActiveTab}
+          onOpenProfile={(sub = 'overview') => {
+            setProfileSubTab(sub);
+            setActiveTab('profile');
+          }}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          onSelectSession={setActiveSessionId}
+          onCreateSession={handleCreateSession}
+          onRenameSession={handleRenameSession}
+          onDeleteSession={handleDeleteSession}
+          health={health}
+          pendingApprovals={pendingApprovals}
+          unreadNotifications={unreadNotifications}
+          subject={subject}
+          displayName={displayName || subject}
+          avatarColor={avatarColor}
+          avatarUrl={avatarUrl}
+          roleTitle={roleTitle}
+          creditsBalance={creditsBalance}
+          billingEnabled={billingEnabled}
+          creditsExempt={creditsExempt}
+          onOpenRecharge={() => {
+            setRechargeHint('');
+            setRechargeOpen(true);
+          }}
+          dark={dark}
+          onToggleTheme={() => setDark((d) => !d)}
+          onLogout={handleLogout}
+          mobileOpen={mobileOpen}
+          onCloseMobile={() => setMobileOpen(false)}
+        />}
+      >
         {/* Mobile Top Nav Bar */}
         <div className="md:hidden h-12 px-3 border-b border-line bg-panel flex items-center justify-between shrink-0">
           <button
@@ -484,7 +501,7 @@ export const App: React.FC = () => {
           )}
           </ModuleErrorBoundary>
         </main>
-      </div>
+      </PackWorkspace>
       <RechargeModal
         open={rechargeOpen}
         hint={rechargeHint}

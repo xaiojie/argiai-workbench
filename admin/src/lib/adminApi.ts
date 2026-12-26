@@ -100,7 +100,9 @@ async function req<T>(path: string, init: RequestInit = {}, skipTenantHeader = f
       setToken('');
       unauthorizedCb?.();
     }
-    throw new ApiError(data?.message || `请求失败 (${resp.status})`, resp.status, data?.code || 'HTTP_ERROR');
+    const issue = Array.isArray(data?.detail) ? data.detail[0] : null;
+    const validation = issue?.msg && [Array.isArray(issue.loc) && issue.loc.slice(1).join('.'), issue.msg].filter(Boolean).join(' · ');
+    throw new ApiError(data?.message || validation || `请求失败 (${resp.status})`, resp.status, data?.code || 'HTTP_ERROR');
   }
   return data as T;
 }
@@ -192,6 +194,48 @@ export interface FeatureDef {
   default: boolean;
 }
 
+export interface PackManifest {
+  menus: string[];
+  roles: string[];
+  knowledge_scopes: ('site' | 'workspace' | 'instance')[];
+  connectors: ('csv' | 'manual')[];
+  workflows: Array<{ id: string; name: string; action: 'preview' | 'manual_handoff'; template: string }>;
+}
+
+export interface PackVersion {
+  version: string;
+  manifest: PackManifest;
+}
+
+export interface IndustryPack {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  listed: boolean;
+  active_version: string;
+  versions: PackVersion[];
+}
+
+export interface PackGrant {
+  id: string;
+  tenant_id: string;
+  pack_id: string;
+  version: string;
+  kind: 'trial' | 'contract';
+  expires_at: string | null;
+  status: 'active' | 'revoked' | 'expired';
+}
+
+export interface PackCatalog {
+  packs: IndustryPack[];
+  entitlements: PackGrant[];
+  tenants: Array<Pick<TenantItem, 'id' | 'name' | 'status'>>;
+}
+
+type GrantBody = Pick<PackGrant, 'tenant_id' | 'pack_id' | 'version' | 'kind'> &
+  ({ preserve_expiry: true } | { days: number });
+
 function qs(params: Record<string, string | number | boolean | undefined | null>): string {
   const sp = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
@@ -213,6 +257,21 @@ export const adminApi = {
 
   // Overview
   overview: (tenant_id?: string) => req<any>(`/api/admin/overview${qs({ tenant_id })}`),
+
+  // Industry packs · platform catalog and tenant-scoped entitlements
+  packCatalog: () => req<PackCatalog>('/api/admin/packs'),
+  createPack: (body: Pick<IndustryPack, 'slug' | 'name' | 'description'> & PackVersion) =>
+    req('/api/admin/packs', { method: 'POST', body: JSON.stringify(body) }),
+  addPackVersion: (id: string, body: PackVersion) =>
+    req(`/api/admin/packs/${encodeURIComponent(id)}/versions`, { method: 'POST', body: JSON.stringify(body) }),
+  publishPack: (id: string, version: string, listed: boolean) =>
+    req(`/api/admin/packs/${encodeURIComponent(id)}/publish`, {
+      method: 'POST', body: JSON.stringify({ version, listed }),
+    }),
+  grantPack: (body: GrantBody) =>
+    req('/api/admin/packs/grants', { method: 'POST', body: JSON.stringify(body) }),
+  revokePack: (id: string) =>
+    req(`/api/admin/packs/grants/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' }),
 
   // Tenants
   listTenants: (params?: { status?: string; q?: string }) =>

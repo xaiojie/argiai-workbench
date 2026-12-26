@@ -28,9 +28,11 @@ from app.store.billing_v9_ext import (
     micro_to_credits,
 )
 from app.store.im_v8_ext import ImV8StoreMixin, make_argi_id_candidate
+from app.store.pack_ext import PACK_TABLES, PackStoreMixin
+from app.store.pack_tasks import PackTaskMixin
 from app.store.platform_ext import PlatformStoreMixin
 
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "11"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -1684,6 +1686,9 @@ ALL_TABLES: tuple[str, ...] = (
     "settings",
     "idem",
     "revoked_tokens",
+    *PACK_TABLES,
+    "pack_approval_intents",
+    "pack_knowledge",
     "schema_meta",
 )
 
@@ -1728,6 +1733,9 @@ _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("sessions", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
     ("sessions", "model_key", "VARCHAR(191) NOT NULL DEFAULT ''"),
     ("sessions", "approval_mode", "VARCHAR(32) NOT NULL DEFAULT 'high_risk'"),
+    ("tasks", "workspace_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("tasks", "pack_instance_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("tasks", "approval_intent_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
     ("tasks", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
     ("tasks", "owner_id", "VARCHAR(128) NOT NULL DEFAULT 'owner'"),
     ("runs", "tenant_id", "VARCHAR(64) NOT NULL DEFAULT 'default'"),
@@ -1795,7 +1803,7 @@ def _scope_tenant(tenant_id: str | None) -> str | None:
     return val
 
 
-class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
+class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackStoreMixin, PackTaskMixin):
     """统一多引擎持久化存储（自动识别 mysql:// 使用 PyMySQL 8.0+，否则回落 SQLite WAL）。"""
 
     def __init__(self, target: str | Path):
@@ -1939,6 +1947,8 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
                     if self.dialect == "mysql":
                         cur.close()
 
+            self._init_pack_schema(conn)
+            self._init_pack_task_schema(conn)
             self._upsert(conn, "schema_meta", ["key", "value", "updated_at"], ("schema_version", SCHEMA_VERSION, utcnow()), ["key"])
 
     def _seed_defaults(self) -> None:
@@ -2160,6 +2170,11 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
         if tid == DEFAULT_TENANT_ID:
             return False
         with self._lock, self._conn() as conn:
+            # 通用任务列表不包含行业包记录，租户删除时一并清理该租户的实例和授权。
+            for table in ("pack_approval_intents", "pack_knowledge", "connector_grant", "pack_instance",
+                          "pack_workspace_member", "pack_workspace", "pack_entitlement"):
+                self._exec(conn, f"DELETE FROM {table} WHERE tenant_id=?", (tid,)).close()
+            self._exec(conn, "DELETE FROM tasks WHERE tenant_id=? AND pack_instance_id<>''", (tid,)).close()
             cur = self._exec(conn, "DELETE FROM tenants WHERE id=?", (tid,))
             affected = cur.rowcount
             if self.dialect == "mysql":
@@ -2661,7 +2676,8 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
 
     def get_task(self, tid: str, *, tenant_id: str | None = None, include_deleted: bool = False) -> dict[str, Any] | None:
         sc = _scope_tenant(tenant_id)
-        sql = "SELECT * FROM tasks WHERE id=?"
+        # 包任务仅能经工作空间成员和实例鉴权后的专用接口读取与审批。
+        sql = "SELECT * FROM tasks WHERE id=? AND pack_instance_id=''"
         args: list[Any] = [tid]
         if not include_deleted:
             sql += " AND deleted_at IS NULL"
@@ -2684,7 +2700,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
         limit: int = 200,
     ) -> list[dict[str, Any]]:
         sc = _scope_tenant(tenant_id)
-        sql = "SELECT * FROM tasks WHERE 1=1"
+        sql = "SELECT * FROM tasks WHERE pack_instance_id=''"
         args: list[Any] = []
         if not include_deleted:
             sql += " AND deleted_at IS NULL"
@@ -2713,7 +2729,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
             return self.get_task(tid, include_deleted=True)
         sets = ", ".join(f"{k}=?" for k in clean)
         with self._lock, self._conn() as conn:
-            cur = self._exec(conn, f"UPDATE tasks SET {sets}, updated_at=? WHERE id=?", (*clean.values(), utcnow(), tid))
+            cur = self._exec(conn, f"UPDATE tasks SET {sets}, updated_at=? WHERE id=? AND pack_instance_id=''", (*clean.values(), utcnow(), tid))
             if self.dialect == "mysql":
                 cur.close()
         return self.get_task(tid, include_deleted=True)
@@ -2724,7 +2740,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin):
                 c = self._exec(conn, f"DELETE FROM {tbl} WHERE task_id=?", (tid,))
                 if self.dialect == "mysql":
                     c.close()
-            cur = self._exec(conn, "DELETE FROM tasks WHERE id=?", (tid,))
+            cur = self._exec(conn, "DELETE FROM tasks WHERE id=? AND pack_instance_id=''", (tid,))
             affected = cur.rowcount
             if self.dialect == "mysql":
                 cur.close()

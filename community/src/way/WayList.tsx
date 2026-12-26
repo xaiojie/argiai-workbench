@@ -8,6 +8,7 @@ import {
 import { readToolbox, toggleToolbox } from "../data/toolbox";
 import { fixedCategoriesFor } from "../data/taxonomy";
 import { Empty, ItemCard, Pager, SubNav, type Nav } from "./WayBits";
+import { PackSamples } from "./PackSamples";
 import { WayImmersive } from "./WayImmersive";
 import { MODULE_LABEL, normalize } from "./wayLang";
 
@@ -311,6 +312,8 @@ export function WayList({
         </form>
 
         <SubNav module={config.module} activeRoute={config.route} onNavigate={onNavigate} />
+
+        {config.route === "/capabilities/solutions" && <PackSamples />}
 
         {action || config.route === "/community/events" || config.route === "/community/circles" || config.route === "/community/daily" || config.route === "/community/opc" || config.route === "/community/opportunities" ? (
           <div style={{ marginTop: 14, display: "flex", gap: 10 }}>
