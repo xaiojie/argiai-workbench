@@ -11,7 +11,9 @@ import {
   Cpu,
   Download,
   FileText,
+  FolderKanban,
   FolderOpen,
+  KeyRound,
   ListTodo,
   Loader2,
   PanelRightClose,
@@ -26,6 +28,7 @@ import {
   Sparkles,
   Square,
   Upload,
+  Users,
   Wrench,
   X,
   XCircle,
@@ -47,6 +50,7 @@ import type {
 import { MarkdownContent } from './MarkdownContent';
 import { ModelIcon } from './ModelIcon';
 import { FileTypeIcon } from './EcosystemIcons';
+import { TeamCollabModal } from './TeamCollabModal';
 
 interface WorkspaceChatProps {
   sessionId: string;
@@ -244,6 +248,22 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [kbMenuOpen, setKbMenuOpen] = useState(false);
   const kbPickerRef = useRef<HTMLDivElement | null>(null);
   const [pendingRefRoute, setPendingRefRoute] = useState('');
+
+  // Batch 3 & 4: Project binding, full-context Promote-to-Task modal, and Multi-Agent Team modal
+  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [promoteOpen, setPromoteOpen] = useState(false);
+  const [promoteTitle, setPromoteTitle] = useState('');
+  const [promoteProjectId, setPromoteProjectId] = useState('');
+  const [promoteFullCtx, setPromoteFullCtx] = useState(true);
+  const [promoteRunNow, setPromoteRunNow] = useState(false);
+  const [promoting, setPromoting] = useState(false);
+  const [teamCollabOpen, setTeamCollabOpen] = useState(false);
+
+  useEffect(() => {
+    api.listProjects()
+      .then((res) => setProjects((res.items || []).map((p: any) => ({ id: p.id, name: p.name }))))
+      .catch(() => {});
+  }, [sessionId]);
 
   const stopStreamRef = useRef<(() => void) | null>(null);
   const latestSessionIdRef = useRef<string>(sessionId);
@@ -1074,14 +1094,45 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     }
   };
 
-  const handlePromoteTask = async () => {
+  const handlePromoteTask = () => {
     if (!sessionId) return;
+    setPromoteTitle(session?.title || '对话转入任务');
+    setPromoteProjectId(session?.project_id || '');
+    setPromoteFullCtx(true);
+    setPromoteRunNow(false);
+    setPromoteOpen(true);
+  };
+
+  const confirmPromoteTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionId || promoting) return;
+    setPromoting(true);
     try {
-      const res = await api.promoteSessionToTask(sessionId, session?.title || '对话转入任务', false);
-      setToast(`已转为正式任务：${res.task.title}`);
+      const res = await api.promoteSessionToTask(sessionId, {
+        title: promoteTitle.trim() || session?.title || '对话转入任务',
+        project_id: promoteProjectId,
+        include_full_context: promoteFullCtx,
+        run_immediately: promoteRunNow,
+      });
+      setPromoteOpen(false);
+      onSessionMutated();
+      setToast(`已转为正式任务：${res.task.title}${promoteProjectId ? '（已归属项目）' : ''}`);
       onPromotedToTask(res.task.id);
     } catch (err: any) {
       setToast(err?.message || '转任务失败');
+    } finally {
+      setPromoting(false);
+    }
+  };
+
+  const handleBindProject = async (pid: string) => {
+    if (!sessionId) return;
+    try {
+      await api.updateSession(sessionId, { project_id: pid });
+      onSessionMutated();
+      setToast(pid ? '已将当前对话归属至选定项目' : '已取消对话的项目归属');
+    } catch (err: any) {
+      setToast(err?.message || '更新项目归属失败');
     }
   };
 
@@ -1240,6 +1291,24 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             <h2 className="text-sm font-semibold text-ink truncate" title={session?.title || '我的助理'}>
               {session?.title || '我的助理'}
             </h2>
+            {projects.length > 0 && sessionId && (
+              <label className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-panel border border-line text-[11px] text-muted hover:border-brand/40">
+                <FolderKanban className="w-3 h-3 text-brand shrink-0" />
+                <select
+                  value={session?.project_id || ''}
+                  onChange={(e) => handleBindProject(e.target.value)}
+                  className="bg-transparent text-ink text-[11px] outline-none cursor-pointer max-w-[130px] truncate"
+                  title="将当前对话绑定到项目"
+                >
+                  <option value="">未归属项目</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {readOnly && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 shrink-0">
                 只读权限
@@ -1249,10 +1318,20 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
+              onClick={() => setTeamCollabOpen(true)}
+              disabled={readOnly}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-brand/30 bg-brand-soft/60 text-xs font-medium text-brand hover:bg-brand-soft transition disabled:opacity-40 cursor-pointer"
+              title="组建多位数字员工并行协作并汇总交付"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">数字员工团队</span>
+            </button>
+            <button
               onClick={handlePromoteTask}
               disabled={!sessionId}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-line text-xs text-ink hover:border-brand/40 hover:bg-brand-soft/40 transition disabled:opacity-40 cursor-pointer"
-              title="将当前对话转为正式任务"
+              title="将当前对话（含完整多轮上下文）转为正式任务"
             >
               <ListTodo className="w-3.5 h-3.5 text-brand" />
               <span className="hidden sm:inline">转为任务</span>
@@ -1843,9 +1922,25 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         size={15}
                       />
                       <span className="font-medium truncate">
-                        {activeModel?.display_name || '默认模型'}
+                        {modelCatalog?.user_preferences?.source_mode === 'personal'
+                          ? `个人 API${activeModel?.model_id ? ` · ${activeModel.model_id}` : ''}`
+                          : activeModel?.display_name || '默认模型'}
                       </span>
-                      {activeModel && (
+                      {modelCatalog?.user_preferences?.source_mode === 'personal' ? (
+                        <span
+                          className="hidden sm:inline px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                          title="当前使用个人自有 API（BYOK），免扣平台积分"
+                        >
+                          BYOK免积分
+                        </span>
+                      ) : modelCatalog?.user_preferences?.source_mode === 'tenant' || modelCatalog?.tenant_override ? (
+                        <span
+                          className="hidden sm:inline px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                          title="当前使用企业自有 API，免扣个人积分"
+                        >
+                          企业API
+                        </span>
+                      ) : activeModel ? (
                         <span
                           className={`hidden sm:inline px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
                             activeModel.billing_mode === 'free'
@@ -1866,7 +1961,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                               ? `${activeModel.fixed_credits || 0}分/次`
                               : `${activeModel.input_multiplier ?? 1}x`}
                         </span>
-                      )}
+                      ) : null}
                       {activeModel?.capabilities?.includes('reasoning') && (
                         <span className="hidden sm:inline px-1.5 py-0.5 rounded-md text-[10px] bg-brand-soft text-brand font-semibold shrink-0">
                           思考
@@ -1982,6 +2077,22 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                               </div>
                             ))
                           )}
+                        </div>
+                        <div className="mt-1.5 pt-1.5 border-t border-line flex items-center justify-between gap-2 px-1">
+                          <span className="text-[10px] text-muted">
+                            来源：{modelCatalog?.user_preferences?.source_mode === 'personal' ? '个人 BYOK（免积分）' : modelCatalog?.user_preferences?.source_mode === 'tenant' ? '企业自有 API' : '平台积分'}
+                            {' · '}策略：{modelCatalog?.user_preferences?.strategy || 'auto'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModelMenuOpen(false);
+                              onOpenSettings();
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand hover:underline cursor-pointer shrink-0"
+                          >
+                            <KeyRound className="w-3 h-3" /> 自带 API / 策略
+                          </button>
                         </div>
                       </div>
                     )}
@@ -2178,6 +2289,82 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           </div>
         </div>
       )}
+
+      {/* Batch 3 · 转为正式任务弹窗（可选归属项目 + 完整多轮上下文摘录） */}
+      {promoteOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPromoteOpen(false);
+          }}
+        >
+          <form onSubmit={confirmPromoteTask} className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-ink">将当前对话转为正式任务</h3>
+              <button type="button" onClick={() => setPromoteOpen(false)} className="text-muted hover:text-ink cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <label className="block text-xs space-y-1">
+              <span className="text-muted font-medium">任务标题 *</span>
+              <input
+                required
+                value={promoteTitle}
+                onChange={(e) => setPromoteTitle(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-line bg-panel text-ink"
+              />
+            </label>
+            <label className="block text-xs space-y-1">
+              <span className="text-muted font-medium">归属项目（完成后自动沉淀为项目交付物并回流原对话）</span>
+              <select
+                value={promoteProjectId}
+                onChange={(e) => setPromoteProjectId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-line bg-panel text-ink"
+              >
+                <option value="">暂不绑定项目</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="space-y-2 text-xs">
+              <label className="flex items-center gap-2 text-ink cursor-pointer">
+                <input type="checkbox" checked={promoteFullCtx} onChange={(e) => setPromoteFullCtx(e.target.checked)} />
+                <span>携带完整多轮对话上下文摘要（不再只截取最后一句）</span>
+              </label>
+              <label className="flex items-center gap-2 text-ink cursor-pointer">
+                <input type="checkbox" checked={promoteRunNow} onChange={(e) => setPromoteRunNow(e.target.checked)} />
+                <span>创建后立即后台异步执行</span>
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setPromoteOpen(false)} className="px-4 py-1.5 rounded-xl border border-line text-xs cursor-pointer">
+                取消
+              </button>
+              <button type="submit" disabled={promoting} className="px-4 py-1.5 rounded-xl bg-brand text-white text-xs font-semibold cursor-pointer">
+                {promoting ? '正在创建…' : '确认转为任务'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Batch 4 · 数字员工团队（多智能体协作）弹窗 */}
+      <TeamCollabModal
+        open={teamCollabOpen}
+        onClose={() => setTeamCollabOpen(false)}
+        projectId={session?.project_id || ''}
+        sessionId={sessionId}
+        defaultGoal={input.trim() || (session?.title && session.title !== '新对话' ? session.title : '')}
+        onCompleted={() => {
+          if (sessionId) loadSession(sessionId);
+          onSessionMutated();
+        }}
+      />
 
       {/* Right Collapsible & Resizable Workspace Files / Preview Drawer */}
       {rightOpen && (

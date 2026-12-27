@@ -71,7 +71,40 @@ export const App: React.FC = () => {
   const [billingEnabled, setBillingEnabled] = useState<boolean>(true);
   const [rechargeOpen, setRechargeOpen] = useState(false);
   const [rechargeHint, setRechargeHint] = useState('');
+  const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState<any[]>([]);
+  const [demoPwd, setDemoPwd] = useState('ArgiDemo@2026!');
+  const [seedingDemo, setSeedingDemo] = useState(false);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+
+  const openDemoModal = async () => {
+    setDemoModalOpen(true);
+    try {
+      const res = await imApi.getDemoAccounts();
+      setDemoAccounts(res.accounts || []);
+      if (res.default_password) setDemoPwd(res.default_password);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSeedDemoOrg = async (reset = false) => {
+    setSeedingDemo(true);
+    try {
+      const res = await imApi.seedDemoOrg(reset);
+      setDemoAccounts(res.accounts || []);
+      setDemoPwd(res.demo_password || 'ArgiDemo@2026!');
+      await refreshData(res.group_channel_id);
+      setActiveChannelId(res.group_channel_id);
+      setMobileChatOpen(true);
+      setRail('messages');
+      showToast(`已就绪演示组织（4 位可登录同事 + 3 位数字员工），已进入「${res.group_name}」`);
+    } catch (e: any) {
+      showToast(e?.message || '初始化演示组织失败', false);
+    } finally {
+      setSeedingDemo(false);
+    }
+  };
 
   const refreshCredits = async () => {
     try {
@@ -315,13 +348,22 @@ export const App: React.FC = () => {
             </button>
           )}
           <a
-            href="/workbench/"
-            title="进入 ArgiAI 智能工作台"
+            href="/workbench/?pack_demo=ai-hardware"
+            title="一键进入跨境电商行业包 Demo"
             className="w-full py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
           >
             <Sparkles className="w-4 h-4 shrink-0" />
             <span className="truncate max-w-full">工作台</span>
           </a>
+          <button
+            type="button"
+            onClick={openDemoModal}
+            title="演示组织与可登录测试账号"
+            className="w-full py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition cursor-pointer"
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full">演示号</span>
+          </button>
           <a
             href="/"
             title="前往阿吉社区"
@@ -654,6 +696,78 @@ export const App: React.FC = () => {
           showToast(`积分充值成功，当前余额 ${bal} 积分`);
         }}
       />
+
+      {/* Batch 1 · Argi IM 演示组织与测试账号面板 */}
+      {demoModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDemoModalOpen(false);
+          }}
+        >
+          <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-lg p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-ink">Argi IM 演示组织 & 双端实测账号</h2>
+                <p className="text-xs text-muted mt-0.5">
+                  预置明确标注的模拟同事账号、岗位数字员工、协作群、私聊、任务卡与行业包审批卡，支持另开无痕窗口实测真人互聊。
+                </p>
+              </div>
+              <button type="button" onClick={() => setDemoModalOpen(false)} className="text-muted hover:text-ink cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-brand-soft/50 border border-brand/20 text-xs">
+              <span className="text-ink font-medium">统一演示密码：<code className="px-1.5 py-0.5 rounded bg-surface font-mono text-brand">{demoPwd}</code></span>
+              <button
+                type="button"
+                disabled={seedingDemo}
+                onClick={() => handleSeedDemoOrg(false)}
+                className="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
+              >
+                {seedingDemo ? '正在初始化…' : '一键初始化 / 补齐演示组织'}
+              </button>
+            </div>
+
+            {demoAccounts.length === 0 ? (
+              <div className="p-5 text-center text-xs text-muted rounded-xl border border-dashed border-line">
+                当前空间尚未初始化演示组织，点击上方按钮即可一键创建张伟、李娜、王磊、陈静 4 位可登录演示同事与完整群聊场景。
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {demoAccounts.map((a) => (
+                  <div key={a.id} className="p-3 rounded-xl border border-line bg-panel/60 flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div className="font-semibold text-ink">{a.display_name} <span className="text-muted font-normal">· {a.job_title}</span></div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        登录账号：<code className="font-mono text-brand">{a.username}</code> · {a.department}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`${a.username} / ${a.password || demoPwd}`).catch(() => {});
+                        showToast(`已复制 ${a.display_name} 登录凭据`);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-line bg-surface hover:border-brand text-[11px] cursor-pointer shrink-0"
+                    >
+                      复制账号
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="p-3 rounded-xl bg-panel border border-line text-[11px] text-muted leading-relaxed">
+              <b className="text-ink">关于语音 / 视频通话说明：</b>
+              浏览器实时音视频（WebRTC / TRTC / LiveKit）依赖正式域名与 HTTPS 安全环境，待正式域名与 SSL 证书绑定后按独立实时通话模块接入。
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

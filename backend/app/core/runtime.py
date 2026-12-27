@@ -20,13 +20,15 @@ POOL_MAX_WORKERS = 16
 class RunRequest:
     prompt: str
     subject: str = "owner"
+    user_id: str = ""
     tenant_id: str = "default"
     session_id: str = ""
     task_id: str = ""
     kind: str = "chat"           # chat | task
     runner: str = "hermes"       # hermes | direct
     model_tier: str = "default"
-    model_key: str = ""          # 可选："provider_id::model_id"
+    model_key: str = ""          # 可选："provider_id::model_id" / "user::..." / "tenant::..."
+    billing_source: str = ""     # platform_credits | tenant_byok | user_byok
     approval_mode: str = "high_risk"  # high_risk | always | auto
     subject_is_admin: bool = True
     file_refs: list[str] = field(default_factory=list)
@@ -38,9 +40,11 @@ class RunRequest:
 class RunContext:
     run_id: str
     subject: str
+    user_id: str = ""
     tenant_id: str = "default"
     session_id: str = ""
     task_id: str = ""
+    billing_source: str = "platform_credits"
     approval_mode: str = "high_risk"
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
     approvals: ApprovalBroker | None = field(default=None, repr=False)
@@ -213,12 +217,29 @@ class RunManager:
     def start(self, req: RunRequest) -> dict[str, Any]:
         self._ensure_pool()
         rid = f"R-{uuid.uuid4().hex[:10]}"
+        from app.core.model_routing import resolve_effective_model
+
+        resolved_route = resolve_effective_model(
+            self.container,
+            tenant_id=req.tenant_id,
+            user_id=req.user_id,
+            username=req.subject,
+            explicit_model_key=req.model_key,
+            prompt_hint=req.prompt,
+            strict_personal=True,
+        )
+        req.billing_source = req.billing_source or resolved_route["billing_source"]
+        if not req.model_key and resolved_route.get("model_key"):
+            req.model_key = resolved_route["model_key"]
+
         runner_name = (req.runner or self.container.default_runner(req.tenant_id)).strip().lower()
         runner_obj = self.container.make_runner(
             runner_name,
             tenant_id=req.tenant_id,
             model_key=req.model_key,
             subject_is_admin=req.subject_is_admin,
+            user_id=req.user_id,
+            resolved_route=resolved_route,
         )
         run = self.container.store.create_run(
             run_id=rid,
@@ -227,7 +248,7 @@ class RunManager:
             session_id=req.session_id,
             task_id=req.task_id,
             runner=runner_obj.name,
-            model=self.container.active_model_name(req.model_tier, tenant_id=req.tenant_id, model_key=req.model_key),
+            model=resolved_route.get("model") or self.container.active_model_name(req.model_tier, tenant_id=req.tenant_id, model_key=req.model_key),
             kind=req.kind,
             prompt=req.prompt,
         )
@@ -238,9 +259,11 @@ class RunManager:
         ctx = RunContext(
             run_id=rid,
             subject=req.subject,
+            user_id=req.user_id or resolved_route.get("user_id") or "",
             tenant_id=req.tenant_id,
             session_id=req.session_id,
             task_id=req.task_id,
+            billing_source=req.billing_source or "platform_credits",
             approval_mode=req.approval_mode if req.approval_mode in ("high_risk", "always", "auto") else "high_risk",
             cancel=cancel_ev,
             approvals=self.container.approvals,
@@ -250,7 +273,7 @@ class RunManager:
             self._cancels[rid] = cancel_ev
             self._contexts[rid] = ctx
             self._futures[rid] = fut
-        return run
+        return {**run, "billing_source": ctx.billing_source, "strategy": resolved_route.get("strategy", "auto")}
 
     def set_session_auto_approve(self, session_id: str) -> None:
         """实时将同一会话中正在运行的执行上下文升级为 auto 自动放行模式。"""
@@ -309,6 +332,41 @@ class RunManager:
                     st = latest["status"]
                     if st == "succeeded":
                         self.container.store.update_task(req.task_id, {"status": "done", "model": latest.get("model", "")})
+                        # 任务完成自动归档项目交付物并回写原对话，串起「项目 → 对话 → 任务 → 交付物」闭环
+                        try:
+                            task_rec = self.container.store.get_task(req.task_id, tenant_id=req.tenant_id)
+                            msgs_out = self.container.store.list_messages(task_id=req.task_id, tenant_id=req.tenant_id)
+                            last_ai = next((m["content"] for m in reversed(msgs_out) if m["role"] == "assistant" and m.get("content")), "")
+                            if task_rec and task_rec.get("project_id") and last_ai:
+                                arts = self.container.store.list_artifacts(task_id=req.task_id, tenant_id=req.tenant_id)
+                                dlv = self.container.store.create_project_deliverable(
+                                    task_rec["project_id"],
+                                    req.tenant_id,
+                                    {
+                                        "task_id": req.task_id,
+                                        "session_id": task_rec.get("session_id") or req.session_id,
+                                        "title": task_rec["title"],
+                                        "kind": "task_output",
+                                        "content": last_ai,
+                                        "file_path": arts[0]["path"] if arts else "",
+                                        "created_by": req.subject,
+                                    },
+                                )
+                                if req.kind == "task" and (task_rec.get("session_id") or req.session_id):
+                                    orig_sid = task_rec.get("session_id") or req.session_id
+                                    self.container.store.add_message(
+                                        session_id=orig_sid,
+                                        task_id=req.task_id,
+                                        run_id=rid,
+                                        role="assistant",
+                                        content=(
+                                            f"✅ **任务已完成并沉淀交付物（v{dlv['version']}）**：{task_rec['title']}\n\n"
+                                            f"{last_ai[:2400]}"
+                                        ),
+                                        tenant_id=req.tenant_id,
+                                    )
+                        except Exception:
+                            log.exception("auto deliverable sync failed for task %s", req.task_id)
                     elif st == "stopped":
                         self.container.store.update_task(req.task_id, {"status": "cancelled"})
                     elif st in ("failed", "rejected"):

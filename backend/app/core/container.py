@@ -609,8 +609,21 @@ class Container:
         tenant_id: str | None = None,
         model_key: str = "",
         subject_is_admin: bool = True,
+        user_id: str = "",
+        resolved_route: dict[str, Any] | None = None,
     ):
         tid = (tenant_id or DEFAULT_TENANT_ID).strip() or DEFAULT_TENANT_ID
+        if resolved_route and resolved_route.get("billing_source") in ("user_byok", "tenant_byok"):
+            # 个人/企业自有 API：严格走独立直连通道，零密钥进入共享 Hermes 容器，且免扣平台积分
+            return self.make_direct_runner(
+                tenant_id=tid,
+                model_override={
+                    "base_url": resolved_route["base_url"],
+                    "api_key": resolved_route["api_key"],
+                    "model": resolved_route["model"],
+                },
+            )
+
         cfg = self.model_config(tenant_id=tid)
         # 1) 独立租户 Key 覆写 -> 租户隔离直连代理，避免密钥与计费串入共享 Hermes 容器
         if cfg.get("scope") == "tenant":
@@ -624,8 +637,9 @@ class Container:
         force_sandbox = (tid != DEFAULT_TENANT_ID) or (not shell_allowed) or (sandbox_non_admin and not subject_is_admin)
 
         chosen = (name or cfg["default_runner"]).strip().lower()
-        if model_key:
-            resolved = self.resolve_model_selection(model_key, tenant_id=tid)
+        effective_key = model_key or (resolved_route.get("model_key") if resolved_route else "") or ""
+        if effective_key:
+            resolved = resolved_route if (resolved_route and resolved_route.get("base_url")) else self.resolve_model_selection(effective_key, tenant_id=tid)
             if force_sandbox or chosen == "direct" or not resolved.get("use_hermes"):
                 return self.make_direct_runner(
                     tenant_id=tid,

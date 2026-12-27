@@ -92,6 +92,78 @@ export interface PackTask extends Revision {
   history?: Revision[];
 }
 
+export interface DemoSkuFactCard {
+  verified_claims: string[];
+  forbidden_claims: string[];
+  assets_ready: string[];
+}
+
+export interface DemoSku {
+  sku_id: string;
+  name: string;
+  category: string;
+  price: string;
+  sales_7d_qty: number;
+  sales_7d_cny: number;
+  sales_change_pct: number;
+  margin_pct: number;
+  refund_rate_pct: number;
+  stock_qty: number;
+  dos_days: number;
+  status: 'sales_drop' | 'low_stock' | 'high_refund' | 'healthy';
+  alert_title: string;
+  alert_reason: string;
+  fact_card: DemoSkuFactCard;
+}
+
+export interface DemoDeliverable {
+  id: string;
+  workflow_id: string;
+  sku_id: string;
+  sku_name: string;
+  title: string;
+  target: string;
+  actor_name: string;
+  status: 'WAITING_APPROVAL' | 'APPROVED' | 'REJECTED';
+  revision: number;
+  payload_hash: string;
+  content: string;
+  note: string;
+  decided_by: string;
+  decided_at: string;
+  im_channel_id: string;
+  im_message_id: string;
+  is_demo_sample: boolean;
+  created_at: string;
+  updated_at: string;
+  history: Array<{ revision: number; status: string; payload_hash: string; note: string; at: string }>;
+}
+
+export interface PackDemoState {
+  pack_slug: string;
+  pack_name: string;
+  is_demo_sample: boolean;
+  sample_badge: string;
+  brand_name: string;
+  channels: string[];
+  kpis: Array<{ id: string; label: string; value: string; sub: string; trend: string; highlight?: boolean }>;
+  digital_employees: Array<{ id: string; handle: string; name: string; role: string; color: string; status: string }>;
+  skus: DemoSku[];
+  recent_orders: Array<{
+    order_id: string;
+    channel: string;
+    sku_id: string;
+    qty: number;
+    net_cny: number;
+    margin_cny: number;
+    attribution: string;
+    status: string;
+  }>;
+  workflows: Array<{ id: string; name: string; owner_role: string; badge: string; summary: string; steps: string[] }>;
+  deliverables: DemoDeliverable[];
+  updated_at?: string;
+}
+
 export type Article = { scope: Manifest['knowledge_scopes'][number]; title: string; text: string };
 const instances = '/api/packs/instances';
 const path = (id: string) => instances + '/' + encodeURIComponent(id);
@@ -100,6 +172,38 @@ const post = <T,>(url: string, body: object) => request<T>(url, { method: 'POST'
 
 export const packs = {
   catalog: () => request<Catalog>('/api/packs'),
+  demo: (slug = 'ai-hardware') =>
+    request<{
+      demo: PackDemoState;
+      im_groups: Array<{ id: string; name: string; kind: string }>;
+      projects: Array<{ id: string; name: string }>;
+    }>(`/api/packs/demo/${encodeURIComponent(slug)}`),
+  demoRun: (
+    slug: string,
+    body: { workflow_id: string; sku_id: string; custom_note?: string; use_live_ai?: boolean; project_id?: string },
+  ) => post<{ deliverable: DemoDeliverable; demo: PackDemoState }>(`/api/packs/demo/${encodeURIComponent(slug)}/run`, body),
+  demoRevise: (slug: string, deliverableId: string, content: string, reason = '') =>
+    post<{ deliverable: DemoDeliverable; demo: PackDemoState }>(
+      `/api/packs/demo/${encodeURIComponent(slug)}/deliverables/${encodeURIComponent(deliverableId)}/revise`,
+      { content, reason },
+    ),
+  demoDecide: (slug: string, deliverableId: string, decision: 'approve' | 'reject', payload_hash: string, note = '') =>
+    post<{ deliverable: DemoDeliverable; demo: PackDemoState }>(
+      `/api/packs/demo/${encodeURIComponent(slug)}/deliverables/${encodeURIComponent(deliverableId)}/decide`,
+      { decision, payload_hash, note },
+    ),
+  demoPushIm: (slug: string, deliverableId: string, channel_id = '') =>
+    post<{ ok: boolean; channel_id: string; channel_name: string; message_id: string; deliverable: DemoDeliverable; demo: PackDemoState }>(
+      `/api/packs/demo/${encodeURIComponent(slug)}/deliverables/${encodeURIComponent(deliverableId)}/push-im`,
+      { channel_id },
+    ),
+  demoUpdateFactCard: (slug: string, skuId: string, verified_claims: string[], forbidden_claims: string[]) =>
+    post<{ sku: DemoSku; demo: PackDemoState }>(
+      `/api/packs/demo/${encodeURIComponent(slug)}/skus/${encodeURIComponent(skuId)}/fact-card`,
+      { verified_claims, forbidden_claims },
+    ),
+  demoReset: (slug = 'ai-hardware') =>
+    post<{ demo: PackDemoState }>(`/api/packs/demo/${encodeURIComponent(slug)}/reset`, {}),
   selfTrial: (pack_id: string, version: string, days = 14) =>
     post<{ entitlement: Catalog['entitlements'][number] }>('/api/packs/self-trial', { pack_id, version, days }),
   requestAccess: (pack_id: string, note = '') =>

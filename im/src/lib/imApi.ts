@@ -210,6 +210,26 @@ export const imApi = {
     req<{ ok: boolean; already_paid: boolean; order: any; wallet: any }>(`/api/billing/orders/${encodeURIComponent(orderNo)}/sandbox-pay`, { method: 'POST' }),
   redeemCreditCode: (code: string) =>
     req<{ ok: boolean; code: string; credits: number; wallet: any }>('/api/billing/redeem', { method: 'POST', body: JSON.stringify({ code }) }),
+
+  // Batch 1 & 4: Demo Org, Pack Approval Card Sync & Multi-Agent Team Collaboration
+  getDemoAccounts: () =>
+    req<{ accounts: Array<{ id: string; username: string; display_name: string; department: string; job_title: string; argi_id: string; password: string }>; default_password: string }>('/api/im/demo/accounts'),
+  seedDemoOrg: (reset = false) =>
+    req<{ ok: boolean; accounts: any[]; bots: any[]; group_channel_id: string; group_name: string; demo_password: string }>('/api/im/demo/seed', {
+      method: 'POST',
+      body: JSON.stringify({ reset }),
+    }),
+  decidePackApproval: (body: {
+    pack_slug: string;
+    deliverable_id: string;
+    decision: 'approve' | 'reject';
+    payload_hash?: string;
+    note?: string;
+    channel_id?: string;
+    message_id?: string;
+  }) => req<{ ok: boolean; deliverable: any }>('/api/im/pack-approval/decide', { method: 'POST', body: JSON.stringify(body) }),
+  collaborateTeam: (body: { goal: string; channel_id?: string; lead_bot_id?: string; member_bot_ids?: string[] }) =>
+    req<{ run: any }>('/api/teams/collaborate', { method: 'POST', body: JSON.stringify(body) }),
 };
 
 export interface ImStreamHandlers {

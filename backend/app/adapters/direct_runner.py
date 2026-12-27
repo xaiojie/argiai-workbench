@@ -323,8 +323,10 @@ class DirectAgentRunner:
                         raw_usage["completion_tokens"] += int(u.get("completion_tokens") or u.get("output_tokens") or 0)
                         raw_usage["total_tokens"] += int(u.get("total_tokens") or 0)
             except Exception as exc:
-                err_msg = str(exc)[:260]
-                self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": err_msg})
+                from app.core.model_routing import format_byok_failure_message
+
+                err_msg = format_byok_failure_message(ctx.billing_source, str(exc)[:220])
+                self.store.update_run(ctx.run_id, {"status": "failed", "ended_at": utcnow(), "error": err_msg[:300]})
                 self.store.add_message(
                     session_id=req.session_id,
                     task_id=req.task_id,
@@ -337,7 +339,15 @@ class DirectAgentRunner:
                     session_id=req.session_id,
                     task_id=req.task_id,
                     event_type="receipt",
-                    payload={"status": "failed", "artifacts": [], "ms": int((time.time() - t0) * 1000), "model": model_used, "runner": self.name, "error": err_msg},
+                    payload={
+                        "status": "failed",
+                        "artifacts": [],
+                        "ms": int((time.time() - t0) * 1000),
+                        "model": model_used,
+                        "runner": self.name,
+                        "billing_source": ctx.billing_source,
+                        "error": err_msg,
+                    },
                 )
                 return
 
@@ -442,6 +452,7 @@ class DirectAgentRunner:
             if self.billing_settle:
                 billed = self.billing_settle(
                     tenant_id=ctx.tenant_id,
+                    user_id=ctx.user_id,
                     username=ctx.subject,
                     run_id=ctx.run_id,
                     session_id=req.session_id,
@@ -456,10 +467,12 @@ class DirectAgentRunner:
                     latency_ms=elapsed_ms,
                     status="succeeded",
                     source_scene="task" if req.kind == "task" else "workbench_chat",
+                    billing_source=ctx.billing_source,
                 )
                 usage_info["credits_charged"] = billed.get("credits_charged", 0.0)
                 usage_info["balance_after"] = billed.get("balance_after")
                 usage_info["billing_exempt"] = billed.get("exempt", False)
+                usage_info["billing_source"] = ctx.billing_source
             else:
                 self.store.record_token_usage(
                     tenant_id=ctx.tenant_id,

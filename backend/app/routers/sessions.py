@@ -24,6 +24,7 @@ class CreateSessionBody(BaseModel):
     runner: str | None = None
     model_key: str | None = None
     approval_mode: str | None = None
+    project_id: str | None = None
 
 
 class UpdateSessionBody(BaseModel):
@@ -31,6 +32,7 @@ class UpdateSessionBody(BaseModel):
     runner: str | None = None
     model_key: str | None = None
     approval_mode: str | None = None
+    project_id: str | None = None
 
 
 class SendMessageBody(BaseModel):
@@ -46,6 +48,9 @@ class SendMessageBody(BaseModel):
 class PromoteTaskBody(BaseModel):
     title: str | None = None
     description: str = ""
+    project_id: str = ""
+    include_full_context: bool = True
+    assignee_bot_ids: list[str] = Field(default_factory=list)
     run_immediately: bool = False
     prompt: str | None = None
 
@@ -53,11 +58,12 @@ class PromoteTaskBody(BaseModel):
 @router.get("")
 def list_sessions(
     q: str = "",
+    project_id: str = "",
     principal: Principal = Depends(require_perm("session.read")),
     _: Principal = Depends(require_feature("chat")),
     ctn: Container = Depends(get_container),
 ):
-    items = ctn.store.list_sessions(q=q, tenant_id=principal.tenant_id)
+    items = ctn.store.list_sessions(q=q, tenant_id=principal.tenant_id, project_id=project_id or None)
     return {"items": items, "total": len(items)}
 
 
@@ -86,6 +92,7 @@ def create_session(
         owner_id=principal.username,
         model_key=(payload.model_key or "").strip(),
         approval_mode=req_amode,
+        project_id=(payload.project_id or "").strip(),
     )
     return session
 
@@ -294,6 +301,7 @@ def send_message(
         RunRequest(
             prompt=prompt,
             subject=principal.username,
+            user_id=principal.user_id,
             tenant_id=principal.tenant_id,
             session_id=session_id,
             task_id=session.get("task_id", ""),
@@ -342,7 +350,7 @@ def promote_to_task(
     _: Principal = Depends(require_feature("tasks")),
     ctn: Container = Depends(get_container),
 ):
-    """将当前对话一键转为正式异步任务。"""
+    """将当前对话一键转为正式异步任务（提取完整多轮上下文摘要、可选归属项目与数字员工团队，完成后回流原对话）。"""
     session = ctn.store.get_session(session_id, tenant_id=principal.tenant_id)
     if not session:
         raise err("SESSION_NOT_FOUND")
@@ -350,31 +358,62 @@ def promote_to_task(
     msgs = ctn.store.list_messages(session_id=session_id, tenant_id=principal.tenant_id)
     last_user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
     title = (payload.title or session["title"] or last_user[:32] or "对话转入任务").strip()
-    desc = payload.description.strip() or last_user
+    target_project_id = (payload.project_id or session.get("project_id") or "").strip()
+
+    # 提取完整对话上下文摘要（不再仅截最后一条用户消息）
+    if payload.description.strip():
+        desc = payload.description.strip()
+    elif payload.include_full_context and len(msgs) > 1:
+        recent = [m for m in msgs[-12:] if m.get("role") in ("user", "assistant") and m.get("content")]
+        ctx_lines = []
+        for m in recent:
+            who = "用户" if m["role"] == "user" else "助理"
+            snippet = str(m["content"]).strip().replace("\n", " ")[:280]
+            ctx_lines.append(f"- **{who}**：{snippet}")
+        desc = (
+            f"【核心需求】\n{last_user or title}\n\n"
+            f"【完整对话上下文摘录（共 {len(recent)} 条）】\n" + "\n".join(ctx_lines)
+        )
+    else:
+        desc = last_user or title
 
     task = ctn.store.create_task(
         title=title,
         description=desc,
         session_id=session_id,
         runner=session.get("runner") or ctn.default_runner(),
-        model=ctn.active_model_name(),
+        model=ctn.active_model_name(tenant_id=principal.tenant_id, model_key=session.get("model_key") or ""),
         tenant_id=principal.tenant_id,
         owner_id=principal.username,
+        project_id=target_project_id,
     )
-    ctn.store.update_session(session_id, {"task_id": task["id"]})
+    sess_patch: dict[str, str] = {"task_id": task["id"]}
+    if target_project_id and target_project_id != (session.get("project_id") or ""):
+        sess_patch["project_id"] = target_project_id
+    ctn.store.update_session(session_id, sess_patch)
 
     run = None
     if payload.run_immediately:
+        assert_sufficient_credits(
+            ctn,
+            tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+            username=principal.username,
+            is_super_admin=principal.is_super_admin,
+            model_key=session.get("model_key") or "",
+        )
         run_prompt = (payload.prompt or desc or title).strip()
         run = ctn.runs.start(
             RunRequest(
                 prompt=run_prompt,
                 subject=principal.username,
+                user_id=principal.user_id,
                 tenant_id=principal.tenant_id,
                 session_id=session_id,
                 task_id=task["id"],
                 kind="task",
                 runner=task["runner"],
+                model_key=session.get("model_key") or "",
                 subject_is_admin=principal.can_use_host_hermes(),
             )
         )

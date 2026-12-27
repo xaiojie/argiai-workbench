@@ -88,6 +88,7 @@ export interface Session {
   id: string;
   title: string;
   task_id: string;
+  project_id?: string;
   runner: 'hermes' | 'direct';
   model_key?: string;
   approval_mode?: ApprovalMode;
@@ -126,6 +127,23 @@ export interface AvailableModelsCatalog {
   tenant_override: boolean;
   providers: AvailableModelProvider[];
   items: AvailableModelItem[];
+  user_preferences?: {
+    source_mode: 'platform' | 'tenant' | 'personal';
+    strategy: string;
+    manual_model_key?: string;
+    allow_platform_fallback?: boolean;
+    multimodal_slots?: Record<string, string>;
+  };
+  personal_providers?: Array<{
+    id: string;
+    name: string;
+    default_model: string;
+    models: string[];
+    enabled: boolean;
+    is_default: boolean;
+  }>;
+  tenant_byok_available?: boolean;
+  tenant_byok_model?: string;
 }
 
 export interface ChatMessage {
@@ -213,6 +231,7 @@ export interface TaskItem {
   title: string;
   description: string;
   session_id: string;
+  project_id?: string;
   status: string;
   runner: 'hermes' | 'direct';
   model: string;

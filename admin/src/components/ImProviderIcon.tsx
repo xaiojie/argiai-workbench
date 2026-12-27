@@ -15,6 +15,7 @@ const IM_ICONS: Record<string, { src: string; alt: string; bg: string }> = {
   telegram: { src: telegramSvg, alt: 'Telegram', bg: 'bg-[#26A5E4]/10' },
   slack: { src: slackSvg, alt: 'Slack', bg: 'bg-[#4A154B]/12 dark:bg-white/10' },
   discord: { src: discordSvg, alt: 'Discord', bg: 'bg-[#5865F2]/12' },
+  weixin_bridge: { src: customSvg, alt: '微信 / Hermes 微信桥接', bg: 'bg-[#07C160]/15' },
   custom: { src: customSvg, alt: '微信桥接 / 自定义渠道', bg: 'bg-[#07C160]/12' },
 };
 

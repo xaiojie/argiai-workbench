@@ -472,7 +472,7 @@ export const api = {
       approvals: ApprovalItem[];
       tool_traces?: Record<string, import('../types/api').ToolTraceItem[]>;
     }>(`/api/sessions/${encodeURIComponent(id)}`),
-  updateSession: (id: string, patch: Partial<Pick<Session, 'title' | 'runner' | 'model_key' | 'approval_mode'>>) =>
+  updateSession: (id: string, patch: Partial<Pick<Session, 'title' | 'runner' | 'model_key' | 'approval_mode' | 'project_id'>>) =>
     request<Session>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteSession: (id: string) =>
     request<{ deleted: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -499,21 +499,104 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ prompt, file_refs, runner, model_key, approval_mode, kb_scope, ref_route }) },
     ),
   listAvailableModels: () => request<AvailableModelsCatalog>('/api/models/available'),
-  promoteSessionToTask: (sessionId: string, title?: string, run_immediately = false) =>
-    request<{ task: TaskItem; run: RunRecord | null }>(
+  promoteSessionToTask: (
+    sessionId: string,
+    titleOrOpts?: string | { title?: string; description?: string; project_id?: string; include_full_context?: boolean; run_immediately?: boolean },
+    run_immediately = false,
+  ) => {
+    const payload =
+      typeof titleOrOpts === 'object' && titleOrOpts !== null
+        ? titleOrOpts
+        : { title: titleOrOpts, include_full_context: true, run_immediately };
+    return request<{ task: TaskItem; run: RunRecord | null }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/promote-task`,
-      { method: 'POST', body: JSON.stringify({ title, run_immediately }) },
-    ),
+      { method: 'POST', body: JSON.stringify(payload) },
+    );
+  },
 
-  // Tasks & Runs
-  listTasks: (status = '', q = '') => {
+  // Batch 2: Personal BYOK & 3-Layer Multi-Model Strategy
+  getMyModelSettings: () => request<any>('/api/models/my-settings'),
+  saveMyModelPreferences: (body: {
+    source_mode?: 'platform' | 'tenant' | 'personal';
+    strategy?: 'auto' | 'cost' | 'quality' | 'speed' | 'manual' | 'custom';
+    manual_model_key?: string;
+    allow_platform_fallback?: boolean;
+    multimodal_slots?: Record<string, string>;
+  }) => request<{ preferences: any }>('/api/models/my-preferences', { method: 'PUT', body: JSON.stringify(body) }),
+  createMyModelProvider: (body: {
+    name: string;
+    provider_type?: string;
+    base_url: string;
+    api_key?: string;
+    default_model?: string;
+    models?: string[];
+    capabilities?: string[];
+    is_default?: boolean;
+    enabled?: boolean;
+  }) => request<{ provider: any }>('/api/models/my-providers', { method: 'POST', body: JSON.stringify(body) }),
+  updateMyModelProvider: (id: string, body: Record<string, any>) =>
+    request<{ provider: any }>(`/api/models/my-providers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteMyModelProvider: (id: string) =>
+    request<{ id: string; deleted: boolean }>(`/api/models/my-providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  probeMyModelProvider: (body: { provider_id?: string; base_url?: string; api_key?: string; model?: string; fetch_models?: boolean }) =>
+    request<{ ok: boolean; model?: string; ms?: number; error?: string; discovered_models?: string[] }>('/api/models/my-providers/probe', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // Batch 3: Unified Projects & Versioned Deliverables
+  listProjects: (status = '', q = '') => {
     const qs = new URLSearchParams();
     if (status) qs.set('status', status);
     if (q) qs.set('q', q);
     const s = qs.toString();
-    return request<{ items: TaskItem[]; total: number }>(`/api/tasks${s ? `?${s}` : ''}`);
+    return request<{ items: any[]; total: number }>(`/api/projects${s ? `?${s}` : ''}`);
   },
-  createTask: (body: { title: string; description?: string; runner?: 'hermes' | 'direct'; run_immediately?: boolean }) =>
+  createProject: (body: { name: string; description?: string; color?: string; kb_space_id?: string; member_ids?: string[]; bot_ids?: string[] }) =>
+    request<{ project: any }>('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
+  updateProject: (id: string, body: Record<string, any>) =>
+    request<{ project: any }>(`/api/projects/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteProject: (id: string) =>
+    request<{ id: string; deleted: boolean }>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getProjectWorkspace: (id: string) => request<any>(`/api/projects/${encodeURIComponent(id)}/workspace`),
+  createProjectSession: (projectId: string, body: { title?: string; runner?: string; model_key?: string }) =>
+    request<{ session: Session }>(`/api/projects/${encodeURIComponent(projectId)}/sessions`, { method: 'POST', body: JSON.stringify(body) }),
+  addProjectDeliverable: (
+    projectId: string,
+    body: { title: string; kind?: string; content: string; task_id?: string; session_id?: string; file_path?: string; post_to_session?: boolean },
+  ) => request<{ deliverable: any }>(`/api/projects/${encodeURIComponent(projectId)}/deliverables`, { method: 'POST', body: JSON.stringify(body) }),
+
+  // Batch 4: Multi-Agent Team Collaboration
+  listTeamRuns: (projectId = '', sessionId = '') => {
+    const qs = new URLSearchParams();
+    if (projectId) qs.set('project_id', projectId);
+    if (sessionId) qs.set('session_id', sessionId);
+    const s = qs.toString();
+    return request<{ items: any[]; total: number }>(`/api/teams/runs${s ? `?${s}` : ''}`);
+  },
+  collaborateTeam: (body: {
+    goal: string;
+    lead_bot_id?: string;
+    member_bot_ids?: string[];
+    project_id?: string;
+    session_id?: string;
+    channel_id?: string;
+    model_key?: string;
+    create_task?: boolean;
+    save_deliverable?: boolean;
+  }) => request<{ run: any }>('/api/teams/collaborate', { method: 'POST', body: JSON.stringify(body) }),
+
+  // Tasks & Runs
+  listTasks: (status = '', q = '', opts?: { project_id?: string; include_my_packs?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (status) qs.set('status', status);
+    if (q) qs.set('q', q);
+    if (opts?.project_id) qs.set('project_id', opts.project_id);
+    if (opts?.include_my_packs) qs.set('include_my_packs', '1');
+    const s = qs.toString();
+    return request<{ items: TaskItem[]; total: number; pack_tasks?: any[] }>(`/api/tasks${s ? `?${s}` : ''}`);
+  },
+  createTask: (body: { title: string; description?: string; project_id?: string; runner?: 'hermes' | 'direct'; run_immediately?: boolean }) =>
     request<{ task: TaskItem; run: RunRecord | null }>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
   getTask: (id: string) =>
     request<{ task: TaskItem; runs: RunRecord[]; artifacts: Artifact[]; latest_events: RunEvent[] }>(

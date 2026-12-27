@@ -222,6 +222,22 @@ export const DigitalEmployeesPane: React.FC<{
                     {b.system_prompt || '暂未填写详细岗位说明书'}
                   </p>
 
+                  {/* 统一身份与多端入口标识（工作台 / Argi IM / 微信·企微·飞书） */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] text-muted">共享入口：</span>
+                    {(Array.isArray(b.unified_channels) && b.unified_channels.length > 0
+                      ? b.unified_channels
+                      : ['工作台', 'Argi IM']
+                    ).map((ch: string) => (
+                      <span
+                        key={ch}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-surface border border-line text-ink/85"
+                      >
+                        {ch}
+                      </span>
+                    ))}
+                  </div>
+
                   {b.capabilities?.forbidden_rules && (
                     <div className="px-2.5 py-1.5 rounded-xl bg-red-500/8 border border-red-500/15 text-[11px] text-red-600 dark:text-red-400 line-clamp-1">
                       禁区：{b.capabilities.forbidden_rules}

@@ -31,8 +31,9 @@ from app.store.im_v8_ext import ImV8StoreMixin, make_argi_id_candidate
 from app.store.pack_ext import PACK_TABLES, PackStoreMixin
 from app.store.pack_tasks import PackTaskMixin
 from app.store.platform_ext import PlatformStoreMixin
+from app.store.v12_ext import V12_TABLES, V12StoreMixin
 
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -1689,6 +1690,7 @@ ALL_TABLES: tuple[str, ...] = (
     *PACK_TABLES,
     "pack_approval_intents",
     "pack_knowledge",
+    *V12_TABLES,
     "schema_meta",
 )
 
@@ -1766,6 +1768,11 @@ _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("token_usage", "credits_charged_micro", "BIGINT NOT NULL DEFAULT 0"),
     ("token_usage", "billing_rate_json", "TEXT"),
     ("token_usage", "source_scene", "VARCHAR(32) NOT NULL DEFAULT 'workbench_chat'"),
+    ("token_usage", "billing_source", "VARCHAR(32) NOT NULL DEFAULT 'platform_credits'"),
+    ("sessions", "project_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("tasks", "project_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("im_bots", "channel_bindings_json", "TEXT"),
+    ("im_bots", "shared_memory_scope", "VARCHAR(24) NOT NULL DEFAULT 'tenant'"),
 ]
 
 
@@ -1803,7 +1810,7 @@ def _scope_tenant(tenant_id: str | None) -> str | None:
     return val
 
 
-class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackStoreMixin, PackTaskMixin):
+class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackStoreMixin, PackTaskMixin, V12StoreMixin):
     """统一多引擎持久化存储（自动识别 mysql:// 使用 PyMySQL 8.0+，否则回落 SQLite WAL）。"""
 
     def __init__(self, target: str | Path):
@@ -1949,6 +1956,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
 
             self._init_pack_schema(conn)
             self._init_pack_task_schema(conn)
+            self._init_v12_schema(conn)
             self._upsert(conn, "schema_meta", ["key", "value", "updated_at"], ("schema_version", SCHEMA_VERSION, utcnow()), ["key"])
 
     def _seed_defaults(self) -> None:
@@ -2619,6 +2627,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         owner_id: str = "owner",
         model_key: str = "",
         approval_mode: str = "high_risk",
+        project_id: str = "",
     ) -> dict[str, Any]:
         sid = f"S-{uuid.uuid4().hex[:10]}"
         now = utcnow()
@@ -2626,9 +2635,9 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO sessions(id, tenant_id, owner_id, title, task_id, runner, model_key, approval_mode, created_at, updated_at, deleted_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,NULL)",
-                (sid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "新对话", task_id, runner, (model_key or "").strip(), amode, now, now),
+                "INSERT INTO sessions(id, tenant_id, owner_id, title, task_id, project_id, runner, model_key, approval_mode, created_at, updated_at, deleted_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)",
+                (sid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "新对话", task_id, (project_id or "").strip(), runner, (model_key or "").strip(), amode, now, now),
             )
             if self.dialect == "mysql":
                 cur.close()
@@ -2652,6 +2661,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         *,
         tenant_id: str | None = None,
         owner_id: str | None = None,
+        project_id: str | None = None,
         include_deleted: bool = False,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
@@ -2666,6 +2676,9 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         if owner_id:
             sql += " AND owner_id=?"
             args.append(owner_id)
+        if project_id is not None and project_id != "":
+            sql += " AND project_id=?"
+            args.append(project_id)
         if q.strip():
             sql += " AND (title LIKE ? OR id LIKE ? OR owner_id LIKE ?)"
             pat = f"%{q.strip()}%"
@@ -2676,7 +2689,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
             return self._fetchall(conn, sql, args)
 
     def update_session(self, sid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        allowed = {"title", "task_id", "runner", "model_key", "approval_mode", "deleted_at"}
+        allowed = {"title", "task_id", "project_id", "runner", "model_key", "approval_mode", "deleted_at"}
         clean = {k: v for k, v in patch.items() if k in allowed}
         if not clean:
             return self.get_session(sid, include_deleted=True)
@@ -2710,15 +2723,16 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         *,
         tenant_id: str = DEFAULT_TENANT_ID,
         owner_id: str = "owner",
+        project_id: str = "",
     ) -> dict[str, Any]:
         tid = f"T-{uuid.uuid4().hex[:10]}"
         now = utcnow()
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO tasks(id, tenant_id, owner_id, title, description, session_id, status, runner, model, created_at, updated_at, deleted_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)",
-                (tid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "未命名任务", description, session_id, "pending", runner, model, now, now),
+                "INSERT INTO tasks(id, tenant_id, owner_id, title, description, session_id, project_id, status, runner, model, created_at, updated_at, deleted_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
+                (tid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", title.strip() or "未命名任务", description, session_id, (project_id or "").strip(), "pending", runner, model, now, now),
             )
             if self.dialect == "mysql":
                 cur.close()
@@ -2746,6 +2760,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         status: str | None = None,
         q: str = "",
         tenant_id: str | None = None,
+        project_id: str | None = None,
         include_deleted: bool = False,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
@@ -2757,6 +2772,9 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         if sc:
             sql += " AND tenant_id=?"
             args.append(sc)
+        if project_id is not None and project_id != "":
+            sql += " AND project_id=?"
+            args.append(project_id)
         if status:
             sql += " AND status=?"
             args.append(status)
@@ -2773,7 +2791,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         return rows
 
     def update_task(self, tid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        allowed = {"title", "description", "session_id", "status", "runner", "model", "deleted_at"}
+        allowed = {"title", "description", "session_id", "project_id", "status", "runner", "model", "deleted_at"}
         clean = {k: v for k, v in patch.items() if k in allowed}
         if not clean:
             return self.get_task(tid, include_deleted=True)
@@ -3690,6 +3708,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         credits_charged_micro: int = 0,
         billing_rate_json: str = "",
         source_scene: str = "workbench_chat",
+        billing_source: str = "platform_credits",
     ) -> dict[str, Any]:
         uid = f"USG-{uuid.uuid4().hex[:10]}"
         now = utcnow()
@@ -3701,8 +3720,8 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
             cur = self._exec(
                 conn,
                 "INSERT INTO token_usage(id, tenant_id, user_id, username, run_id, session_id, task_id, runner, provider, model, "
-                "prompt_tokens, completion_tokens, total_tokens, cost_cny, latency_ms, status, credits_charged_micro, billing_rate_json, source_scene, created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "prompt_tokens, completion_tokens, total_tokens, cost_cny, latency_ms, status, credits_charged_micro, billing_rate_json, source_scene, billing_source, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     uid,
                     tenant_id or DEFAULT_TENANT_ID,
@@ -3723,6 +3742,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
                     cm,
                     billing_rate_json or "",
                     (source_scene or "workbench_chat")[:32],
+                    (billing_source or "platform_credits")[:32],
                     now,
                 ),
             )

@@ -373,6 +373,30 @@ export const ChatPane: React.FC<{
     }
   };
 
+  const [decidingPackMsgId, setDecidingPackMsgId] = useState('');
+
+  const handleDecidePackCard = async (m: any, decision: 'approve' | 'reject') => {
+    const meta = m.meta || {};
+    if (!meta.deliverable_id || !channel?.id) return;
+    setDecidingPackMsgId(m.id);
+    try {
+      await imApi.decidePackApproval({
+        pack_slug: meta.pack_slug || 'ai-hardware',
+        deliverable_id: meta.deliverable_id,
+        decision,
+        payload_hash: meta.payload_hash || '',
+        channel_id: channel.id,
+        message_id: m.id,
+      });
+      onToast(decision === 'approve' ? '✅ 已在群内批准交付，行业包状态已实时同步' : '已驳回修改，行业包状态已同步');
+      await loadMessages(channel.id, true);
+    } catch (e: any) {
+      onToast(e?.message || '审批失败', false);
+    } finally {
+      setDecidingPackMsgId('');
+    }
+  };
+
   const handleRunTaskCard = async (taskId: string, cardMsgId: string) => {
     if (!channel?.id) return;
     setRunningTaskId(taskId);
@@ -675,6 +699,91 @@ export const ChatPane: React.FC<{
           const isMe = m.sender_type === 'user' && m.sender_id === me.user_id;
           const isBot = m.sender_type === 'bot';
           const isSystem = m.sender_type === 'system';
+
+          // 0. In-stream Industry Pack Approval Card & Multi-Agent Team Delivery Card
+          if (m.msg_type === 'pack_approval' && m.meta?.deliverable_id) {
+            const meta = m.meta || {};
+            const st = String(meta.status || 'WAITING_APPROVAL');
+            const isPending = st === 'WAITING_APPROVAL';
+            return (
+              <div key={m._clientKey || m.id} id={`im-msg-${m.id}`} className="max-w-xl mx-auto rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.05] p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-600 text-white">
+                        行业包审批卡
+                      </span>
+                      {meta.is_demo_sample && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium">
+                          体验样例
+                        </span>
+                      )}
+                      <span className="text-[11px] font-mono text-muted">v{meta.revision || 1}</span>
+                      <span className={`text-[11px] font-semibold ${st === 'APPROVED' ? 'text-emerald-600' : st === 'REJECTED' ? 'text-red-500' : 'text-amber-600'}`}>
+                        {st === 'APPROVED' ? '已批准交付' : st === 'REJECTED' ? '已驳回' : '待负责人拍板'}
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-bold text-ink">{meta.title || '行业包交付物审批'}</h4>
+                    <div className="text-[11px] text-muted font-mono">
+                      SHA-256: {String(meta.payload_hash || '').slice(0, 16)}…
+                    </div>
+                  </div>
+                  <a
+                    href={`/workbench/?pack_demo=${encodeURIComponent(meta.pack_slug || 'ai-hardware')}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface border border-line text-[11px] font-medium text-ink hover:border-brand shrink-0"
+                  >
+                    查看完整稿件 <ArrowUpRight className="w-3 h-3" />
+                  </a>
+                </div>
+                <div className="text-xs text-ink/90 whitespace-pre-wrap leading-relaxed">{m.content}</div>
+                {isPending ? (
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={decidingPackMsgId === m.id}
+                      onClick={() => handleDecidePackCard(m, 'reject')}
+                      className="px-3 py-1.5 rounded-xl border border-line bg-surface text-xs text-red-600 hover:bg-red-500/10 cursor-pointer disabled:opacity-50"
+                    >
+                      驳回修改
+                    </button>
+                    <button
+                      type="button"
+                      disabled={decidingPackMsgId === m.id}
+                      onClick={() => handleDecidePackCard(m, 'approve')}
+                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                    >
+                      {decidingPackMsgId === m.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      批准并交付
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-muted border-t border-line/60 pt-2">
+                    审批结论：{st === 'APPROVED' ? '✅ 已批准' : '❌ 已驳回'}
+                    {meta.decided_by ? ` · 审批人：${meta.decided_by}` : ''}
+                    {meta.note ? ` · ${meta.note}` : ''}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          if (m.msg_type === 'team_delivery') {
+            const members: string[] = Array.isArray(m.meta?.member_names) ? m.meta.member_names : [];
+            return (
+              <div key={m._clientKey || m.id} id={`im-msg-${m.id}`} className="max-w-2xl mx-auto rounded-2xl border border-purple-500/30 bg-purple-500/[0.05] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-purple-600 text-white text-[10px] font-semibold">数字员工团队协同交付</span>
+                    {members.length > 0 && <span className="text-[11px] text-muted">参与专家：{members.join(' · ')}</span>}
+                  </div>
+                  <span className="text-[10px] text-muted font-mono">{m.meta?.team_run_id || ''}</span>
+                </div>
+                <div className="text-xs text-ink max-h-80 overflow-y-auto">
+                  <MarkdownContent content={m.content || ''} />
+                </div>
+              </div>
+            );
+          }
 
           // 1. In-stream 4-Stage Task Card (「转为工作」)
           if (m.msg_type === 'task_card' && m.task_card) {

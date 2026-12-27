@@ -51,14 +51,190 @@ class UpsertMcpBody(BaseModel):
     description: str = ""
 
 
+class UserProviderBody(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    provider_type: str = "openai"  # openai | deepseek | anthropic | openrouter | siliconflow | ollama | custom
+    base_url: str = Field(..., min_length=4, max_length=512)
+    api_key: str = ""
+    default_model: str = ""
+    models: list[str] = Field(default_factory=list)
+    capabilities: list[str] = Field(default_factory=lambda: ["text_chat"])
+    is_default: bool = False
+    enabled: bool = True
+
+
+class UpdateUserProviderBody(BaseModel):
+    name: str | None = None
+    provider_type: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    default_model: str | None = None
+    models: list[str] | None = None
+    capabilities: list[str] | None = None
+    is_default: bool | None = None
+    enabled: bool | None = None
+
+
+class UserModelPrefsBody(BaseModel):
+    source_mode: str | None = None  # platform | tenant | personal
+    strategy: str | None = None     # auto | cost | quality | speed | manual | custom
+    manual_model_key: str | None = None
+    allow_platform_fallback: bool | None = None
+    multimodal_slots: dict[str, str] | None = None
+
+
+class ProbeUserProviderBody(BaseModel):
+    provider_id: str = ""
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
+    fetch_models: bool = True
+
+
 # ---------------- 模型与中转站 ----------------
 @router.get("/models/available")
 def list_available_models(
     principal: Principal = Depends(require_perm("session.read", "capability.read")),
     ctn: Container = Depends(get_container),
 ):
-    """前台工作台与社区助理抽屉拉取当前已启用的模型列表（按供应商分组，含开源品牌图标标识）。"""
-    return ctn.available_models_catalog(tenant_id=principal.tenant_id)
+    """前台工作台与社区助理抽屉拉取当前已启用的模型列表（含平台模型、个人 BYOK 模型与多策略配置）。"""
+    from app.core.model_routing import MULTIMODAL_SLOTS_META, STRATEGY_CATALOG
+
+    cat = ctn.available_models_catalog(tenant_id=principal.tenant_id)
+    prefs = ctn.store.get_user_model_preferences(principal.user_id, principal.tenant_id)
+    personal_provs = ctn.store.list_user_model_providers(principal.user_id, enabled_only=False, include_secret=False)
+    t_cfg = ctn.model_config(tenant_id=principal.tenant_id)
+    tenant_byok_available = bool(t_cfg.get("scope") == "tenant" and t_cfg.get("base_url") and t_cfg.get("has_key"))
+    cat["user_preferences"] = prefs
+    cat["personal_providers"] = personal_provs
+    cat["tenant_byok_available"] = tenant_byok_available
+    cat["tenant_byok_model"] = t_cfg.get("model") if tenant_byok_available else ""
+    cat["strategies"] = STRATEGY_CATALOG
+    cat["multimodal_slots_meta"] = MULTIMODAL_SLOTS_META
+    return cat
+
+
+@router.get("/models/my-settings")
+def get_my_model_settings(
+    principal: Principal = Depends(require_perm("session.read")),
+    ctn: Container = Depends(get_container),
+):
+    """获取当前用户的三层模型配置：来源（平台积分/企业API/个人BYOK）、调度策略、多模态分工与个人通道列表。"""
+    from app.core.model_routing import MULTIMODAL_SLOTS_META, STRATEGY_CATALOG
+
+    prefs = ctn.store.get_user_model_preferences(principal.user_id, principal.tenant_id)
+    providers = ctn.store.list_user_model_providers(principal.user_id, include_secret=False)
+    platform_cat = ctn.available_models_catalog(tenant_id=principal.tenant_id)
+    t_cfg = ctn.model_config(tenant_id=principal.tenant_id)
+    tenant_byok_available = bool(t_cfg.get("scope") == "tenant" and t_cfg.get("base_url") and t_cfg.get("has_key"))
+    return {
+        "preferences": prefs,
+        "personal_providers": providers,
+        "platform_models": platform_cat.get("items") or [],
+        "tenant_byok": {
+            "available": tenant_byok_available,
+            "provider_id": t_cfg.get("provider_id") if tenant_byok_available else "",
+            "model": t_cfg.get("model") if tenant_byok_available else "",
+            "base_url": t_cfg.get("base_url") if tenant_byok_available else "",
+        },
+        "strategies": STRATEGY_CATALOG,
+        "multimodal_slots_meta": MULTIMODAL_SLOTS_META,
+        "presets": ctn.provider_presets(),
+    }
+
+
+@router.put("/models/my-preferences")
+def update_my_model_preferences(
+    body: UserModelPrefsBody,
+    principal: Principal = Depends(require_perm("session.write")),
+    ctn: Container = Depends(get_container),
+):
+    prefs = ctn.store.save_user_model_preferences(
+        principal.user_id,
+        principal.tenant_id,
+        body.model_dump(exclude_none=True),
+    )
+    return {"preferences": prefs}
+
+
+@router.post("/models/my-providers")
+def create_my_model_provider(
+    body: UserProviderBody,
+    principal: Principal = Depends(require_perm("session.write")),
+    ctn: Container = Depends(get_container),
+):
+    item = ctn.store.create_user_model_provider(principal.user_id, principal.tenant_id, body.model_dump())
+    return {"provider": item}
+
+
+@router.put("/models/my-providers/{provider_id}")
+def update_my_model_provider(
+    provider_id: str,
+    body: UpdateUserProviderBody,
+    principal: Principal = Depends(require_perm("session.write")),
+    ctn: Container = Depends(get_container),
+):
+    item = ctn.store.update_user_model_provider(provider_id, principal.user_id, body.model_dump(exclude_none=True))
+    if not item:
+        raise err("NOT_FOUND", "个人 API 通道不存在")
+    return {"provider": item}
+
+
+@router.delete("/models/my-providers/{provider_id}")
+def delete_my_model_provider(
+    provider_id: str,
+    principal: Principal = Depends(require_perm("session.write")),
+    ctn: Container = Depends(get_container),
+):
+    if not ctn.store.delete_user_model_provider(provider_id, principal.user_id):
+        raise err("NOT_FOUND", "个人 API 通道不存在")
+    return {"id": provider_id, "deleted": True}
+
+
+@router.post("/models/my-providers/probe")
+def probe_my_model_provider(
+    body: ProbeUserProviderBody,
+    principal: Principal = Depends(require_perm("session.write")),
+    ctn: Container = Depends(get_container),
+):
+    base_url = body.base_url.strip().rstrip("/")
+    api_key = body.api_key.strip()
+    model = body.model.strip()
+    if body.provider_id:
+        saved = ctn.store.get_user_model_provider(body.provider_id, user_id=principal.user_id, include_secret=True)
+        if saved:
+            base_url = base_url or saved["base_url"]
+            if not api_key or api_key.startswith("••"):
+                api_key = saved.get("api_key") or ""
+            model = model or saved.get("default_model") or (saved.get("models") or [""])[0]
+    if not base_url:
+        raise err("CONFIG_INVALID", "请先填写 Base URL")
+
+    discovered_models: list[str] = []
+    if body.fetch_models:
+        try:
+            import httpx
+            from app.adapters.openai_client import _pick_proxy
+
+            hdrs = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            with httpx.Client(timeout=10.0, trust_env=False, proxy=_pick_proxy(base_url)) as cli:
+                r = cli.get(f"{base_url}/models", headers=hdrs)
+                if r.status_code < 400:
+                    data = r.json()
+                    for m in data.get("data") or []:
+                        if isinstance(m, dict) and m.get("id"):
+                            discovered_models.append(str(m["id"]))
+        except Exception:
+            pass
+
+    test_model = model or (discovered_models[0] if discovered_models else "gpt-4o-mini")
+    client = ctn.make_model_client({"base_url": base_url, "api_key": api_key, "model": test_model})
+    probe_res = client.probe()
+    return {
+        **probe_res,
+        "base_url": base_url,
+        "discovered_models": discovered_models[:80],
+    }
 
 
 @router.get("/models/config")

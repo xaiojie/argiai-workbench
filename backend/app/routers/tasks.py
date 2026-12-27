@@ -22,6 +22,7 @@ router = APIRouter(tags=["任务与执行"])
 class CreateTaskBody(BaseModel):
     title: str = Field(..., min_length=1)
     description: str = ""
+    project_id: str = ""
     runner: str | None = None
     run_immediately: bool = False
     file_refs: list[str] = Field(default_factory=list)
@@ -37,16 +38,21 @@ class RunTaskBody(BaseModel):
 def list_tasks(
     status: str | None = None,
     q: str = "",
+    project_id: str = "",
+    include_my_packs: bool = False,
     principal: Principal = Depends(require_perm("task.read")),
     _: Principal = Depends(require_feature("tasks")),
     ctn: Container = Depends(get_container),
 ):
-    items = ctn.store.list_tasks(status=status, q=q, tenant_id=principal.tenant_id)
+    items = ctn.store.list_tasks(status=status, q=q, tenant_id=principal.tenant_id, project_id=project_id or None)
     for item in items:
         runs = ctn.store.list_runs(task_id=item["id"], tenant_id=principal.tenant_id, limit=1)
         item["latest_run"] = runs[0] if runs else None
         item["artifacts_count"] = len(ctn.store.list_artifacts(task_id=item["id"], tenant_id=principal.tenant_id))
-    return {"items": items, "total": len(items)}
+    res: dict[str, object] = {"items": items, "total": len(items)}
+    if include_my_packs:
+        res["pack_tasks"] = ctn.store.list_authorized_pack_tasks_summary(principal)
+    return res
 
 
 @router.post("/api/tasks")
@@ -70,6 +76,7 @@ def create_task(
         model=ctn.active_model_name(),
         tenant_id=principal.tenant_id,
         owner_id=principal.username,
+        project_id=body.project_id.strip(),
     )
     run = None
     if body.run_immediately:
@@ -87,6 +94,7 @@ def create_task(
             RunRequest(
                 prompt=prompt,
                 subject=principal.username,
+                user_id=principal.user_id,
                 tenant_id=principal.tenant_id,
                 task_id=task["id"],
                 kind="task",
@@ -166,6 +174,7 @@ def run_task(
         RunRequest(
             prompt=prompt,
             subject=principal.username,
+            user_id=principal.user_id,
             tenant_id=principal.tenant_id,
             session_id=task.get("session_id", ""),
             task_id=task_id,

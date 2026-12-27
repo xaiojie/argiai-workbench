@@ -43,8 +43,9 @@ SECRET_CONFIG_KEYS: frozenset[str] = frozenset(
 )
 
 DEFAULT_ALLOWED_PROVIDERS: list[str] = [
-    "feishu",
+    "weixin_bridge",
     "wecom",
+    "feishu",
     "dingtalk",
     "telegram",
     "slack",
@@ -53,6 +54,31 @@ DEFAULT_ALLOWED_PROVIDERS: list[str] = [
 ]
 
 PROVIDER_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "weixin_bridge",
+        "name": "微信 / Hermes 微信桥接",
+        "short": "微信桥接",
+        "color": "#07C160",
+        "tagline": "将工作台与 Argi IM 的同一数字员工统一接入微信（兼容 Hermes 微信插件 / Gewechat / Wechaty），共享身份、知识库与业务记忆",
+        "modes": [
+            {
+                "id": "app",
+                "label": "统一数字员工双向微信桥接（推荐）",
+                "bidirectional": True,
+                "fields": [
+                    {"key": "webhook_url", "label": "微信桥接出站回调 URL（如 Hermes Weixin / Gewechat 发送接口）", "placeholder": "http://127.0.0.1:8788/weixin/send"},
+                    {"key": "auth_header", "label": "出站鉴权 Header（可选）", "secret": True, "placeholder": "Bearer your-bridge-token"},
+                    {"key": "inbound_token", "label": "入站校验口令（留空用渠道安全密钥）", "secret": True, "placeholder": "自定义入站 Token"},
+                    {"key": "payload_template", "label": "自定义出站 JSON 模板（留空使用标准模板）", "placeholder": "{\"chat_id\": \"{{chat_id}}\", \"text\": \"{{text}}\"}"},
+                ],
+                "steps": [
+                    "在下方选择要绑定到微信的「数字员工」（例如 @xiaoji 或 @marketer），系统会自动共享该员工在工作台和 Argi IM 的人设、知识库与记忆",
+                    "在 Hermes 微信接入插件（或 Gewechat / Wechaty 桥接服务）中，将入站 Webhook 指向本页生成的专属回调地址并携带 X-Argi-Token",
+                    "微信消息进入后自动走同一数字员工回复（并遵循你的个人 BYOK / 平台模型策略），历史对话自动回流工作台",
+                ],
+            },
+        ],
+    },
     {
         "id": "feishu",
         "name": "飞书 / Lark",

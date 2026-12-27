@@ -7,6 +7,7 @@ import {
   CheckSquare,
   Coins,
   Compass,
+  FolderKanban,
   KeyRound,
   LogOut,
   MessageSquare,
@@ -17,6 +18,7 @@ import {
   Pencil,
   Pin,
   Plus,
+  Rocket,
   Search,
   Settings,
   ShieldAlert,
@@ -32,7 +34,7 @@ import { BrandMark } from './BrandMark';
 import { UserAvatar } from './UserAvatar';
 import type { ProfileSubTab } from './ProfileView';
 
-export type NavTab = 'chat' | 'im' | 'tasks' | 'brain' | 'apps' | 'settings' | 'profile';
+export type NavTab = 'chat' | 'projects' | 'im' | 'tasks' | 'brain' | 'apps' | 'settings' | 'profile';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -67,8 +69,9 @@ interface SidebarProps {
 
 const NAV_ITEMS: Array<{ id: Exclude<NavTab, 'profile'>; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'chat', label: '我的助理', icon: MessageSquare },
-  { id: 'im', label: '外部渠道与推送', icon: Webhook },
+  { id: 'projects', label: '项目', icon: FolderKanban },
   { id: 'tasks', label: '任务', icon: CheckSquare },
+  { id: 'im', label: '外部渠道与推送', icon: Webhook },
   { id: 'brain', label: '第二大脑', icon: Brain },
   { id: 'apps', label: '企业应用', icon: Briefcase },
   { id: 'settings', label: '能力与扩展', icon: Settings },
@@ -578,6 +581,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             );
           })
         )}
+      </div>
+
+      {/* Industry Pack One-Click Demo Shortcut */}
+      <div className="px-2.5 pb-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            onCloseMobile();
+            window.dispatchEvent(new CustomEvent('argiai:open-pack', { detail: { mode: 'demo', slug: 'ai-hardware' } }));
+          }}
+          className="w-full px-3 py-2 rounded-2xl border border-brand/25 bg-brand-soft/60 hover:bg-brand-soft text-brand text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer"
+          title="免配置一键体验跨境电商行业包完整闭环"
+        >
+          <span className="flex items-center gap-2 truncate">
+            <Rocket className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">跨境电商行业包 Demo</span>
+          </span>
+          <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+        </button>
       </div>
 
       {/* Credits Balance & Quick Recharge Strip */}

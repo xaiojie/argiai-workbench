@@ -201,6 +201,23 @@ def list_bots(
         viewer_user_id=principal.user_id,
         include_all_personal=bool(is_admin and tenant_id is not None),
     )
+    # 标注同一数字员工在工作台 / Argi IM / 外部微信·企微·飞书等渠道的统一绑定关系
+    connectors = ctn.store.list_im_connectors(tenant_id=tid)
+    for b in items:
+        h = str(b.get("handle") or "").lower()
+        bound = [
+            {
+                "id": c["id"],
+                "provider": c["provider"],
+                "name": c["name"],
+                "mode": c.get("mode") or "webhook",
+                "enabled": bool(c.get("enabled")),
+            }
+            for c in connectors
+            if str(c.get("bot_handle") or "").lower() == h
+        ]
+        b["bound_connectors"] = bound
+        b["unified_channels"] = ["工作台", "Argi IM", *[PROVIDER_BY_ID.get(c["provider"], {}).get("short", c["provider"]) for c in bound if c["enabled"]]]
     q_info = _resolve_user_bot_quota(ctn, principal.tenant_id)
     owned_cnt = ctn.store.count_user_personal_bots(principal.user_id)
     today_cnt = ctn.store.count_bots_created_today(tenant_id=principal.tenant_id, owner_user_id=principal.user_id)
@@ -731,6 +748,8 @@ def _bot_fallback_reply(bot: dict[str, Any], user_prompt: str) -> str:
 
 
 def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], channel: dict[str, Any], history: list[dict[str, Any]], user_prompt: str, username: str = "owner") -> str:
+    from app.core.model_routing import format_byok_failure_message, resolve_effective_model
+
     prompt_msgs = _build_bot_prompt_messages(
         ctn,
         tenant_id=tenant_id,
@@ -740,8 +759,16 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
         user_prompt=user_prompt,
         username=username,
     )
+    resolved: dict[str, Any] = {}
     try:
-        resolved = ctn.resolve_model_selection(bot.get("model_key") or "", tenant_id=tenant_id)
+        resolved = resolve_effective_model(
+            ctn,
+            tenant_id=tenant_id,
+            username=username,
+            explicit_model_key=bot.get("model_key") or "",
+            prompt_hint=user_prompt,
+            strict_personal=True,
+        )
         if resolved.get("api_key") and resolved.get("base_url"):
             mc = ctn.make_model_client(
                 {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
@@ -762,12 +789,14 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
                         completion_text=content,
                         latency_ms=int(resp.get("ms") or 0),
                         source_scene="argi_im",
+                        billing_source=resolved.get("billing_source") or "platform_credits",
                     )
                 except Exception:
                     pass
                 return content
     except Exception as exc:
-        return f"（@{bot['handle']} 调用大模型异常：{exc}）"
+        bs = resolved.get("billing_source") or ""
+        return f"（@{bot['handle']} {format_byok_failure_message(bs, str(exc))}）"
 
     return _bot_fallback_reply(bot, user_prompt)
 
@@ -1035,7 +1064,17 @@ async def send_channel_message_stream(
                             user_prompt=content_text,
                             username=principal.username,
                         )
-                        resolved = ctn.resolve_model_selection(b.get("model_key") or "", tenant_id=ch["tenant_id"])
+                        from app.core.model_routing import format_byok_failure_message, resolve_effective_model
+
+                        resolved = resolve_effective_model(
+                            ctn,
+                            tenant_id=ch["tenant_id"],
+                            user_id=principal.user_id,
+                            username=principal.username,
+                            explicit_model_key=b.get("model_key") or "",
+                            prompt_hint=content_text,
+                            strict_personal=True,
+                        )
                         if resolved.get("api_key") and resolved.get("base_url"):
                             mc = ctn.make_model_client(
                                 {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
@@ -1066,6 +1105,7 @@ async def send_channel_message_stream(
                                     completion_text=final_text,
                                     latency_ms=int((time.time() - t_bot0) * 1000),
                                     source_scene="argi_im",
+                                    billing_source=resolved.get("billing_source") or "platform_credits",
                                 )
                             except Exception:
                                 pass
@@ -1075,7 +1115,14 @@ async def send_channel_message_stream(
                             loop.call_soon_threadsafe(q.put_nowait, ("delta", fb))
                             loop.call_soon_threadsafe(q.put_nowait, ("done", fb))
                     except Exception as exc:
-                        err_txt = f"（@{b['handle']} 调用大模型异常：{exc}）"
+                        from app.core.model_routing import format_byok_failure_message
+
+                        bs = ""
+                        try:
+                            bs = resolved.get("billing_source") or ""
+                        except Exception:
+                            bs = ""
+                        err_txt = f"（@{b['handle']} {format_byok_failure_message(bs, str(exc))}）"
                         loop.call_soon_threadsafe(q.put_nowait, ("delta", err_txt))
                         loop.call_soon_threadsafe(q.put_nowait, ("done", err_txt))
 

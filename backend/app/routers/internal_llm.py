@@ -35,8 +35,14 @@ def _verify_proxy_token(request: Request, ctn: Container) -> bool:
 
 
 def _resolve_upstream(ctn: Container, requested_model: str = "") -> tuple[str, str, str]:
-    """根据请求模型解析真实上游 (base_url, api_key, real_model)。"""
+    """根据请求模型解析真实上游 (base_url, api_key, real_model)，支持按次动态 BYOK/策略路由句柄。"""
     raw_m = (requested_model or "").strip()
+    if raw_m.startswith("route::"):
+        from app.core.model_routing import lookup_dynamic_proxy_route
+
+        dyn = lookup_dynamic_proxy_route(raw_m)
+        if dyn and dyn.get("base_url"):
+            return str(dyn["base_url"]).rstrip("/"), str(dyn.get("api_key") or ""), str(dyn.get("model") or raw_m)
     if raw_m:
         # 优先匹配模型库中已配置的对应模型
         for pm in ctn.store.list_provider_models(enabled_only=True):

@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Cpu,
+  KeyRound,
   Plug,
   Plus,
   RefreshCw,
@@ -19,6 +20,7 @@ import {
 import { api } from '../lib/api';
 import { ModelIcon } from './ModelIcon';
 import { HermesIcon, McpSkillIcon } from './EcosystemIcons';
+import { MyModelsView } from './MyModelsView';
 import type { HermesParamItem, HermesStatus, McpServerItem, ModelConfig, ModelPreset, SkillItem } from '../types/api';
 
 interface SettingsViewProps {
@@ -26,7 +28,7 @@ interface SettingsViewProps {
   onConfigChanged: () => void;
 }
 
-type SettingsTab = 'skills' | 'mcp' | 'models' | 'hermes';
+type SettingsTab = 'my_models' | 'skills' | 'mcp' | 'models' | 'hermes';
 
 // 识别仅适用于 macOS 桌面或底层 CLI 开发的 Hermes 内置技能，默认不对普通业务用户暴露（Decision 3A）
 const DEV_LOCAL_SKILL_PATTERNS = [
@@ -44,8 +46,8 @@ function isDevOrLocalOnlySkill(s: SkillItem): boolean {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilities = false, onConfigChanged }) => {
-  // 默认面向普通用户仅展示可用业务技能与工具连接；底层模型通道与 Hermes YAML 仅向具备管理权限者按需展开
-  const [tab, setTab] = useState<SettingsTab>('skills');
+  // 默认首屏展示全员可用的「我的模型与 API（BYOK 与多模型策略）」，业务技能与工具连接次之；底层全局通道与 Hermes YAML 仅向管理员按需展开
+  const [tab, setTab] = useState<SettingsTab>('my_models');
   const [showAdmin, setShowAdmin] = useState(false);
   const [showAllBuiltinSkills, setShowAllBuiltinSkills] = useState(false);
   const [skillQuery, setSkillQuery] = useState('');
@@ -240,11 +242,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
   });
 
   const visibleTabs = [
+    { id: 'my_models', label: '我的模型与 API', icon: KeyRound },
     { id: 'skills', label: '业务技能', icon: BookOpen },
     { id: 'mcp', label: '工具连接', icon: Plug },
     ...(canManageCapabilities && showAdmin
       ? [
-          { id: 'models', label: '模型通道', icon: Cpu },
+          { id: 'models', label: '全局模型通道', icon: Cpu },
           { id: 'hermes', label: '运行参数', icon: Sliders },
         ]
       : []),
@@ -254,7 +257,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
     const next = !showAdmin;
     setShowAdmin(next);
     if (!next && (tab === 'models' || tab === 'hermes')) {
-      setTab('skills');
+      setTab('my_models');
     }
   };
 
@@ -309,7 +312,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
       )}
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
-        <div className="max-w-4xl mx-auto">
+        <div className="max-w-5xl mx-auto">
+          {/* 0. Personal BYOK & Multi-Model Strategy (all members) */}
+          {tab === 'my_models' && <MyModelsView onConfigChanged={onConfigChanged} />}
           {/* 1. Models & Relay */}
           {tab === 'models' && (
             <div className="space-y-6">

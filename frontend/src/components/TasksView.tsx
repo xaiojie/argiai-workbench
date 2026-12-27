@@ -51,6 +51,9 @@ const ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting_approval']);
 
 export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovalsChanged }) => {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [packTasks, setPackTasks] = useState<any[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
+  const [projectFilter, setProjectFilter] = useState('');
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [selectedId, setSelectedId] = useState(initialTaskId || '');
   const [mobileShowDetail, setMobileShowDetail] = useState(Boolean(initialTaskId));
@@ -93,10 +96,16 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     return { text, reasoning, seen };
   };
 
-  const loadAll = async () => {
+  const loadAll = async (projId = projectFilter) => {
     try {
-      const [tRes, aRes] = await Promise.all([api.listTasks(), api.listApprovals('PENDING')]);
+      const [tRes, aRes, pRes] = await Promise.all([
+        api.listTasks('', '', { project_id: projId || undefined, include_my_packs: true }),
+        api.listApprovals('PENDING'),
+        api.listProjects().catch(() => ({ items: [] })),
+      ]);
       setTasks(tRes.items);
+      setPackTasks(tRes.pack_tasks || []);
+      setProjects(pRes.items || []);
       setApprovals(aRes.items);
       if (!selectedId && tRes.items.length > 0) {
         setSelectedId(tRes.items[0].id);
@@ -331,6 +340,25 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {projects.length > 0 && (
+            <select
+              value={projectFilter}
+              onChange={(e) => {
+                const v = e.target.value;
+                setProjectFilter(v);
+                void loadAll(v);
+              }}
+              className="px-2.5 py-1.5 rounded-full border border-line bg-panel text-xs text-ink"
+              title="按所属项目筛选任务"
+            >
+              <option value="">全部项目任务</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  项目：{p.name}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             onClick={() => {
               loadAll();
@@ -357,6 +385,38 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
           <button onClick={() => setMsg('')} className="text-muted hover:text-ink cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Authorized Industry Pack Tasks Read-Only Aggregated Banner (Preserves G1 Isolation) */}
+      {packTasks.length > 0 && (
+        <div className="px-4 md:px-6 py-2.5 bg-brand-soft/40 border-b border-brand/20 space-y-2 shrink-0">
+          <div className="text-xs font-semibold text-brand flex items-center justify-between gap-2">
+            <span>我参与 / 待我审批的行业包任务汇总（{packTasks.length} · 仅展示本人权限范围内只读摘要）</span>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-0.5">
+            {packTasks.map((pt) => (
+              <button
+                key={pt.id}
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('argiai:open-pack', {
+                      detail: { mode: 'instance', instanceId: pt.pack_instance_id },
+                    }),
+                  )
+                }
+                className="shrink-0 text-left px-3 py-2 rounded-xl bg-surface border border-brand/25 hover:border-brand text-xs space-y-0.5 cursor-pointer"
+              >
+                <div className="font-semibold text-ink">
+                  [{pt.pack_name}] {pt.title}
+                </div>
+                <div className="text-[11px] text-muted">
+                  {pt.workspace_name} · {pt.role === 'approver' ? '待我审批' : '我发起'} · {pt.status} · v{pt.revision} → 前往处理
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 

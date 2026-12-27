@@ -307,28 +307,51 @@ def assert_sufficient_credits(
     username: str = "",
     is_super_admin: bool = False,
     model_key: str = "",
+    billing_source: str = "",
 ) -> dict[str, Any]:
-    """发起 AI 调用前的余额预检门槛；余额不足抛出 HTTP 402 INSUFFICIENT_CREDITS。"""
-    cfg = get_billing_config(ctn)
-    if not cfg["billing_enabled"]:
-        return {"exempt": True, "reason": "billing_disabled"}
-
+    """发起 AI 调用前的余额预检门槛；个人/企业自有 API（BYOK）完全豁免平台积分，余额不足抛出 HTTP 402。"""
     user = _resolve_user_for_billing(ctn, user_id=user_id, username=username)
     uid = user["id"] if user else (user_id or f"U-{username or 'owner'}")
     tid = (user["tenant_id"] if user else tenant_id) or DEFAULT_TENANT_ID
+
+    effective_source = (billing_source or "").strip()
+    if not effective_source:
+        from app.core.model_routing import resolve_effective_model
+
+        route = resolve_effective_model(
+            ctn,
+            tenant_id=tid,
+            user_id=uid,
+            username=username,
+            explicit_model_key=model_key,
+            strict_personal=True,
+        )
+        effective_source = route["billing_source"]
+        if not model_key:
+            model_key = route.get("model_key") or route.get("model") or ""
+
+    # 个人自有 API（user_byok）与企业自有 API（tenant_byok）彻底解耦平台积分：0 积分可直接全链路执行
+    if effective_source in ("user_byok", "tenant_byok"):
+        w = ctn.store.get_wallet_view(uid, tid)
+        return {"exempt": True, "reason": effective_source, "billing_source": effective_source, "wallet": w}
+
+    cfg = get_billing_config(ctn)
+    if not cfg["billing_enabled"]:
+        return {"exempt": True, "reason": "billing_disabled", "billing_source": "platform_credits"}
+
     role_is_super = is_super_admin or bool(user and user.get("role_id") == "super_admin")
 
     if cfg["super_admin_exempt"] and role_is_super:
         w = ctn.store.get_wallet_view(uid, tid)
-        return {"exempt": True, "reason": "super_admin", "wallet": w}
+        return {"exempt": True, "reason": "super_admin", "billing_source": "platform_credits", "wallet": w}
 
     rate = resolve_model_billing_rate(ctn, model_key, tenant_id=tid)
     if rate["billing_mode"] == "free":
         w = ctn.store.get_wallet_view(uid, tid)
-        return {"exempt": True, "reason": "free_model", "wallet": w, "rate": rate}
+        return {"exempt": True, "reason": "free_model", "billing_source": "platform_credits", "wallet": w, "rate": rate}
     if rate["billing_mode"] == "token" and rate["input_multiplier"] <= 0 and rate["output_multiplier"] <= 0:
         w = ctn.store.get_wallet_view(uid, tid)
-        return {"exempt": True, "reason": "zero_multiplier", "wallet": w, "rate": rate}
+        return {"exempt": True, "reason": "zero_multiplier", "billing_source": "platform_credits", "wallet": w, "rate": rate}
 
     wallet = ctn.store.get_wallet_view(uid, tid)
     min_req_micro = credits_to_micro(cfg["min_start_credits"])
@@ -338,7 +361,7 @@ def assert_sufficient_credits(
     if wallet["available_micro"] < min_req_micro:
         raise err(
             "INSUFFICIENT_CREDITS",
-            f"当前积分余额不足（剩余 {wallet['balance']:.2f} 积分，本次至少需要 {micro_to_credits(min_req_micro):.2f} 积分），请先充值或使用兑换码",
+            f"当前积分余额不足（剩余 {wallet['balance']:.2f} 积分，本次至少需要 {micro_to_credits(min_req_micro):.2f} 积分），请先充值、使用兑换码，或前往「能力与扩展 → 我的模型与 API」切换为个人自有 API（免扣积分）",
             detail={
                 "balance": wallet["balance"],
                 "required": micro_to_credits(min_req_micro),
@@ -346,7 +369,7 @@ def assert_sufficient_credits(
                 "billing_mode": rate["billing_mode"],
             },
         )
-    return {"exempt": False, "wallet": wallet, "rate": rate}
+    return {"exempt": False, "billing_source": "platform_credits", "wallet": wallet, "rate": rate}
 
 
 def settle_usage_and_charge(
@@ -370,14 +393,38 @@ def settle_usage_and_charge(
     latency_ms: int = 0,
     status: str = "succeeded",
     source_scene: str = "workbench_chat",
+    billing_source: str = "",
 ) -> dict[str, Any]:
-    """统一记录 token_usage 并按当前生效倍率原子扣除积分（失败不扣费）。"""
+    """统一记录 token_usage 并按当前生效倍率原子扣除积分（失败不扣费；个人/企业自有 API 免扣平台积分）。"""
     cfg = get_billing_config(ctn)
     user = _resolve_user_for_billing(ctn, user_id=user_id, username=username)
     uid = user["id"] if user else (user_id or f"U-{username or 'owner'}")
     uname = user["username"] if user else (username or "owner")
     tid = (tenant_id or (user["tenant_id"] if user else DEFAULT_TENANT_ID)) or DEFAULT_TENANT_ID
     role_is_super = is_super_admin or bool(user and user.get("role_id") == "super_admin")
+
+    effective_source = (billing_source or "").strip()
+    if not effective_source:
+        mk = (model_key or "").strip()
+        if mk.startswith("user::"):
+            effective_source = "user_byok"
+        elif mk.startswith("tenant::"):
+            effective_source = "tenant_byok"
+        else:
+            try:
+                from app.core.model_routing import resolve_effective_model
+
+                r_info = resolve_effective_model(
+                    ctn,
+                    tenant_id=tid,
+                    user_id=uid,
+                    username=uname,
+                    explicit_model_key=mk,
+                    strict_personal=False,
+                )
+                effective_source = r_info.get("billing_source") or "platform_credits"
+            except Exception:
+                effective_source = "platform_credits"
 
     pt = max(0, int(prompt_tokens))
     ct = max(0, int(completion_tokens))
@@ -392,18 +439,21 @@ def settle_usage_and_charge(
         completion_tokens=ct,
         tenant_id=tid,
     )
+    is_byok = effective_source in ("user_byok", "tenant_byok")
     should_charge = (
         status == "succeeded"
+        and not is_byok
         and cfg["billing_enabled"]
         and charge_micro > 0
         and not (cfg["super_admin_exempt"] and role_is_super)
     )
 
     rate_snap = {
-        "billing_mode": rate["billing_mode"],
-        "input_multiplier": rate["input_multiplier"],
-        "output_multiplier": rate["output_multiplier"],
-        "fixed_credits": rate["fixed_credits"],
+        "billing_mode": "byok" if is_byok else rate["billing_mode"],
+        "billing_source": effective_source,
+        "input_multiplier": 0.0 if is_byok else rate["input_multiplier"],
+        "output_multiplier": 0.0 if is_byok else rate["output_multiplier"],
+        "fixed_credits": 0.0 if is_byok else rate["fixed_credits"],
         "base_credits_per_1k": rate["base_credits_per_1k"],
         "exempt": not should_charge,
     }
@@ -427,6 +477,7 @@ def settle_usage_and_charge(
         credits_charged_micro=charge_micro if should_charge else 0,
         billing_rate_json=json.dumps(rate_snap, ensure_ascii=False),
         source_scene=source_scene,
+        billing_source=effective_source,
     )
 
     if should_charge:
@@ -483,16 +534,20 @@ def settle_simple_chat_call(
     user_id: str = "",
     username: str = "owner",
     is_super_admin: bool = False,
+    runner: str = "direct",
+    provider: str = "",
     model_key: str = "",
     model: str = "",
     raw_usage: dict[str, Any] | None = None,
+    usage: dict[str, Any] | None = None,
     prompt_text: str = "",
     completion_text: str = "",
     latency_ms: int = 0,
     source_scene: str = "argi_im",
+    billing_source: str = "",
 ) -> dict[str, Any]:
     info = normalize_usage(
-        raw_usage,
+        raw_usage if raw_usage is not None else usage,
         prompt_text=prompt_text,
         completion_text=completion_text,
         model=model or model_key,
@@ -503,7 +558,8 @@ def settle_simple_chat_call(
         user_id=user_id,
         username=username,
         is_super_admin=is_super_admin,
-        runner="direct",
+        runner=runner,
+        provider=provider,
         model=model or model_key,
         model_key=model_key,
         prompt_tokens=info["prompt_tokens"],
@@ -513,6 +569,7 @@ def settle_simple_chat_call(
         latency_ms=latency_ms,
         status="succeeded",
         source_scene=source_scene,
+        billing_source=billing_source,
     )
 
 

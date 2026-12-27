@@ -6,6 +6,7 @@ import { LoginView } from './components/LoginView';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { PackWorkspace } from './components/packs/PackWorkspace';
 import { WorkspaceChat } from './components/WorkspaceChat';
+import { ProjectsView } from './components/ProjectsView';
 import { ImWorkspaceView } from './components/ImWorkspaceView';
 import { TasksView } from './components/TasksView';
 import { BrainView } from './components/BrainView';
@@ -24,7 +25,7 @@ const WORKBENCH_TITLES = {
 
 function readInitialTab(): NavTab {
   const t = new URLSearchParams(window.location.search).get('tab');
-  if (t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat' || t === 'profile' || t === 'im' || t === 'apps') return t;
+  if (t === 'projects' || t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat' || t === 'profile' || t === 'im' || t === 'apps') return t;
   return 'chat';
 }
 
@@ -376,13 +377,14 @@ export const App: React.FC = () => {
   const hasPerm = (p: string) => permissions.length === 0 || permissions.includes('*') || permissions.includes(p);
   const readOnlyChat = !hasPerm('session.write');
 
-  const visibleTabs: NavTab[] = (['chat', 'im', 'tasks', 'brain', 'apps', 'settings'] as NavTab[]).filter((t) => {
+  const visibleTabs: NavTab[] = (['chat', 'projects', 'im', 'tasks', 'brain', 'apps', 'settings'] as NavTab[]).filter((t) => {
     if (t === 'chat') return isFeatOn('chat');
+    if (t === 'projects') return isFeatOn('tasks');
     if (t === 'im') return isFeatOn('im_group_chat');
     if (t === 'tasks') return isFeatOn('tasks');
     if (t === 'brain') return isFeatOn('memory') || isFeatOn('files') || isFeatOn('knowledge_base');
     if (t === 'apps') return isFeatOn('mail_butler') || isFeatOn('odoo_erp');
-    if (t === 'settings') return isFeatOn('skills') || isFeatOn('mcp') || hasPerm('capability.manage');
+    if (t === 'settings') return true;
     return true;
   });
 
@@ -511,6 +513,19 @@ export const App: React.FC = () => {
           )}
           {activeTab !== 'chat' && (
           <ModuleErrorBoundary resetKey={activeTab}>
+          {activeTab === 'projects' && isFeatOn('tasks') && (
+            <ProjectsView
+              onOpenSession={(sid) => {
+                if (sid) selectSessionAndRemember(sid);
+                setActiveTab('chat');
+              }}
+              onOpenTask={(tid) => {
+                if (tid) setFocusedTaskId(tid);
+                setActiveTab('tasks');
+              }}
+              onSessionsChanged={() => refreshSessions()}
+            />
+          )}
           {activeTab === 'im' && isFeatOn('im_group_chat') && (
             <ImWorkspaceView
               initialChannelId={initialChannelId}
