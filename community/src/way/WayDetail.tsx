@@ -1691,7 +1691,17 @@ export function WayDetail({
 
   const tmpl = templateOf(item, config.route);
   /* 活动走独立模板：活动内容 / 参与方式 / 报名 / 回放四段，标准与海报两种版式 */
-  if (tmpl === "event") return <EventDetail config={config} onNavigate={onNavigate} allItems={allItems} />;
+  if (tmpl === "event") {
+    return (
+      <EventDetail
+        config={config}
+        onNavigate={onNavigate}
+        allItems={allItems}
+        isLoggedIn={isLoggedIn}
+        onLogin={onLogin}
+      />
+    );
+  }
   /* v8.31：知识库 = 纯阅读页（标题/来源/正文 + 目录 + 按需插图视频） */
   const isKnowledge = tmpl === "knowledge";
   const cfg = actionOf(tmpl, item);

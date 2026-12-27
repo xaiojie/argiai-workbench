@@ -901,6 +901,9 @@ def send_channel_message(
                 reply_text = mod_out["text"] if mod_out["allowed"] else "（数字员工回复命中平台合规风控策略，已自动拦截）"
                 out_mod_status = mod_out["status"]
 
+            bmeta: dict[str, Any] = {"bot_handle": bot["handle"], "reply_to": user_msg["id"]}
+            if quota_msg:
+                bmeta.update(stranger_quota_exceeded=True, bot_id=bot["id"], bot_name=bot["name"])
             bmsg = ctn.store.add_im_message(
                 tenant_id=ch["tenant_id"],
                 channel_id=cid,
@@ -910,7 +913,7 @@ def send_channel_message(
                 sender_avatar=bot.get("avatar_color") or "#7C3AED",
                 content=reply_text,
                 mentions=[principal.username],
-                meta={"bot_handle": bot["handle"], "reply_to": user_msg["id"]},
+                meta=bmeta,
                 moderation_status=out_mod_status,
             )
             bot_replies.append(bmsg)
@@ -1151,6 +1154,9 @@ async def send_channel_message_stream(
                 final_reply = mod_out["text"] if mod_out["allowed"] else "（数字员工回复命中平台合规风控策略，已自动拦截）"
                 out_mod_status = mod_out["status"]
 
+            bmeta: dict[str, Any] = {"bot_handle": bot["handle"], "reply_to": user_msg["id"]}
+            if quota_msg:
+                bmeta.update(stranger_quota_exceeded=True, bot_id=bot["id"], bot_name=bot["name"])
             bmsg = await asyncio.to_thread(
                 ctn.store.add_im_message,
                 tenant_id=ch["tenant_id"],
@@ -1161,7 +1167,7 @@ async def send_channel_message_stream(
                 sender_avatar=bot.get("avatar_color") or "#7C3AED",
                 content=final_reply,
                 mentions=[principal.username],
-                meta={"bot_handle": bot["handle"], "reply_to": user_msg["id"]},
+                meta=bmeta,
                 moderation_status=out_mod_status,
             )
             history.append(bmsg)

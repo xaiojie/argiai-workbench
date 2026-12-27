@@ -17,6 +17,7 @@ import {
   Loader2,
   Megaphone,
   Paperclip,
+  Phone,
   Pin,
   Play,
   Reply,
@@ -29,6 +30,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { imApi, streamChannelMessage, type AuthMe } from '../lib/imApi';
@@ -36,6 +38,7 @@ import { SmoothTypewriter } from '../lib/smoothTypewriter';
 import { MarkdownContent } from './MarkdownContent';
 import { BotRoleAvatar } from './BotRoleAvatar';
 import { UserAvatar } from './UserAvatar';
+import { ImCallModal, type ActiveCallSession } from './ImCallModal';
 
 interface LiveBotBubble {
   tempId: string;
@@ -118,6 +121,57 @@ export const ChatPane: React.FC<{
   const [promoteBot, setPromoteBot] = useState('argi');
   const [promoteRunNow, setPromoteRunNow] = useState(true);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
+  const [callIceServers, setCallIceServers] = useState<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
+  const [startingCall, setStartingCall] = useState(false);
+
+  // Poll incoming 1v1 calls while logged in
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      if (activeCall) return;
+      try {
+        const res = await imApi.pollIncomingCalls();
+        const incoming = (res.items || []).find(
+          (c: any) => c.status === 'ringing' && c.callee_user_id === me.user_id,
+        );
+        if (incoming) {
+          const cfg = await imApi.getCallConfig().catch(() => ({ ice_servers: [{ urls: 'stun:stun.l.google.com:19302' }] }));
+          setCallIceServers(cfg.ice_servers || [{ urls: 'stun:stun.l.google.com:19302' }]);
+          setActiveCall(incoming);
+        }
+      } catch {
+        // ignore transient errors
+      }
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [activeCall, me.user_id]);
+
+  const handleStartCall = async (callType: 'audio' | 'video') => {
+    if (!channel || channel.kind !== 'dm' || startingCall) return;
+    setStartingCall(true);
+    try {
+      const cfg = await imApi.getCallConfig().catch(() => ({ ice_servers: [{ urls: 'stun:stun.l.google.com:19302' }] }));
+      const servers = cfg.ice_servers || [{ urls: 'stun:stun.l.google.com:19302' }];
+      setCallIceServers(servers);
+      let offerSdp = '';
+      if (typeof RTCPeerConnection !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function') {
+        try {
+          const tmpPc = new RTCPeerConnection({ iceServers: servers });
+          const offer = await tmpPc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: callType === 'video' });
+          offerSdp = offer.sdp || '';
+          tmpPc.close();
+        } catch {
+          offerSdp = '';
+        }
+      }
+      const res = await imApi.startCall({ channel_id: channel.id, call_type: callType, offer_sdp: offerSdp });
+      setActiveCall(res.item);
+    } catch (err: any) {
+      onToast(err?.message || '发起通话失败', false);
+    } finally {
+      setStartingCall(false);
+    }
+  };
   const [workspaceFiles, setWorkspaceFiles] = useState<any[]>([]);
   const [runningTaskId, setRunningTaskId] = useState('');
 
@@ -541,6 +595,28 @@ export const ChatPane: React.FC<{
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {channel.kind === 'dm' && (
+            <>
+              <button
+                type="button"
+                disabled={startingCall}
+                onClick={() => handleStartCall('audio')}
+                className="p-2 rounded-xl border border-line text-muted hover:text-emerald-600 hover:border-emerald-500/40 hover:bg-emerald-500/10 transition cursor-pointer disabled:opacity-40"
+                title="发起 1v1 实时语音通话（WebRTC）"
+              >
+                <Phone className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={startingCall}
+                onClick={() => handleStartCall('video')}
+                className="p-2 rounded-xl border border-line text-muted hover:text-brand hover:border-brand/40 hover:bg-brand-soft transition cursor-pointer disabled:opacity-40"
+                title="发起 1v1 实时视频通话（WebRTC）"
+              >
+                <Video className="w-4 h-4" />
+              </button>
+            </>
+          )}
           {extNotice && (
             <button
               type="button"
@@ -700,6 +776,23 @@ export const ChatPane: React.FC<{
           const isMe = m.sender_type === 'user' && m.sender_id === me.user_id;
           const isBot = m.sender_type === 'bot';
           const isSystem = m.sender_type === 'system';
+
+          // 0b. Anti-loop relay fuse or call log system banner
+          if (!m.recalled && (m.msg_type === 'relay_fuse' || m.msg_type === 'call_log')) {
+            return (
+              <div
+                key={m._clientKey || m.id}
+                id={`im-msg-${m.id}`}
+                className={`max-w-lg mx-auto px-3.5 py-2 rounded-xl border text-xs text-center ${
+                  m.msg_type === 'relay_fuse'
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                }`}
+              >
+                {m.content}
+              </div>
+            );
+          }
 
           // 0. In-stream Industry Pack Approval Card & Multi-Agent Team Delivery Card
           if (!m.recalled && m.msg_type === 'pack_approval' && m.meta?.deliverable_id) {
@@ -1384,6 +1477,18 @@ export const ChatPane: React.FC<{
             </div>
           </form>
         </div>
+      )}
+      {activeCall && (
+        <ImCallModal
+          me={me}
+          call={activeCall}
+          iceServers={callIceServers}
+          onClose={() => {
+            setActiveCall(null);
+            onChannelUpdated().catch(() => {});
+          }}
+          onToast={onToast}
+        />
       )}
     </div>
   );

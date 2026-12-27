@@ -28,7 +28,15 @@ import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
    标题旁与参与方式下方两个「我要报名」进入同一个报名流程。
    ============================================================= */
 
-import { getAuthToken, toggleBackendBookmark } from "./workbenchBridge";
+import {
+  cancelEventRegistrationApi,
+  fetchMyEventRegistrations,
+  fetchPublicEventCounts,
+  getAuthToken,
+  registerEventApi,
+  toggleBackendBookmark,
+  type CommunityEventRegistration,
+} from "./workbenchBridge";
 
 const FAV_KEY = "way-fav";
 function readFav(): string[] {
@@ -99,23 +107,32 @@ function SignupSheet({
   open,
   onClose,
   kit,
+  route,
   title,
+  onRegistered,
 }: {
   open: boolean;
   onClose: () => void;
   kit: EventKit;
+  route: string;
   title: string;
+  onRegistered: (reg: CommunityEventRegistration, joinedCount: number) => void;
 }) {
   const [step, setStep] = React.useState<"form" | "pay" | "done">("form");
   const [name, setName] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [note, setNote] = React.useState("");
   const [pay, setPay] = React.useState<"wechat" | "alipay">("wechat");
+  const [busy, setBusy] = React.useState(false);
+  const [errMsg, setErrMsg] = React.useState("");
+  const [receipt, setReceipt] = React.useState<CommunityEventRegistration | null>(null);
   const sheetRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
     setStep("form");
+    setErrMsg("");
+    setReceipt(null);
     const prev = document.activeElement as HTMLElement | null;
     sheetRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -133,6 +150,32 @@ function SignupSheet({
   const paid = kit.fee.kind === "paid";
   const price = paid ? kit.fee.price : "";
 
+  const commitRegistration = async () => {
+    setBusy(true);
+    setErrMsg("");
+    try {
+      const res = await registerEventApi({
+        event_route: route,
+        event_title: normalize(title),
+        event_when: kit.when,
+        event_where: kit.where,
+        fee_kind: paid ? "paid" : "free",
+        price_text: paid ? price : "免费",
+        pay_channel: paid ? pay : "free",
+        attendee_name: name.trim(),
+        attendee_phone: phone.trim(),
+        note: note.trim(),
+      });
+      setReceipt(res.item);
+      onRegistered(res.item, res.joined_count);
+      setStep("done");
+    } catch (e: any) {
+      setErrMsg(e?.message || "提交报名失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return ReactDOM.createPortal(
     <div className="ev-sheet-mask" onClick={onClose}>
       <div
@@ -145,19 +188,23 @@ function SignupSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="ev-sheet-head">
-          <b id="ev-sheet-title">{step === "done" ? "报名成功" : "我要报名"}</b>
+          <b id="ev-sheet-title">{step === "done" ? "报名已入库确认" : "我要报名"}</b>
           <button type="button" className="ev-sheet-x" onClick={onClose} aria-label="关闭">
             <X size={16} />
           </button>
         </div>
 
-        {step === "done" ? (
+        {step === "done" && receipt ? (
           <div className="ev-sheet-body">
             <div className="ev-done-ico">
               <Check size={22} />
             </div>
             <p className="ev-done-title">{normalize(title)}</p>
             <dl className="ev-rows tight">
+              <div>
+                <dt>电子票号</dt>
+                <dd><b>{receipt.ticket_code}</b></dd>
+              </div>
               <div>
                 <dt>时间</dt>
                 <dd>{kit.when}</dd>
@@ -169,21 +216,21 @@ function SignupSheet({
               <div>
                 <dt>报名人</dt>
                 <dd>
-                  {name || "—"} · {phone.replace(/^(\d{3})\d{4}(\d{4})$/, "$1****$2")}
+                  {receipt.attendee_name || name} · {receipt.attendee_phone_masked || phone.replace(/^(\d{3})\d{4}(\d{4})$/, "$1****$2")}
                 </dd>
               </div>
               {paid ? (
                 <div>
-                  <dt>支付</dt>
+                  <dt>费用状态</dt>
                   <dd>
-                    {price} · {pay === "wechat" ? "微信支付" : "支付宝"}，已支付
+                    {price} · {receipt.payment_status === "paid_mock" ? "模拟支付沙箱已确认" : "已锁定报名，待主办方确认收款"}
                   </dd>
                 </div>
               ) : null}
             </dl>
-            <p className="ev-done-hint">报名凭证已发送到 {phone || "你的手机"}，活动前一天会再提醒一次。</p>
+            <p className="ev-done-hint">报名记录与电子票号已持久化至你的账号档案，随时可在个人中心查看或取消。</p>
             <div className="ev-sheet-acts">
-              <button type="button" className="way-btn way-btn-primary" onClick={() => (window.location.href = "/profile/overview")}>
+              <button type="button" className="way-btn way-btn-primary" onClick={() => (window.location.href = "/profile/favorites")}>
                 查看我的报名
               </button>
               <button type="button" className="way-btn way-btn-ghost" onClick={onClose}>
@@ -203,15 +250,16 @@ function SignupSheet({
               {(["wechat", "alipay"] as const).map((p) => (
                 <label key={p} className={`ev-pay-opt${pay === p ? " on" : ""}`}>
                   <input type="radio" name="ev-pay" checked={pay === p} onChange={() => setPay(p)} />
-                  <span>{p === "wechat" ? "微信支付" : "支付宝"}</span>
+                  <span>{p === "wechat" ? "微信支付（沙箱/收款登记）" : "支付宝（沙箱/收款登记）"}</span>
                 </label>
               ))}
             </div>
+            {errMsg ? <p style={{ color: "var(--w-red)", fontSize: 13 }}>{errMsg}</p> : null}
             <div className="ev-sheet-acts">
-              <button type="button" className="way-btn way-btn-primary" onClick={() => setStep("done")}>
-                支付 {price} 并锁定名额
+              <button type="button" className="way-btn way-btn-primary" disabled={busy} onClick={commitRegistration}>
+                {busy ? "正在登记报名…" : `确认 ${price} 并锁定名额`}
               </button>
-              <button type="button" className="way-btn way-btn-ghost" onClick={() => setStep("form")}>
+              <button type="button" className="way-btn way-btn-ghost" disabled={busy} onClick={() => setStep("form")}>
                 返回修改
               </button>
             </div>
@@ -222,7 +270,7 @@ function SignupSheet({
             onSubmit={(e) => {
               e.preventDefault();
               if (paid) setStep("pay");
-              else setStep("done");
+              else commitRegistration();
             }}
           >
             <p className="ev-sheet-sub">{normalize(title)}</p>
@@ -260,12 +308,13 @@ function SignupSheet({
               <span>想对组织者说的话</span>
               <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="选填，例如同行的伙伴、想交流的问题" />
             </label>
+            {errMsg ? <p style={{ color: "var(--w-red)", fontSize: 13 }}>{errMsg}</p> : null}
             <div className="ev-sheet-acts">
-              <button type="submit" className="way-btn way-btn-primary">
-                {paid ? `下一步 · 支付 ${price}` : "确认报名"}
+              <button type="submit" className="way-btn way-btn-primary" disabled={busy}>
+                {busy ? "提交中…" : paid ? `下一步 · 支付 ${price}` : "确认报名"}
               </button>
             </div>
-            <p className="ev-sheet-fine">报名信息只提供给本场组织者，用于签到与活动通知。</p>
+            <p className="ev-sheet-fine">报名信息实时写入平台数据库并仅对活动组织方可见，可随时在个人中心取消。</p>
           </form>
         )}
       </div>
@@ -353,15 +402,45 @@ export function EventDetail({
   config,
   onNavigate,
   allItems,
+  isLoggedIn = false,
+  onLogin,
 }: {
   config: V2PageConfig;
   onNavigate: Nav;
   allItems: V2CatalogItem[];
+  isLoggedIn?: boolean;
+  onLogin?: (hint?: string) => void;
 }) {
   const item = config.item;
   const [signupOpen, setSignupOpen] = React.useState(false);
   const [fav, setFav] = React.useState(() => readFav().includes(config.route));
+  const [myReg, setMyReg] = React.useState<CommunityEventRegistration | null>(null);
+  const [liveJoined, setLiveJoined] = React.useState<number>(0);
+  const [cancelling, setCancelling] = React.useState(false);
   const cmsOverride = useCmsByRoute(config.route, Boolean(item));
+
+  React.useEffect(() => {
+    let alive = true;
+    fetchPublicEventCounts().then((counts) => {
+      if (alive) setLiveJoined(counts[config.route] || 0);
+    });
+    if (isLoggedIn || getAuthToken()) {
+      fetchMyEventRegistrations(config.route)
+        .then((res) => {
+          if (!alive) return;
+          const active = (res.items || []).find((x) => x.status !== "cancelled") || null;
+          setMyReg(active);
+          if (typeof res.joined_count === "number") setLiveJoined(res.joined_count);
+        })
+        .catch(() => {});
+    } else {
+      setMyReg(null);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [config.route, isLoggedIn]);
+
   if (!item) return null;
 
   const customCover =
@@ -375,19 +454,56 @@ export function EventDetail({
   const listRoute = MODULE_MENU.community.find((m) => config.route.startsWith(m.route))?.route ?? "/community/events";
   const listLabel = MODULE_MENU.community.find((m) => config.route.startsWith(m.route))?.label ?? "活动";
   const related = allItems.filter((it) => it.id !== item.id && it.type === item.type).slice(0, 4);
-  const seats = kit.seats;
+  const seats = kit.seats ? { total: kit.seats.total, joined: kit.seats.joined + liveJoined } : null;
   const left = seats ? Math.max(seats.total - seats.joined, 0) : null;
 
-  const signupBtn = (extraClass?: string) => (
-    <button
-      type="button"
-      className={`way-btn way-btn-primary ${extraClass ?? ""}`}
-      disabled={closed}
-      onClick={() => setSignupOpen(true)}
-    >
-      {closed ? "报名已结束" : "我要报名"}
-    </button>
-  );
+  const openSignup = () => {
+    if (!isLoggedIn && !getAuthToken()) {
+      onLogin?.("登录后即可提交活动报名并领取电子凭证");
+      return;
+    }
+    setSignupOpen(true);
+  };
+
+  const handleCancelReg = async () => {
+    if (!myReg || cancelling) return;
+    setCancelling(true);
+    try {
+      await cancelEventRegistrationApi(myReg.id);
+      setMyReg(null);
+      setLiveJoined((n) => Math.max(0, n - 1));
+    } catch {
+      // ignore
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const signupBtn = (extraClass?: string) =>
+    myReg ? (
+      <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span className="way-tag" style={{ padding: "6px 10px" }}>
+          <Check size={13} /> 已报名 · 票号 {myReg.ticket_code}
+        </span>
+        <button
+          type="button"
+          className="way-btn way-btn-ghost"
+          disabled={cancelling}
+          onClick={handleCancelReg}
+        >
+          {cancelling ? "取消中…" : "取消报名"}
+        </button>
+      </div>
+    ) : (
+      <button
+        type="button"
+        className={`way-btn way-btn-primary ${extraClass ?? ""}`}
+        disabled={closed}
+        onClick={openSignup}
+      >
+        {closed ? "报名已结束" : "我要报名"}
+      </button>
+    );
 
   const factsRow = (
     <div className="ev-facts">
@@ -570,7 +686,17 @@ export function EventDetail({
         <Related items={related} onNavigate={onNavigate} title="你可能还想参加" />
       </div>
 
-      <SignupSheet open={signupOpen} onClose={() => setSignupOpen(false)} kit={kit} title={item.title} />
+      <SignupSheet
+        open={signupOpen}
+        onClose={() => setSignupOpen(false)}
+        kit={kit}
+        route={config.route}
+        title={item.title}
+        onRegistered={(reg, cnt) => {
+          setMyReg(reg);
+          setLiveJoined(cnt);
+        }}
+      />
 
       <div className="sticky-cta">
         <div className="sc-info">

@@ -35,7 +35,14 @@ import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
    - 不加「常见问题」「回放与试看」这类与本圈无关的模块。
    ============================================================ */
 
-import { getAuthToken, toggleBackendBookmark } from "./workbenchBridge";
+import {
+  fetchCircleStatusApi,
+  fetchPublicCircleCounts,
+  getAuthToken,
+  sendCircleDmApi,
+  toggleBackendBookmark,
+  type CommunityCircleDm,
+} from "./workbenchBridge";
 
 const FAV_KEY = "way-fav";
 function readFav(): string[] {
@@ -84,10 +91,14 @@ export function CircleDetail({
   config,
   onNavigate,
   allItems,
+  isLoggedIn = false,
+  onLogin,
 }: {
   config: V2PageConfig;
   onNavigate: Nav;
   allItems: V2CatalogItem[];
+  isLoggedIn?: boolean;
+  onLogin?: (hint?: string) => void;
 }) {
   const item = config.item;
   const slug = config.route.split("/").filter(Boolean).pop() ?? "";
@@ -96,14 +107,44 @@ export function CircleDetail({
   const [dmOpen, setDmOpen] = React.useState(false);
   const [draft, setDraft] = React.useState("");
   const [dmTick, setDmTick] = React.useState(0);
+  const [serverDms, setServerDms] = React.useState<CommunityCircleDm[] | null>(null);
+  const [serverDmRem, setServerDmRem] = React.useState<number | null>(null);
+  const [liveMembers, setLiveMembers] = React.useState<number>(0);
+  const [imChannelId, setImChannelId] = React.useState<string>("");
+  const [dmError, setDmError] = React.useState("");
+  const [dmSending, setDmSending] = React.useState(false);
   const cmsOverride = useCmsByRoute(config.route, Boolean(item));
+
+  React.useEffect(() => {
+    let alive = true;
+    fetchPublicCircleCounts().then((counts) => {
+      if (alive) setLiveMembers(counts[slug] || 0);
+    });
+    if (isLoggedIn || getAuthToken()) {
+      fetchCircleStatusApi(slug)
+        .then((res) => {
+          if (!alive) return;
+          setState(res.state);
+          setLiveMembers(res.member_count || 0);
+          setImChannelId(res.im_channel_id || "");
+          setServerDms(res.dms || []);
+          setServerDmRem(res.dm_remaining);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      alive = false;
+    };
+  }, [slug, isLoggedIn]);
+
   if (!item) return null;
 
   const cfg = circleJoinOf(slug);
   const body = bodyOf(item, "circle", config.route);
   const host = normalize(item.provider);
   const hostLabel = providerLabel(host, item);
-  const members = memberCountOf(item);
+  const baseMembers = memberCountOf(item);
+  const members = baseMembers !== null ? baseMembers + liveMembers : liveMembers || null;
   const essence = circleEssenceOf(config.route);
   const shown = state === "member" ? essence : essence.slice(0, ESSENCE_PREVIEW);
   const back = backTarget(slug);
@@ -111,21 +152,40 @@ export function CircleDetail({
     .filter((it) => it.id !== item.id && /圈子|主题圈|地域圈|学习圈|工具岛/.test(it.type))
     .slice(0, 3);
 
-  const remaining = dmRemaining(slug);
-  const dmList = dmMessages(slug);
+  const remaining = serverDms !== null ? (serverDmRem === null ? Infinity : serverDmRem) : dmRemaining(slug);
+  const dmList =
+    serverDms !== null
+      ? serverDms.map((m) => ({ id: m.id, text: m.content, at: Date.parse(m.created_at) || 0 }))
+      : dmMessages(slug);
   void dmTick;
 
   const openJoin = () => onNavigate(`/community/circles/${slug}/join`);
-  const imCircleHref = `/im/?source_type=circle&source_id=${encodeURIComponent(slug)}&title=${encodeURIComponent(cfg.imGroup)}`;
+  const imCircleHref = imChannelId
+    ? `/im/?channel=${encodeURIComponent(imChannelId)}`
+    : `/im/?source_type=circle&source_id=${encodeURIComponent(slug)}&title=${encodeURIComponent(cfg.imGroup)}`;
   const openGroup = () => {
     window.location.href = imCircleHref;
   };
 
-  const submitDm = () => {
-    const r = sendDm(slug, draft);
-    if (!r.ok) return;
-    setDraft("");
-    setDmTick((n) => n + 1);
+  const submitDm = async () => {
+    const text = draft.trim();
+    if (!text || dmSending) return;
+    if (!isLoggedIn && !getAuthToken()) {
+      onLogin?.("登录后即可向主理人发送站内私信");
+      return;
+    }
+    setDmSending(true);
+    setDmError("");
+    try {
+      const res = await sendCircleDmApi(slug, text);
+      setServerDms(res.items || []);
+      setServerDmRem(res.remaining);
+      setDraft("");
+    } catch (e: any) {
+      setDmError(e?.message || "发送失败，请重试");
+    } finally {
+      setDmSending(false);
+    }
   };
 
   return (
@@ -408,9 +468,10 @@ export function CircleDetail({
                       placeholder="说明来意，主理人回复会出现在消息里"
                     />
                   </label>
+                  {dmError ? <p style={{ color: "var(--w-red)", fontSize: 12.5 }}>{dmError}</p> : null}
                   <div className="ev-sheet-acts">
-                    <button type="button" className="way-btn way-btn-primary" onClick={submitDm}>
-                      发送
+                    <button type="button" className="way-btn way-btn-primary" disabled={dmSending} onClick={submitDm}>
+                      {dmSending ? "发送中…" : "发送"}
                     </button>
                   </div>
                   <p className="ev-sheet-fine">

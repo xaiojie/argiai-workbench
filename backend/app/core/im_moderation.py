@@ -8,8 +8,16 @@
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import re
+import time
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 
@@ -101,29 +109,120 @@ def assert_user_can_speak_im(ctn, principal: Principal, channel: dict[str, Any] 
             )
 
 
+def _call_aliyun_green(cfg: dict[str, Any], *, text: str, direction: str) -> tuple[bool, str]:
+    """阿里云内容安全增强版 TextModeration（ACS3-HMAC-SHA256 签名请求）。"""
+    ak = str(cfg.get("aliyun_access_key_id") or "").strip()
+    sk = str(cfg.get("aliyun_access_key_secret") or "").strip()
+    if not ak or not sk:
+        raise RuntimeError("阿里云绿网 AccessKey 未配置")
+    host = str(cfg.get("aliyun_endpoint") or "green-cip.cn-shanghai.aliyuncs.com").strip()
+    service = "chat_detection" if direction == "input" else "llm_response_moderation"
+    service_params = json.dumps({"content": text[:600]}, ensure_ascii=False)
+    query_items = sorted([("Service", service), ("ServiceParameters", service_params)])
+    canonical_query = "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in query_items)
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    nonce = uuid4().hex
+    payload_hash = hashlib.sha256(b"").hexdigest()
+    canonical_headers = (
+        f"host:{host}\n"
+        f"x-acs-action:TextModeration\n"
+        f"x-acs-content-sha256:{payload_hash}\n"
+        f"x-acs-date:{now_iso}\n"
+        f"x-acs-signature-nonce:{nonce}\n"
+        f"x-acs-version:2022-03-02\n"
+    )
+    signed_headers = "host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version"
+    canonical_req = f"POST\n/\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    str_to_sign = f"ACS3-HMAC-SHA256\n{hashlib.sha256(canonical_req.encode('utf-8')).hexdigest()}"
+    sig = hmac.new(sk.encode("utf-8"), str_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    headers = {
+        "Host": host,
+        "x-acs-action": "TextModeration",
+        "x-acs-version": "2022-03-02",
+        "x-acs-date": now_iso,
+        "x-acs-signature-nonce": nonce,
+        "x-acs-content-sha256": payload_hash,
+        "Authorization": f"ACS3-HMAC-SHA256 Credential={ak},SignedHeaders={signed_headers},Signature={sig}",
+    }
+    with httpx.Client(timeout=5.0) as hc:
+        r = hc.post(f"https://{host}/?{canonical_query}", headers=headers)
+        r.raise_for_status()
+        data = r.json() if r.content else {}
+    if int(data.get("Code") or 200) != 200:
+        raise RuntimeError(f"阿里云绿网返回错误：{data.get('Message') or data.get('Code')}")
+    d = data.get("Data") or {}
+    labels = str(d.get("labels") or "").strip()
+    if labels:
+        return False, f"阿里云内容安全拦截（{labels}）"
+    return True, ""
+
+
+def _call_tencent_tms(cfg: dict[str, Any], *, text: str) -> tuple[bool, str]:
+    """腾讯云天御文本内容安全 TMS（TC3-HMAC-SHA256 签名请求）。"""
+    sid = str(cfg.get("tencent_secret_id") or "").strip()
+    skey = str(cfg.get("tencent_secret_key") or "").strip()
+    if not sid or not skey:
+        raise RuntimeError("腾讯云天御 TMS SecretId/SecretKey 未配置")
+    region = str(cfg.get("tencent_region") or "ap-guangzhou").strip()
+    host = "tms.tencentcloudapi.com"
+    service = "tms"
+    ts = int(time.time())
+    date = datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d")
+    payload = json.dumps({"Content": base64.b64encode(text[:5000].encode("utf-8")).decode("ascii")}, separators=(",", ":"))
+    ct = "application/json; charset=utf-8"
+    canonical_headers = f"content-type:{ct}\nhost:{host}\nx-tc-action:textmoderation\n"
+    signed_headers = "content-type;host;x-tc-action"
+    hashed_payload = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    canonical_req = f"POST\n/\n\n{canonical_headers}\n{signed_headers}\n{hashed_payload}"
+    cred_scope = f"{date}/{service}/tc3_request"
+    str_to_sign = f"TC3-HMAC-SHA256\n{ts}\n{cred_scope}\n{hashlib.sha256(canonical_req.encode('utf-8')).hexdigest()}"
+    k_date = hmac.new(f"TC3{skey}".encode("utf-8"), date.encode("utf-8"), hashlib.sha256).digest()
+    k_service = hmac.new(k_date, service.encode("utf-8"), hashlib.sha256).digest()
+    k_signing = hmac.new(k_service, b"tc3_request", hashlib.sha256).digest()
+    sig = hmac.new(k_signing, str_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    headers = {
+        "Content-Type": ct,
+        "Host": host,
+        "X-TC-Action": "TextModeration",
+        "X-TC-Version": "2020-12-29",
+        "X-TC-Timestamp": str(ts),
+        "X-TC-Region": region,
+        "Authorization": f"TC3-HMAC-SHA256 Credential={sid}/{cred_scope}, SignedHeaders={signed_headers}, Signature={sig}",
+    }
+    with httpx.Client(timeout=5.0) as hc:
+        r = hc.post(f"https://{host}/", content=payload.encode("utf-8"), headers=headers)
+        r.raise_for_status()
+        data = r.json() if r.content else {}
+    resp = data.get("Response") or {}
+    if resp.get("Error"):
+        raise RuntimeError(f"腾讯云 TMS 错误：{resp['Error'].get('Message') or resp['Error'].get('Code')}")
+    suggestion = str(resp.get("Suggestion") or "Pass")
+    if suggestion == "Block":
+        return False, f"腾讯云天御拦截（{resp.get('Label') or 'Block'}）"
+    return True, ""
+
+
 def _call_external_provider(cfg: dict[str, Any], *, text: str, direction: str, tenant_id: str) -> tuple[bool, str]:
     """调用第三方内容审核通道（R-12），返回 (passed, reason)。未配置密钥或异常时由上层按 Fail-Closed 处理。"""
     prov = str(cfg.get("provider") or "local").strip().lower()
     if prov == "local":
         return True, ""
     if prov == "aliyun":
-        if not cfg.get("aliyun_access_key_id") or not cfg.get("aliyun_access_key_secret"):
-            raise RuntimeError("阿里云绿网 AccessKey 未配置")
-        # 密钥已配置时的预留检测占位（实际接入官方 SDK/签名端点）
-        return True, ""
+        return _call_aliyun_green(cfg, text=text, direction=direction)
     if prov == "tencent":
-        if not cfg.get("tencent_secret_id") or not cfg.get("tencent_secret_key"):
-            raise RuntimeError("腾讯云天御 TMS SecretId/SecretKey 未配置")
-        return True, ""
+        return _call_tencent_tms(cfg, text=text)
     if prov == "webhook":
         url = str(cfg.get("webhook_url") or "").strip()
         if not url:
             raise RuntimeError("自定义内容审核 Webhook URL 未配置")
+        body_bytes = json.dumps({"text": text, "direction": direction, "tenant_id": tenant_id}, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if cfg.get("webhook_secret"):
-            headers["X-Argi-Moderation-Secret"] = str(cfg["webhook_secret"])
+            sec = str(cfg["webhook_secret"])
+            headers["X-Argi-Moderation-Secret"] = sec
+            headers["X-Argi-Signature"] = hmac.new(sec.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
         with httpx.Client(timeout=5.0) as hc:
-            r = hc.post(url, json={"text": text, "direction": direction, "tenant_id": tenant_id}, headers=headers)
+            r = hc.post(url, content=body_bytes, headers=headers)
             r.raise_for_status()
             data = r.json() if r.content else {}
         if data.get("allowed") is False or data.get("action") == "block":

@@ -230,6 +230,48 @@ export const imApi = {
   }) => req<{ ok: boolean; deliverable: any }>('/api/im/pack-approval/decide', { method: 'POST', body: JSON.stringify(body) }),
   collaborateTeam: (body: { goal: string; channel_id?: string; lead_bot_id?: string; member_bot_ids?: string[] }) =>
     req<{ run: any }>('/api/teams/collaborate', { method: 'POST', body: JSON.stringify(body) }),
+
+  // IM P1/P2: Quotas, Reconcile, Bot Links & Relay Fuse, Seats, 1v1 WebRTC Calls
+  getMyQuotas: () => req<any>('/api/im/quotas/me'),
+  reconcileChannelTasks: (cid: string) =>
+    req<{ ok: boolean; checked: number; updated: number; unknown_count: number; items: any[] }>(
+      `/api/im/channels/${encodeURIComponent(cid)}/tasks/reconcile`,
+      { method: 'POST' },
+    ),
+  listBotLinks: () => req<{ items: any[]; total: number }>('/api/im/bot-links'),
+  createBotLink: (body: { bot_a_id: string; bot_b_id: string; max_relay_rounds?: number }) =>
+    req<{ item: any }>('/api/im/bot-links', { method: 'POST', body: JSON.stringify(body) }),
+  decideBotLink: (linkId: string, decision: 'approve' | 'revoke') =>
+    req<{ item: any }>(`/api/im/bot-links/${encodeURIComponent(linkId)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+  runBotRelay: (cid: string, body: { bot_a_id: string; bot_b_id: string; topic: string; requested_rounds?: number }) =>
+    req<{ ok: boolean; fused: boolean; executed_rounds: number; max_rounds: number; messages: any[] }>(
+      `/api/im/channels/${encodeURIComponent(cid)}/bot-relay`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  setMemberSeat: (cid: string, memberType: 'user' | 'bot', memberId: string, agentSeat: '' | 'host' | 'executor' | 'reviewer') =>
+    req<{ item: any }>(
+      `/api/im/channels/${encodeURIComponent(cid)}/members/${memberType}/${encodeURIComponent(memberId)}/seat`,
+      { method: 'PATCH', body: JSON.stringify({ agent_seat: agentSeat }) },
+    ),
+  getChannelP2Settings: (cid: string) =>
+    req<{ channel_id: string; auto_card_on_mention: boolean; relay_max_rounds: number }>(
+      `/api/im/channels/${encodeURIComponent(cid)}/p2-settings`,
+    ),
+  updateChannelP2Settings: (cid: string, body: { auto_card_on_mention?: boolean; relay_max_rounds?: number }) =>
+    req<{ channel_id: string; auto_card_on_mention: boolean; relay_max_rounds: number }>(
+      `/api/im/channels/${encodeURIComponent(cid)}/p2-settings`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  getCallConfig: () => req<{ provider_mode: string; ice_servers: RTCIceServer[] }>('/api/im/calls/config'),
+  startCall: (body: { channel_id: string; call_type: 'audio' | 'video'; offer_sdp: string }) =>
+    req<{ item: any; ice_servers: RTCIceServer[] }>('/api/im/calls/start', { method: 'POST', body: JSON.stringify(body) }),
+  pollIncomingCalls: () => req<{ items: any[]; total: number }>('/api/im/calls/incoming'),
+  getCallState: (callId: string) => req<{ item: any }>(`/api/im/calls/${encodeURIComponent(callId)}`),
+  signalCall: (callId: string, body: { action: 'answer' | 'ice' | 'reject' | 'end' | 'missed'; sdp?: string; ice_candidate?: any }) =>
+    req<{ item: any }>(`/api/im/calls/${encodeURIComponent(callId)}/signal`, { method: 'POST', body: JSON.stringify(body) }),
 };
 
 export interface ImStreamHandlers {

@@ -264,6 +264,34 @@ export const adminApi = {
       method: 'PATCH', body: JSON.stringify({ status, reply }),
     }),
 
+  // Community Ops (Events, Circles + Auto-IM, Submissions)
+  listCommunityCircles: (status = '') =>
+    req<{ items: any[]; total: number }>(`/api/admin/community-ops/circles${qs({ status: status || undefined })}`, { cache: 'no-store' }),
+  decideCommunityCircle: (id: string, decision: 'approve' | 'reject' | 'remove', review_note = '') =>
+    req<{ item: any }>(`/api/admin/community-ops/circles/${encodeURIComponent(id)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, review_note }),
+    }),
+  listCommunityEvents: (status = '') =>
+    req<{ items: any[]; total: number }>(`/api/admin/community-ops/events${qs({ status: status || undefined })}`, { cache: 'no-store' }),
+  updateCommunityEvent: (id: string, status: 'checked_in' | 'cancelled') =>
+    req<{ item: any }>(`/api/admin/community-ops/events/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  listCommunitySubmissions: (status = '') =>
+    req<{ items: any[]; total: number }>(`/api/admin/community-ops/submissions${qs({ status: status || undefined })}`, { cache: 'no-store' }),
+  decideCommunitySubmission: (id: string, decision: 'approve' | 'reject', publish_to_cms = false, review_note = '') =>
+    req<{ item: any; published_cms_id: string }>(`/api/admin/community-ops/submissions/${encodeURIComponent(id)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, publish_to_cms, review_note }),
+    }),
+  testImCompliance: (text: string, direction: 'input' | 'output' = 'input') =>
+    req<{ allowed: boolean; status: string; provider: string; matched_rule: string; reason: string; latency_ms: number }>(
+      '/api/im/admin/compliance/test',
+      { method: 'POST', body: JSON.stringify({ text, direction }) },
+    ),
+
   // Auth
   me: () => req<AuthMe>('/api/auth/me', {}, true),
   login: (account: string, password: string, remember = true) =>

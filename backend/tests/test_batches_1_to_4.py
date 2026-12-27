@@ -108,7 +108,7 @@ def test_batch1_pack_demo_and_im_demo_org_bidirectional_approval(client: TestCli
     r_after = client.get("/api/packs/demo/ai-hardware", headers=hdrs)
     updated = next(d for d in r_after.json()["demo"]["deliverables"] if d["id"] == dlv["id"])
     assert updated["status"] == "APPROVED"
-    assert ctn.store.schema_version() == "12"
+    assert int(ctn.store.schema_version()) >= 12
 
 
 def test_batch2_byok_zero_credit_decoupling_and_multimodal_strategies(client: TestClient, auth_headers: dict[str, str]):

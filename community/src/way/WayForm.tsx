@@ -1,7 +1,12 @@
 import React from "react";
 import { CheckCircle2, Info, Lock, Send } from "lucide-react";
 import { resolveV2Page, type V2PageConfig } from "../data/v2PageCatalog";
-import { submitSolution, type SolutionTicket } from "./workbenchBridge";
+import {
+  createCommunitySubmissionApi,
+  submitSolution,
+  type CommunitySubmissionItem,
+  type SolutionTicket,
+} from "./workbenchBridge";
 import { Crumb, type Nav } from "./WayBits";
 import { MODULE_LABEL, normalize } from "./wayLang";
 
@@ -43,7 +48,7 @@ export function WayForm({
     return pre;
   });
   const [agree, setAgree] = React.useState(false);
-  const [legacySent, setLegacySent] = React.useState(false);
+  const [submission, setSubmission] = React.useState<CommunitySubmissionItem>();
   const [ticket, setTicket] = React.useState<SolutionTicket>();
   const [busy, setBusy] = React.useState(false);
   const [failure, setFailure] = React.useState("");
@@ -59,19 +64,25 @@ export function WayForm({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!valid || busy) return;
-    if (!kind) {
-      setLegacySent(true);
-      return;
-    }
     if (!isLoggedIn) {
-      onLogin("登录后提交并追踪方案受理进度");
+      onLogin("登录后提交并追踪受理与审核进度");
       return;
     }
     setFailure("");
     setBusy(true);
     try {
-      const item = await submitSolution(kind, values, sourceItem?.route ?? "", agree);
-      setTicket(item);
+      if (kind) {
+        const item = await submitSolution(kind, values, sourceItem?.route ?? "", agree);
+        setTicket(item);
+      } else {
+        const res = await createCommunitySubmissionApi({
+          form_route: config.route,
+          title: values.title || values.topic || values.theme || values.project || normalize(config.title),
+          details: values,
+          consent: agree,
+        });
+        setSubmission(res.item);
+      }
       window.scrollTo({ top: 0 });
     } catch (err: any) {
       setFailure(err.message || "提交失败，请检查网络并重试");
@@ -81,7 +92,7 @@ export function WayForm({
     }
   }
 
-  if (legacySent || ticket)
+  if (submission || ticket)
     return (
       <div className="way-wrap">
         <div className="way-detail" style={{ maxWidth: 680 }}>
@@ -97,15 +108,15 @@ export function WayForm({
             <CheckCircle2 size={20} color="var(--w-txt-3)" style={{ margin: "0 auto 10px" }} />
             <h1 style={{ fontSize: 22, fontWeight: 900, margin: "0 0 8px" }}>提交成功</h1>
             <p style={{ color: "var(--w-txt)", fontSize: 14.5, margin: 0, overflowWrap: "anywhere" }}>
-              {ticket ? `受理单号 ${ticket.id}` : receiptOf(config.route)}
+              {ticket ? `受理单号 ${ticket.id}` : `提交单号 ${submission?.id} · ${receiptOf(config.route)}`}
             </p>
             <p style={{ color: "var(--w-txt-2)", fontSize: 14, margin: "10px 0 0" }}>
-              {ticket ? "可到个人中心的「方案受理」查看进度，处理完成前可撤回。" : "受理进度可以在个人中心查看，也可以随时撤回。"}
+              {ticket ? "可到个人中心的「方案受理」查看进度，处理完成前可撤回。" : "已入库等待审核，可在个人中心「收藏与报名」查看进度或撤回。"}
             </p>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 18 }}>
-            <button className="way-btn way-btn-ghost way-btn-lg" onClick={() => onNavigate(ticket ? "/profile/solutions" : "/profile/overview")}>
-              {ticket ? "查看受理进度" : "去个人中心"}
+            <button className="way-btn way-btn-ghost way-btn-lg" onClick={() => onNavigate(ticket ? "/profile/solutions" : "/profile/favorites")}>
+              {ticket ? "查看受理进度" : "查看我的提交"}
             </button>
             <button className="way-btn way-btn-purple way-btn-lg" onClick={() => onNavigate("/")}>
               返回首页

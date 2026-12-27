@@ -36,6 +36,7 @@ import {
   type TenantItem,
 } from './lib/adminApi';
 import { SolutionRequestsSection } from './components/SolutionRequestsSection';
+import { CommunityOpsSection } from './components/CommunityOpsSection';
 import { AdminLogin } from './components/AdminLogin';
 import { BrandMark } from './components/BrandMark';
 import { InfraIcon } from './components/EcosystemIcons';
@@ -72,6 +73,7 @@ type NavKey =
   | 'capabilities'
   | 'cms'
   | 'im_ops'
+  | 'community_ops'
   | 'solutions'
   | 'packs'
   | 'industry'
@@ -114,6 +116,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: '协作、行业与进化',
     items: [
       { id: 'im_ops', label: 'Argi IM 与风控治理', icon: MessagesSquare, perm: 'admin.access' },
+      { id: 'community_ops', label: '社区运营（活动/圈子/投稿）', icon: Users, perm: 'admin.access' },
       { id: 'solutions', label: '方案受理', icon: MessagesSquare, perm: 'admin.access' },
       { id: 'packs', label: '行业包与授权', icon: Package, perm: 'admin.access' },
       { id: 'industry', label: '知识库 / 邮件 / Odoo', icon: Briefcase, perm: 'admin.access' },
@@ -508,6 +511,9 @@ export const App: React.FC = () => {
             )}
             {activeNav === 'im_ops' && (
               <ImOpsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'community_ops' && (
+              <CommunityOpsSection scopeTenant={scopeTenant} onToast={showToast} />
             )}
             {activeNav === 'solutions' && me.is_super_admin && (
               <SolutionRequestsSection key={scopeTenant} />

@@ -377,7 +377,10 @@ export default function WayApp() {
   }
   const circleJoin = path.match(/^\/community\/circles\/([^/]+)\/join$/);
   if (circleJoin) {
-    return shell(<CircleJoinPage slug={circleJoin[1]} onNavigate={navigate} />, "community");
+    return shell(
+      <CircleJoinPage slug={circleJoin[1]} onNavigate={navigate} isLoggedIn={auth.authenticated} onLogin={openLogin} />,
+      "community",
+    );
   }
   if (path === "/community/events/studio") {
     return shell(<EventStudio onNavigate={navigate} />, "community");
@@ -396,7 +399,15 @@ export default function WayApp() {
   } else if (config.kind === "landing") {
     body = <WayLanding config={config} onNavigate={navigate} />;
   } else if (config.kind === "detail" && /^\/community\/circles\/[^/]+$/.test(path)) {
-    body = <CircleDetail config={config} onNavigate={navigate} allItems={mergedCommunity} />;
+    body = (
+      <CircleDetail
+        config={config}
+        onNavigate={navigate}
+        allItems={mergedCommunity}
+        isLoggedIn={auth.authenticated}
+        onLogin={openLogin}
+      />
+    );
   } else if (config.kind === "detail" && /^\/community\/co-creation\/.+/.test(path)) {
     body = <CoCreationDetail config={config} onNavigate={navigate} allItems={mergedCommunity} />;
   } else if (config.kind === "detail" && /^\/learning\/competitions\/[^/]+$/.test(path)) {

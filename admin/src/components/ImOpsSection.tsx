@@ -528,6 +528,28 @@ export const ImOpsSection: React.FC<{
                   </div>
                 </>
               )}
+              <div className="md:col-span-3 pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-muted">
+                  已支持本地词库、阿里云绿网 ACS3-HMAC-SHA256、腾讯云天御 TMS TC3-HMAC-SHA256 与 HMAC Webhook 实时核验。
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const r = await adminApi.testImCompliance('这是一条 Argi IM 内容安全通道连通性自检消息。', 'input');
+                      onToast(
+                        `审核测通 [${r.provider}]：${r.allowed ? '放行' : '拦截'}（${r.status}，${r.latency_ms}ms）${r.reason ? ' · ' + r.reason : ''}`,
+                        r.allowed,
+                      );
+                    } catch (e: any) {
+                      onToast(e?.message || '审核测通失败', false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-line bg-surface text-xs font-medium text-brand hover:border-brand cursor-pointer"
+                >
+                  测试当前审核通道
+                </button>
+              </div>
             </div>
           </Card>
 

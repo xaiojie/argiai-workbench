@@ -27,14 +27,23 @@ import { useUiLang, useUiTheme } from "./i18n";
 import { CommunityLangSwitcher } from "./LangSwitcher";
 import { PRESET_AVATARS, UserAvatar } from "./UserAvatar";
 import {
+  cancelEventRegistrationApi,
   changeBackendPassword,
+  fetchMyCirclesApi,
+  fetchMyEventRegistrations,
+  fetchMySubmissionsApi,
   fetchUnifiedProfile,
+  leaveCircleApi,
   removeBackendEnrollment,
   toggleBackendBookmark,
   updateUnifiedProfile,
   uploadBackendAvatar,
+  withdrawSubmissionApi,
   workbenchUrl,
   type AuthState,
+  type CommunityCircleMembership,
+  type CommunityEventRegistration,
+  type CommunitySubmissionItem,
   type UnifiedProfileData,
 } from "./workbenchBridge";
 
@@ -113,6 +122,9 @@ export function WayProfile({
   useUiLang();
 
   const [data, setData] = React.useState<UnifiedProfileData | null>(null);
+  const [eventRegs, setEventRegs] = React.useState<CommunityEventRegistration[]>([]);
+  const [myCircles, setMyCircles] = React.useState<CommunityCircleMembership[]>([]);
+  const [mySubs, setMySubs] = React.useState<CommunitySubmissionItem[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [notice, setNotice] = React.useState("");
 
@@ -139,8 +151,16 @@ export function WayProfile({
     }
     setLoading(true);
     try {
-      const res = await fetchUnifiedProfile();
+      const [res, evRes, cirRes, subRes] = await Promise.all([
+        fetchUnifiedProfile(),
+        fetchMyEventRegistrations().catch(() => ({ items: [], total: 0, joined_count: null })),
+        fetchMyCirclesApi().catch(() => ({ items: [], total: 0 })),
+        fetchMySubmissionsApi().catch(() => ({ items: [], total: 0 })),
+      ]);
       setData(res);
+      setEventRegs(evRes.items || []);
+      setMyCircles(cirRes.items || []);
+      setMySubs(subRes.items || []);
       setDisplayName(res.profile.display_name);
       setRoleTitle(res.profile.role_title);
       setBio(res.profile.bio);
@@ -557,35 +577,174 @@ export function WayProfile({
 
           <section className="argi-prof-card">
             <div className="argi-prof-card-head">
-              <h2><Calendar size={16} /> 活动报名与参与记录（{data.enrollments.length}）</h2>
+              <h2><Calendar size={16} /> 真实活动报名票据（{eventRegs.filter((x) => x.status !== "cancelled").length}）</h2>
             </div>
-            {data.enrollments.length === 0 ? (
+            {eventRegs.length === 0 && data.enrollments.length === 0 ? (
               <div className="argi-prof-empty">
                 暂无报名记录，去 <a href="/community/events" onClick={(e) => { e.preventDefault(); onNavigate("/community/events"); }} className="joyce-wb-link">社区活动</a> 查看近期活动。
               </div>
             ) : (
               <div className="argi-prof-list">
-                {data.enrollments.map((en) => (
-                  <div key={en.route} className="argi-prof-row">
+                {eventRegs.map((reg) => (
+                  <div key={reg.id} className="argi-prof-row">
                     <a
-                      href={en.route}
+                      href={reg.event_route}
                       className="title"
                       onClick={(e) => {
                         e.preventDefault();
-                        onNavigate(en.route);
+                        onNavigate(reg.event_route);
                       }}
                     >
-                      <span className="tag">{en.state}</span>
-                      {en.title}
+                      <span className="tag">
+                        {reg.status === "checked_in" ? "已签到" : reg.status === "cancelled" ? "已取消" : `票号 ${reg.ticket_code}`}
+                      </span>
+                      {reg.event_title}
                     </a>
-                    <button
-                      type="button"
-                      className="argi-row-del"
-                      title="移除记录"
-                      onClick={() => handleCancelEnrollment(en.route, en.title)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    {reg.status === "registered" ? (
+                      <button
+                        type="button"
+                        className="argi-row-del"
+                        title="取消报名"
+                        onClick={async () => {
+                          await cancelEventRegistrationApi(reg.id);
+                          await load();
+                          setNotice(`已取消活动报名「${reg.event_title}」`);
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+                {data.enrollments
+                  .filter((en) => !eventRegs.some((r) => r.event_route === en.route))
+                  .map((en) => (
+                    <div key={en.route} className="argi-prof-row">
+                      <a
+                        href={en.route}
+                        className="title"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onNavigate(en.route);
+                        }}
+                      >
+                        <span className="tag">{en.state}</span>
+                        {en.title}
+                      </a>
+                      <button
+                        type="button"
+                        className="argi-row-del"
+                        title="移除记录"
+                        onClick={() => handleCancelEnrollment(en.route, en.title)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
+
+          <section className="argi-prof-card">
+            <div className="argi-prof-card-head">
+              <h2><MessageSquare size={16} /> 我的圈子与 IM 群（{myCircles.filter((c) => c.status !== "left").length}）</h2>
+            </div>
+            {myCircles.filter((c) => c.status !== "left").length === 0 ? (
+              <div className="argi-prof-empty">
+                暂未加入圈子，去 <a href="/community/circles" onClick={(e) => { e.preventDefault(); onNavigate("/community/circles"); }} className="joyce-wb-link">发现圈子</a> 加入后将自动进入对应 Argi IM 群。
+              </div>
+            ) : (
+              <div className="argi-prof-list">
+                {myCircles
+                  .filter((c) => c.status !== "left")
+                  .map((c) => (
+                    <div key={c.id} className="argi-prof-row">
+                      <a
+                        href={`/community/circles/${c.circle_slug}`}
+                        className="title"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onNavigate(`/community/circles/${c.circle_slug}`);
+                        }}
+                      >
+                        <span className="tag">
+                          {c.status === "member" ? "已加入" : c.status === "pending" ? "待审核" : "未通过"}
+                        </span>
+                        {c.circle_title || c.circle_slug}
+                      </a>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                        {c.status === "member" ? (
+                          <a
+                            href={c.im_channel_id ? `/im/?channel=${encodeURIComponent(c.im_channel_id)}` : `/im/?source_type=circle&source_id=${encodeURIComponent(c.circle_slug)}`}
+                            className="joyce-wb-link"
+                          >
+                            进 IM 群 <ArrowUpRight size={12} />
+                          </a>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="argi-row-del"
+                          title={c.status === "pending" ? "撤回申请" : "退出圈子"}
+                          onClick={async () => {
+                            await leaveCircleApi(c.circle_slug);
+                            await load();
+                            setNotice(`已退出/撤回圈子「${c.circle_title || c.circle_slug}」`);
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
+
+          <section className="argi-prof-card">
+            <div className="argi-prof-card-head">
+              <h2><CheckSquare size={16} /> 我的社区投稿与申请（{mySubs.length}）</h2>
+            </div>
+            {mySubs.length === 0 ? (
+              <div className="argi-prof-empty">暂无投稿或申请记录。</div>
+            ) : (
+              <div className="argi-prof-list">
+                {mySubs.map((s) => (
+                  <div key={s.id} className="argi-prof-row">
+                    <span className="title">
+                      <span className="tag">
+                        {s.status === "approved" ? "已通过" : s.status === "rejected" ? "未通过" : s.status === "withdrawn" ? "已撤回" : "审核中"}
+                      </span>
+                      {s.title}
+                      {s.published_cms_id ? (
+                        <a
+                          href={`/article/${s.published_cms_id}`}
+                          className="joyce-wb-link"
+                          style={{ marginLeft: 8 }}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            onNavigate(`/article/${s.published_cms_id}`);
+                          }}
+                        >
+                          查看已发布文章
+                        </a>
+                      ) : null}
+                    </span>
+                    {s.status === "pending" ? (
+                      <button
+                        type="button"
+                        className="argi-row-del"
+                        title="撤回申请"
+                        onClick={async () => {
+                          await withdrawSubmissionApi(s.id);
+                          await load();
+                          setNotice(`已撤回提交「${s.title}」并清除个人联系信息`);
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    ) : (
+                      <span className="meta">{s.review_note || formatShortTime(s.updated_at)}</span>
+                    )}
                   </div>
                 ))}
               </div>

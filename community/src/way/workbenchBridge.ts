@@ -794,3 +794,179 @@ export async function withdrawSolution(id: string) {
   if (item?.id !== id || item.status !== "withdrawn") throw new Error("无法确认撤回结果，请刷新核对");
   return item;
 }
+
+/* ==================== 社区真实业务闭环（活动报名 / 圈子审核与入群 / 主理人私信 / 社区投稿） ==================== */
+
+export type CommunityEventRegistration = {
+  id: string;
+  event_route: string;
+  event_title: string;
+  event_when: string;
+  event_where: string;
+  fee_kind: "free" | "paid";
+  price_text: string;
+  amount_fen: number;
+  pay_channel: string;
+  payment_status: string;
+  ticket_code: string;
+  attendee_name: string;
+  attendee_phone?: string;
+  attendee_phone_masked?: string;
+  note: string;
+  status: "registered" | "checked_in" | "cancelled";
+  checked_in_at?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CommunityCircleMembership = {
+  id: string;
+  circle_slug: string;
+  circle_title: string;
+  im_group_title: string;
+  review_mode: "open" | "review";
+  status: "pending" | "member" | "rejected" | "left";
+  role: string;
+  apply_note: string;
+  im_channel_id: string;
+  reviewed_by: string;
+  review_note: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CommunityCircleDm = {
+  id: string;
+  circle_slug: string;
+  sender_role: string;
+  content: string;
+  created_at: string;
+};
+
+export type CommunitySubmissionItem = {
+  id: string;
+  form_route: string;
+  category: string;
+  title: string;
+  details: Record<string, string>;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  published_cms_id: string;
+  review_note: string;
+  reviewed_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function fetchPublicEventCounts(): Promise<Record<string, number>> {
+  try {
+    const r = await fetch("/api/community/events/counts");
+    if (!r.ok) return {};
+    const d = await r.json();
+    return d?.counts || {};
+  } catch {
+    return {};
+  }
+}
+
+export async function registerEventApi(payload: {
+  event_route: string;
+  event_title: string;
+  event_when: string;
+  event_where: string;
+  fee_kind: "free" | "paid";
+  price_text: string;
+  pay_channel: "free" | "wechat" | "alipay" | "mock";
+  attendee_name: string;
+  attendee_phone: string;
+  note?: string;
+}): Promise<{ item: CommunityEventRegistration; joined_count: number }> {
+  return apiJson<{ item: CommunityEventRegistration; joined_count: number }>("/api/community/events/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMyEventRegistrations(eventRoute = ""): Promise<{
+  items: CommunityEventRegistration[];
+  total: number;
+  joined_count: number | null;
+}> {
+  const q = eventRoute ? `?event_route=${encodeURIComponent(eventRoute)}` : "";
+  return apiJson(`/api/community/events/registrations${q}`, { cache: "no-store" });
+}
+
+export async function cancelEventRegistrationApi(regId: string): Promise<{ item: CommunityEventRegistration }> {
+  return apiJson(`/api/community/events/registrations/${encodeURIComponent(regId)}/cancel`, { method: "POST" });
+}
+
+export async function fetchPublicCircleCounts(): Promise<Record<string, number>> {
+  try {
+    const r = await fetch("/api/community/circles/counts");
+    if (!r.ok) return {};
+    const d = await r.json();
+    return d?.counts || {};
+  } catch {
+    return {};
+  }
+}
+
+export async function fetchMyCirclesApi(): Promise<{ items: CommunityCircleMembership[]; total: number }> {
+  return apiJson("/api/community/circles/my", { cache: "no-store" });
+}
+
+export async function fetchCircleStatusApi(slug: string): Promise<{
+  slug: string;
+  state: "none" | "pending" | "member";
+  membership: CommunityCircleMembership | null;
+  member_count: number;
+  im_channel_id: string;
+  dms: CommunityCircleDm[];
+  dm_free_limit: number;
+  dm_remaining: number | null;
+}> {
+  return apiJson(`/api/community/circles/${encodeURIComponent(slug)}/status`, { cache: "no-store" });
+}
+
+export async function joinCircleApi(
+  slug: string,
+  payload: { circle_title: string; im_group_title: string; review_mode: "open" | "review"; apply_note?: string },
+): Promise<{ state: "none" | "pending" | "member"; membership: CommunityCircleMembership; im_channel_id: string; member_count: number }> {
+  return apiJson(`/api/community/circles/${encodeURIComponent(slug)}/join`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function leaveCircleApi(slug: string): Promise<{ state: "none"; membership: CommunityCircleMembership }> {
+  return apiJson(`/api/community/circles/${encodeURIComponent(slug)}/leave`, { method: "POST" });
+}
+
+export async function sendCircleDmApi(
+  slug: string,
+  content: string,
+): Promise<{ item: CommunityCircleDm; items: CommunityCircleDm[]; remaining: number | null }> {
+  return apiJson(`/api/community/circles/${encodeURIComponent(slug)}/dms`, {
+    method: "POST",
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function createCommunitySubmissionApi(payload: {
+  form_route: string;
+  title?: string;
+  details: Record<string, string>;
+  consent: boolean;
+}): Promise<{ item: CommunitySubmissionItem }> {
+  return apiJson("/api/community/submissions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMySubmissionsApi(): Promise<{ items: CommunitySubmissionItem[]; total: number }> {
+  return apiJson("/api/community/submissions", { cache: "no-store" });
+}
+
+export async function withdrawSubmissionApi(subId: string): Promise<{ item: CommunitySubmissionItem }> {
+  return apiJson(`/api/community/submissions/${encodeURIComponent(subId)}/withdraw`, { method: "POST" });
+}

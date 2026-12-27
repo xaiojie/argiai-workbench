@@ -2,25 +2,59 @@ import React from "react";
 import { ArrowLeft, ArrowUpRight, CheckCircle2, MessageSquare, Users } from "lucide-react";
 import { resolveV2Page } from "../data/v2PageCatalog";
 import { circleJoinOf } from "../data/circleJoin";
-import { circleStateOf, joinCircle, type CircleState } from "../data/circleStore";
+import { circleStateOf, joinCircle, leaveCircle, type CircleState } from "../data/circleStore";
 import { Crumb, type Nav } from "./WayBits";
 import { normalize } from "./wayLang";
 import { providerLabel } from "../data/dataNature";
+import {
+  fetchCircleStatusApi,
+  getAuthToken,
+  joinCircleApi,
+  leaveCircleApi,
+} from "./workbenchBridge";
 
 /* ============================================================
-   圈子加入页（v8.30）
+   圈子加入页（全栈真实持久化版）
    - 独立地址：/community/circles/{slug}/join
-   - 费用与条件按该圈子配置展示，不能「任选免费加入」
-   - 开放加入：提交即加入，并自动进入 Argi IM 圈子群
-   - 需审核：提交后待主理人处理，通过后再进群
+   - 开放加入：入库生效并自动拉入 Argi IM 圈子主群
+   - 需审核：提交后进入后台运营审核队列，通过后自动拉入 Argi IM 主群并发送通知
    ============================================================ */
 
-export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate: Nav }) {
+export function CircleJoinPage({
+  slug,
+  onNavigate,
+  isLoggedIn = false,
+  onLogin,
+}: {
+  slug: string;
+  onNavigate: Nav;
+  isLoggedIn?: boolean;
+  onLogin?: (hint?: string) => void;
+}) {
   const cfgPage = resolveV2Page(`/community/circles/${slug}`);
   const item = cfgPage?.item;
   const cfg = circleJoinOf(slug);
   const [state, setState] = React.useState<CircleState>(() => circleStateOf(slug));
+  const [imChannelId, setImChannelId] = React.useState("");
+  const [applyNote, setApplyNote] = React.useState("");
   const [agree, setAgree] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [errMsg, setErrMsg] = React.useState("");
+
+  React.useEffect(() => {
+    if (!isLoggedIn && !getAuthToken()) return;
+    let alive = true;
+    fetchCircleStatusApi(slug)
+      .then((res) => {
+        if (!alive) return;
+        setState(res.state);
+        setImChannelId(res.im_channel_id || "");
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [slug, isLoggedIn]);
 
   if (!item) {
     return (
@@ -37,7 +71,50 @@ export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate:
     );
   }
 
-  const submit = () => setState(joinCircle(slug, cfg.reviewMode));
+  const submit = async () => {
+    if (!isLoggedIn && !getAuthToken()) {
+      onLogin?.("登录后即可提交圈子加入申请，审核通过后将自动加入 Argi IM 圈子群");
+      return;
+    }
+    setBusy(true);
+    setErrMsg("");
+    try {
+      const res = await joinCircleApi(slug, {
+        circle_title: normalize(item.title),
+        im_group_title: cfg.imGroup,
+        review_mode: cfg.reviewMode,
+        apply_note: applyNote.trim(),
+      });
+      setState(res.state);
+      setImChannelId(res.im_channel_id || "");
+      // 同步更新本地缓存以兼容列表徽标读取
+      if (res.state === "member") joinCircle(slug, "open");
+      else if (res.state === "pending") joinCircle(slug, "review");
+    } catch (e: any) {
+      setErrMsg(e?.message || "提交加入失败，请稍后重试");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLeave = async () => {
+    setBusy(true);
+    setErrMsg("");
+    try {
+      await leaveCircleApi(slug);
+      leaveCircle(slug);
+      setState("none");
+      setImChannelId("");
+    } catch (e: any) {
+      setErrMsg(e?.message || "退出失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const imHref = imChannelId
+    ? `/im/?channel=${encodeURIComponent(imChannelId)}`
+    : `/im/?source_type=circle&source_id=${encodeURIComponent(slug)}&title=${encodeURIComponent(cfg.imGroup)}`;
 
   return (
     <div className="way-wrap">
@@ -71,7 +148,7 @@ export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate:
             </div>
             <div>
               <dt>审核</dt>
-              <dd>{cfg.reviewMode === "review" ? "提交后由主理人审核，结果在消息里通知" : "开放加入，提交即加入"}</dd>
+              <dd>{cfg.reviewMode === "review" ? "提交后进入后台运营审核，通过后在消息通知并自动入群" : "开放加入，提交即成为成员并自动进入 Argi IM 圈子群"}</dd>
             </div>
             <div>
               <dt>加入后</dt>
@@ -91,16 +168,18 @@ export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate:
           </dl>
         </div>
 
+        {errMsg ? <p style={{ color: "var(--w-red)", fontSize: 13 }}>{errMsg}</p> : null}
+
         {state === "member" ? (
           <div className="cir-sec">
             <h2>已加入</h2>
             <p className="cir-joined">
-              <CheckCircle2 size={15} /> 你已是「{normalize(item.title)}」成员
+              <CheckCircle2 size={15} /> 你已是「{normalize(item.title)}」正式成员（已同步入 Argi IM 圈子群）
             </p>
             <div className="cir-group" style={{ marginTop: 12 }}>
               <a
                 className="cir-group-row"
-                href={`/im/?source_type=circle&source_id=${encodeURIComponent(slug)}&title=${encodeURIComponent(cfg.imGroup)}`}
+                href={imHref}
                 style={{ textDecoration: "none", color: "inherit" }}
               >
                 <span className="cir-group-ico">
@@ -117,6 +196,9 @@ export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate:
               <button type="button" className="way-btn way-btn-ghost" onClick={() => onNavigate(item.route)}>
                 回圈子看精华
               </button>
+              <button type="button" className="way-btn way-btn-ghost" disabled={busy} onClick={handleLeave}>
+                {busy ? "退出中…" : "退出圈子"}
+              </button>
               <button type="button" className="way-btn way-btn-primary" onClick={() => onNavigate("/community/circles")}>
                 看其他圈子
               </button>
@@ -126,11 +208,14 @@ export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate:
           <div className="cir-sec">
             <h2>申请已提交</h2>
             <p className="cir-joined pending">
-              <Users size={15} /> 主理人审核后会通知你，通过后自动进入圈子群「{cfg.imGroup}」
+              <Users size={15} /> 你的申请已入库，主理人/运营审核通过后将自动拉你进入 Argi IM 圈子群「{cfg.imGroup}」并发送站内通知
             </p>
             <div className="cir-join-cta">
               <button type="button" className="way-btn way-btn-ghost" onClick={() => onNavigate(item.route)}>
                 回圈子
+              </button>
+              <button type="button" className="way-btn way-btn-ghost" disabled={busy} onClick={handleLeave}>
+                {busy ? "撤回中…" : "撤回申请"}
               </button>
               <button type="button" className="way-btn way-btn-ghost" onClick={() => onNavigate("/community/circles")}>
                 看其他圈子
@@ -139,14 +224,25 @@ export function CircleJoinPage({ slug, onNavigate }: { slug: string; onNavigate:
           </div>
         ) : (
           <div className="cir-sec">
+            {cfg.reviewMode === "review" ? (
+              <label className="ev-field" style={{ marginBottom: 12 }}>
+                <span>自我介绍 / 申请理由（选填）</span>
+                <textarea
+                  rows={3}
+                  value={applyNote}
+                  onChange={(e) => setApplyNote(e.target.value)}
+                  placeholder="简单介绍一下你当前关注的方向或想在圈子里交流的问题"
+                />
+              </label>
+            ) : null}
             <label className="way-check" style={{ marginTop: 4 }}>
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
               <span>我已读过圈子说明与退出规则</span>
             </label>
             <div className="cir-join-cta">
-              <button type="button" className="way-btn way-btn-primary" disabled={!agree} onClick={submit}>
+              <button type="button" className="way-btn way-btn-primary" disabled={!agree || busy} onClick={submit}>
                 <Users size={15} />
-                {cfg.reviewMode === "review" ? "提交申请" : "加入圈子"}
+                {busy ? "正在提交…" : cfg.reviewMode === "review" ? "提交入圈申请" : "加入圈子并进 IM 群"}
               </button>
               <span className="cir-join-fine">主理人 {providerLabel(normalize(item.provider), item)}</span>
             </div>

@@ -95,6 +95,7 @@ class CreateChannelTaskBody(BaseModel):
     description: str = ""
     assignee_bot_handle: str = "argi"
     run_immediately: bool = False
+    action_key: str = Field(default="", max_length=128)
 
 
 class EnsureCommunityGroupBody(BaseModel):
@@ -826,6 +827,19 @@ def create_channel_task_api(
     _assert_channel_access(ctn, principal, ch)
     assert_user_can_speak_im(ctn, principal, ch)
 
+    # P1-3 幂等去重：相同 action_key 重试直接返回已有任务卡
+    act_key = (body.action_key or "").strip()
+    if act_key:
+        for existing_card in ctn.store.list_channel_task_cards(cid, limit=100):
+            if (existing_card.get("meta") or {}).get("action_key") == act_key:
+                ex_task = ctn.store.get_task(existing_card.get("task_id") or "", tenant_id=ch["tenant_id"])
+                return {
+                    "task": ex_task,
+                    "run_id": existing_card.get("run_id") or "",
+                    "card_message": enrich_task_card_message(ctn, existing_card),
+                    "deduplicated": True,
+                }
+
     assignee = (body.assignee_bot_handle or "argi").strip().lstrip("@")
     desc = body.description.strip() or f"来源会话：{ch['name']}\n承接数字员工：@{assignee}\n\n{body.title.strip()}"
     runner = ctn.default_runner(tenant_id=ch["tenant_id"])
@@ -864,7 +878,14 @@ def create_channel_task_api(
         task_id=task["id"],
         run_id=run_id,
         msg_type="task_card",
-        meta={"card_version": 1, "stage": stage, "task_title": task["title"], "assignee_bot": assignee, "initiator": principal.display_name or principal.username},
+        meta={
+            "card_version": 1,
+            "stage": stage,
+            "task_title": task["title"],
+            "assignee_bot": assignee,
+            "initiator": principal.display_name or principal.username,
+            **({"action_key": act_key} if act_key else {}),
+        },
     )
     if run_id:
         watch_channel_task_delivery(

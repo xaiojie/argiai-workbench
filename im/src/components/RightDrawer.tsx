@@ -9,7 +9,9 @@ import {
   Pin,
   Play,
   Plus,
+  RefreshCw,
   Settings2,
+  ShieldAlert,
   Trash2,
   Users,
   X,
@@ -48,18 +50,25 @@ export const RightDrawer: React.FC<{
   const [extHow, setExtHow] = useState('');
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [creatingTask, setCreatingTask] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+  const [autoCardOnMention, setAutoCardOnMention] = useState(false);
+  const [relayMaxRounds, setRelayMaxRounds] = useState(3);
+  const [savingP2, setSavingP2] = useState(false);
 
   const load = async () => {
     if (!channel?.id) return;
     try {
-      const [tRes, mRes, fRes] = await Promise.all([
+      const [tRes, mRes, fRes, p2Res] = await Promise.all([
         imApi.listChannelTasks(channel.id),
         imApi.listMembers(channel.id),
         imApi.listChannelFiles(channel.id),
+        imApi.getChannelP2Settings(channel.id).catch(() => ({ auto_card_on_mention: false, relay_max_rounds: 3 })),
       ]);
       setTasks(tRes.items || []);
       setMembers(mRes.items || []);
       setFiles(fRes.items || []);
+      setAutoCardOnMention(Boolean(p2Res.auto_card_on_mention));
+      setRelayMaxRounds(typeof p2Res.relay_max_rounds === 'number' ? p2Res.relay_max_rounds : 3);
       setAnnouncement(channel.announcement || '');
       setExtChannel(channel.external_notice?.channel || '微信');
       setExtName(channel.external_notice?.name || '');
@@ -114,11 +123,43 @@ export const RightDrawer: React.FC<{
   };
 
   const stageGroups = [
+    { key: 'unknown', title: '待人工核对', color: 'text-red-500' },
     { key: 'waiting_approval', title: '待你确认', color: 'text-amber-600' },
     { key: 'running', title: '执行中', color: 'text-brand' },
     { key: 'assigned', title: '已交办', color: 'text-ink' },
     { key: 'delivered', title: '已交付', color: 'text-emerald-600' },
   ];
+
+  const handleReconcile = async () => {
+    setReconciling(true);
+    try {
+      const res = await imApi.reconcileChannelTasks(channel.id);
+      await load();
+      await onChannelUpdated();
+      onToast(`回执对账完成：核查 ${res.checked} 项，更新 ${res.updated} 项${res.unknown_count ? `，${res.unknown_count} 项待人工核对` : ''}`);
+    } catch (err: any) {
+      onToast(err?.message || '对账失败', false);
+    } finally {
+      setReconciling(false);
+    }
+  };
+
+  const handleSaveP2 = async (nextAutoCard: boolean, nextRounds: number) => {
+    setSavingP2(true);
+    try {
+      const res = await imApi.updateChannelP2Settings(channel.id, {
+        auto_card_on_mention: nextAutoCard,
+        relay_max_rounds: nextRounds,
+      });
+      setAutoCardOnMention(res.auto_card_on_mention);
+      setRelayMaxRounds(res.relay_max_rounds);
+      onToast('群协作与防死循环熔断策略已保存');
+    } catch (err: any) {
+      onToast(err?.message || '保存失败', false);
+    } finally {
+      setSavingP2(false);
+    }
+  };
 
   return (
     <>
@@ -167,6 +208,15 @@ export const RightDrawer: React.FC<{
                 title="交办工作"
               >
                 <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={reconciling}
+                onClick={handleReconcile}
+                className="px-2 py-1.5 rounded-xl bg-surface border border-line text-muted hover:text-brand hover:border-brand text-xs cursor-pointer disabled:opacity-40"
+                title="任务回执幂等对账（RECONCILE）"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${reconciling ? 'animate-spin' : ''}`} />
               </button>
             </form>
 
@@ -306,6 +356,40 @@ export const RightDrawer: React.FC<{
               </form>
             )}
 
+            {/* P2 Group Collaboration & Anti-Loop Fuse */}
+            {channel.kind === 'group' && (
+              <div className="p-3 rounded-2xl bg-surface border border-line space-y-2.5 text-xs">
+                <div className="font-bold text-ink flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5 text-brand" /> 微群协作与防循环熔断（P2）
+                </div>
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-muted">可选 `@` 自动成卡（默认关）</span>
+                  <input
+                    type="checkbox"
+                    disabled={!isMgr || savingP2}
+                    checked={autoCardOnMention}
+                    onChange={(e) => handleSaveP2(e.target.checked, relayMaxRounds)}
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted">数字员工连续接力上限</span>
+                  <select
+                    disabled={!isMgr || savingP2}
+                    value={relayMaxRounds}
+                    onChange={(e) => handleSaveP2(autoCardOnMention, Number(e.target.value))}
+                    className="px-2 py-1 rounded-lg bg-panel border border-line text-ink"
+                  >
+                    {[0, 1, 2, 3, 4, 5].map((n) => (
+                      <option key={n} value={n}>{n} 轮{n === 3 ? '（默认）' : n === 0 ? '（禁用）' : ''}</option>
+                    ))}
+                  </select>
+                </div>
+                <p className="text-[10px] text-muted">
+                  超过上限自动触发熔断并要求真人介入确认；建议微群保持 2–9 位真人 + 1–3 位数字员工。
+                </p>
+              </div>
+            )}
+
             {/* Members */}
             <div className="space-y-2">
               <div className="text-xs font-bold text-ink flex items-center gap-1.5">
@@ -324,24 +408,45 @@ export const RightDrawer: React.FC<{
                         <div className="font-medium text-ink truncate">{m.name}</div>
                         <div className="text-[10px] text-muted truncate">
                           {m.member_type === 'bot' ? '数字员工' : m.role === 'owner' ? '群主' : '成员'}
+                          {m.agent_seat ? ` · ${({ host: '主持位', executor: '执行位', reviewer: '复核位' } as Record<string, string>)[m.agent_seat] || m.agent_seat}` : ''}
                         </div>
                       </div>
                     </div>
-                    {isMgr && channel.kind === 'group' && m.member_id !== me.user_id && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await imApi.removeMember(channel.id, m.member_type, m.member_id);
-                          await load();
-                          await onChannelUpdated();
-                          onToast(`已移除 ${m.name}`);
-                        }}
-                        className="p-1 rounded text-muted hover:text-red-500 cursor-pointer"
-                        title="移出群聊"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isMgr && channel.kind === 'group' && (
+                        <select
+                          value={m.agent_seat || ''}
+                          onChange={async (e) => {
+                            const val = e.target.value as '' | 'host' | 'executor' | 'reviewer';
+                            await imApi.setMemberSeat(channel.id, m.member_type, m.member_id, val);
+                            await load();
+                            onToast(`已更新 ${m.name} 的群角色位`);
+                          }}
+                          className="px-1.5 py-0.5 rounded-lg bg-panel border border-line text-[10px] text-ink"
+                          title="分配群角色位（主持/执行/复核）"
+                        >
+                          <option value="">无角色位</option>
+                          <option value="host">主持</option>
+                          <option value="executor">执行</option>
+                          <option value="reviewer">复核</option>
+                        </select>
+                      )}
+                      {isMgr && channel.kind === 'group' && m.member_id !== me.user_id && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await imApi.removeMember(channel.id, m.member_type, m.member_id);
+                            await load();
+                            await onChannelUpdated();
+                            onToast(`已移除 ${m.name}`);
+                          }}
+                          className="p-1 rounded text-muted hover:text-red-500 cursor-pointer"
+                          title="移出群聊"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

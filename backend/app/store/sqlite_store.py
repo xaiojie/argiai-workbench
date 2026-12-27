@@ -31,10 +31,12 @@ from app.store.im_v8_ext import ImV8StoreMixin, make_argi_id_candidate
 from app.store.pack_ext import PACK_TABLES, PackStoreMixin
 from app.store.pack_tasks import PackTaskMixin
 from app.store.platform_ext import PlatformStoreMixin
+from app.store.community_ops import COMMUNITY_OPS_TABLES, init_community_ops_schema
+from app.store.im_p1p2_ext import IM_P1P2_TABLES, init_im_p1p2_schema
 from app.store.solution_requests import init_solution_requests
 from app.store.v12_ext import V12_TABLES, V12StoreMixin
 
-SCHEMA_VERSION = "12"
+SCHEMA_VERSION = "13"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -1693,6 +1695,8 @@ ALL_TABLES: tuple[str, ...] = (
     "pack_knowledge",
     *V12_TABLES,
     "solution_requests",
+    *COMMUNITY_OPS_TABLES,
+    *IM_P1P2_TABLES,
     "schema_meta",
 )
 
@@ -1960,6 +1964,8 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
             self._init_pack_task_schema(conn)
             self._init_v12_schema(conn)
             init_solution_requests(self, conn)
+            init_community_ops_schema(self, conn)
+            init_im_p1p2_schema(self, conn)
             self._upsert(conn, "schema_meta", ["key", "value", "updated_at"], ("schema_version", SCHEMA_VERSION, utcnow()), ["key"])
 
     def _seed_defaults(self) -> None:

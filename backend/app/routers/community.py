@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from app.core.container import Container
 from app.core.errors import err
 from app.core.i18n import extract_request_lang, normalize_lang, translate_texts_with_cache
+from app.routers.community_ops import router as community_ops_router
 from app.routers.deps import get_container
 from app.routers.solution_requests import router as solution_router
 
@@ -191,3 +192,4 @@ def serve_cms_media(filename: str, ctn: Container = Depends(get_container)):
 router = APIRouter()
 router.include_router(catalog_router)
 router.include_router(solution_router)
+router.include_router(community_ops_router)
