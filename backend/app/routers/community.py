@@ -11,14 +11,15 @@ from app.core.container import Container
 from app.core.errors import err
 from app.core.i18n import extract_request_lang, normalize_lang, translate_texts_with_cache
 from app.routers.deps import get_container
+from app.routers.solution_requests import router as solution_router
 
-router = APIRouter(prefix="/api/community", tags=["阿吉社区动态内容"])
+catalog_router = APIRouter(prefix="/api/community", tags=["阿吉社区动态内容"])
 media_router = APIRouter(prefix="/api/cms-media", tags=["CMS 公开媒体"])
 
 _MEDIA_FILE_RE = re.compile(r"^[a-zA-Z0-9_-]{3,80}\.(png|jpg|jpeg|webp|gif)$")
 
 
-@router.get("/pack-samples")
+@catalog_router.get("/pack-samples")
 def public_pack_samples(ctn: Container = Depends(get_container)):
     # 匿名访客仅能看到上架目录公开字段。无需创建租户、实例、任务或授予连接权限。
     with ctn.store._conn() as conn:
@@ -28,7 +29,7 @@ def public_pack_samples(ctn: Container = Depends(get_container)):
     return {"items": rows}
 
 
-@router.get("/contents")
+@catalog_router.get("/contents")
 def list_public_contents(
     request: Request,
     response: Response,
@@ -137,7 +138,7 @@ def _localize_cms_item(ctn: Container, item: dict, lang: str) -> dict:
     return out
 
 
-@router.get("/contents/by-route")
+@catalog_router.get("/contents/by-route")
 def get_public_content_by_route(
     request: Request,
     route: str = Query(..., min_length=1),
@@ -151,7 +152,7 @@ def get_public_content_by_route(
     return _localize_cms_item(ctn, item, effective_lang)
 
 
-@router.get("/contents/{content_id}")
+@catalog_router.get("/contents/{content_id}")
 def get_public_content(
     content_id: str,
     request: Request,
@@ -185,3 +186,8 @@ def serve_cms_media(filename: str, ctn: Container = Depends(get_container)):
         media_type=media_map.get(ext, "application/octet-stream"),
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
+
+
+router = APIRouter()
+router.include_router(catalog_router)
+router.include_router(solution_router)

@@ -1,6 +1,7 @@
 import React from "react";
 import { CheckCircle2, Info, Lock, Send } from "lucide-react";
-import type { V2PageConfig } from "../data/v2PageCatalog";
+import { resolveV2Page, type V2PageConfig } from "../data/v2PageCatalog";
+import { submitSolution, type SolutionTicket } from "./workbenchBridge";
 import { Crumb, type Nav } from "./WayBits";
 import { MODULE_LABEL, normalize } from "./wayLang";
 
@@ -13,10 +14,12 @@ export function WayForm({
   config,
   onNavigate,
   isLoggedIn = false,
+  onLogin,
 }: {
   config: V2PageConfig;
   onNavigate: Nav;
   isLoggedIn?: boolean;
+  onLogin: (hint?: string) => void;
 }) {
   const profile = React.useMemo(() => {
     if (!isLoggedIn) return null;
@@ -40,12 +43,45 @@ export function WayForm({
     return pre;
   });
   const [agree, setAgree] = React.useState(false);
-  const [sent, setSent] = React.useState(false);
+  const [legacySent, setLegacySent] = React.useState(false);
+  const [ticket, setTicket] = React.useState<SolutionTicket>();
+  const [busy, setBusy] = React.useState(false);
+  const [failure, setFailure] = React.useState("");
+  const kind = config.route === "/capabilities/solutions/consult" ? "consult"
+    : config.route === "/capabilities/solutions/publish" ? "publish" : null;
+  const sourceRoute = new URLSearchParams(window.location.search).get("source");
+  const source = kind === "consult" && sourceRoute ? resolveV2Page(sourceRoute)?.item : undefined;
+  const sourceItem = source && /方案/.test(source.type) ? source : undefined;
 
   const fields = buildFields(config.route);
   const valid = fields.every((f) => !f.required || (values[f.key] ?? "").trim().length > 0) && agree;
 
-  if (sent)
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!valid || busy) return;
+    if (!kind) {
+      setLegacySent(true);
+      return;
+    }
+    if (!isLoggedIn) {
+      onLogin("登录后提交并追踪方案受理进度");
+      return;
+    }
+    setFailure("");
+    setBusy(true);
+    try {
+      const item = await submitSolution(kind, values, sourceItem?.route ?? "", agree);
+      setTicket(item);
+      window.scrollTo({ top: 0 });
+    } catch (err: any) {
+      setFailure(err.message || "提交失败，请检查网络并重试");
+      if (err.status === 401) onLogin("登录已过期，请重新登录后提交");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (legacySent || ticket)
     return (
       <div className="way-wrap">
         <div className="way-detail" style={{ maxWidth: 680 }}>
@@ -60,14 +96,16 @@ export function WayForm({
           >
             <CheckCircle2 size={20} color="var(--w-txt-3)" style={{ margin: "0 auto 10px" }} />
             <h1 style={{ fontSize: 22, fontWeight: 900, margin: "0 0 8px" }}>提交成功</h1>
-            <p style={{ color: "#14532d", fontSize: 14.5, margin: 0 }}>{receiptOf(config.route)}</p>
+            <p style={{ color: "var(--w-txt)", fontSize: 14.5, margin: 0, overflowWrap: "anywhere" }}>
+              {ticket ? `受理单号 ${ticket.id}` : receiptOf(config.route)}
+            </p>
             <p style={{ color: "var(--w-txt-2)", fontSize: 14, margin: "10px 0 0" }}>
-              受理进度可以在个人中心查看，也可以随时撤回。
+              {ticket ? "可到个人中心的「方案受理」查看进度，处理完成前可撤回。" : "受理进度可以在个人中心查看，也可以随时撤回。"}
             </p>
           </div>
-          <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
-            <button className="way-btn way-btn-ghost way-btn-lg" onClick={() => onNavigate("/profile/overview")}>
-              去个人中心
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 18 }}>
+            <button className="way-btn way-btn-ghost way-btn-lg" onClick={() => onNavigate(ticket ? "/profile/solutions" : "/profile/overview")}>
+              {ticket ? "查看受理进度" : "去个人中心"}
             </button>
             <button className="way-btn way-btn-purple way-btn-lg" onClick={() => onNavigate("/")}>
               返回首页
@@ -91,6 +129,7 @@ export function WayForm({
           {normalize(config.title)}
         </h1>
         <p style={{ color: "var(--w-txt-2)", marginBottom: 6 }}>{normalize(config.summary)}</p>
+        {sourceItem && <p>预约沟通 · {sourceItem.title}</p>}
 
         <div
           style={{
@@ -103,8 +142,8 @@ export function WayForm({
           }}
         >
           <Lock size={13} />
-          {profile
-            ? "称呼与手机号已带入你的资料，可以修改"
+          {kind ? "资料仅供平台运营受理本次请求，不会公开。"
+            : profile ? "称呼与手机号已带入你的资料，可以修改"
             : "信息只提供给本次受理方，不会展示给其他人"}
         </div>
 
@@ -115,16 +154,20 @@ export function WayForm({
           </div>
         ) : null}
 
+        {kind && !isLoggedIn ? (
+          <div>
+            <button className="way-btn way-btn-purple way-btn-lg" onClick={() => onLogin("登录后即可提交并追踪方案受理进度。")}>
+              登录后继续
+            </button>
+          </div>
+        ) : (
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setSent(true);
-          }}
+          onSubmit={submit}
           style={{
             border: "1px solid var(--w-line)",
             borderRadius: "var(--w-r-lg)",
             padding: 24,
-            background: "#fff",
+            background: "var(--w-surface)",
           }}
         >
           <div className="way-steps" style={{ marginBottom: 20 }}>
@@ -140,16 +183,23 @@ export function WayForm({
           </div>
 
           {fields.map((f) => {
-            const prefilled = Boolean((values[f.key] ?? "").trim()) && f.type !== "textarea";
+            const prefilled = Boolean(values[f.key]) && (
+              (f.key === "name" && values.name === profile?.name) ||
+              (f.key === "contact" && values.contact === profile?.phone)
+            );
+            const id = "way-form-" + f.key;
             return (
             <div className="way-form-row" key={f.key}>
-              <label>
+              <label htmlFor={id}>
                 {f.label}
                 {f.required ? <span className="req">*</span> : null}
                 {prefilled ? <span className="way-prefilled">已带入</span> : null}
               </label>
               {f.type === "textarea" ? (
                 <textarea
+                  id={id}
+                  disabled={busy}
+                  maxLength={kind ? 4000 : undefined}
                   rows={f.rows ?? 4}
                   value={values[f.key] ?? ""}
                   placeholder={f.placeholder}
@@ -157,6 +207,8 @@ export function WayForm({
                 />
               ) : f.type === "select" ? (
                 <select
+                  id={id}
+                  disabled={busy}
                   value={values[f.key] ?? ""}
                   onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                 >
@@ -169,30 +221,37 @@ export function WayForm({
                 </select>
               ) : (
                 <input
+                  id={id}
+                  disabled={busy}
+                  maxLength={kind ? ({ name: 120, provider: 120, contact: 160, title: 160, material: 1024, models: 500 } as Record<string, number>)[f.key] : undefined}
                   required={f.required}
                   value={values[f.key] ?? ""}
-                  placeholder={f.placeholder}
+                  placeholder={kind && f.key === "contact" ? "手机号、微信号或邮箱" : f.placeholder}
                   onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                 />
               )}
-              {f.hint ? <span className="hint">{f.hint}</span> : null}
+              {kind && f.key === "contact" ? <span className="hint">请填写大陆手机号、微信号（字母开头，6–20 位）或邮箱</span>
+                : f.hint ? <span className="hint">{f.hint}</span> : null}
             </div>
             );
           })}
 
           <label className="way-check">
-            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-            <span>我同意将以上信息提供给受理方，用于本次沟通，并已阅读隐私说明。</span>
+            <input type="checkbox" disabled={busy} checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+            <span>{kind
+              ? "我同意平台运营使用以上资料和联系方式处理本次请求。处理完成前可撤回，撤回后系统将清除本次提交的资料。"
+              : "我同意将以上信息提供给受理方，用于本次沟通，并已阅读隐私说明。"}</span>
           </label>
 
+          {failure && <p role="alert" style={{ color: "var(--w-red)" }}>{failure}</p>}
           <button
             className="way-btn way-btn-purple way-btn-lg"
             type="submit"
-            disabled={!valid}
+            disabled={!valid || busy}
             style={{ opacity: valid ? 1 : 0.45, width: "100%" }}
           >
             <Send size={15} />
-            提交
+            {busy ? "正在提交…" : "提交"}
           </button>
 
           <p
@@ -210,6 +269,7 @@ export function WayForm({
             提交后会生成受理记录；需要补充材料时，受理方会通过你填写的联系方式联系你。
           </p>
         </form>
+        )}
       </div>
     </div>
   );
@@ -420,7 +480,7 @@ function buildFields(route: string): Field[] {
   if (route.includes("/consultation") || route.includes("/consult"))
     return [
       { key: "name", label: "称呼", required: true },
-      { key: "contact", label: "手机号或微信", required: true, hint: "对接团队会通过它联系你" },
+      { key: "contact", label: "联系方式", required: true, hint: "对接团队会通过它联系你" },
       { key: "scene", label: "你想解决的场景", required: true, type: "textarea", rows: 4, placeholder: "比如：给客服团队搭一个知识问答，预算 2 万内" },
       { key: "budget", label: "预算范围", type: "select", options: ["1 万以内", "1–5 万", "5–20 万", "20 万以上", "还没定"] },
     ];

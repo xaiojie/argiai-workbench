@@ -51,7 +51,10 @@ def list_tasks(
         item["artifacts_count"] = len(ctn.store.list_artifacts(task_id=item["id"], tenant_id=principal.tenant_id))
     res: dict[str, object] = {"items": items, "total": len(items)}
     if include_my_packs:
-        res["pack_tasks"] = ctn.store.list_authorized_pack_tasks_summary(principal)
+        res["pack_tasks"] = ctn.store.list_authorized_pack_tasks_summary(
+            principal, status=status, q=q, project_id=project_id,
+            im_enabled=ctn.is_feature_enabled(principal.tenant_id, "im_group_chat"),
+        )
     return res
 
 

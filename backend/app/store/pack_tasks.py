@@ -28,7 +28,7 @@ def _conflict(message: str):
     return err("PACK_STATE_CONFLICT", message, status=409)
 
 
-def _snapshot(instance, actor_id, workflow_id, text, budget, expires_at, revision, task_id):
+def _snapshot(instance, actor_id, workflow_id, text, budget, expires_at, revision, task_id, *, csv_column=None):
     workflow = next((w for w in instance["manifest"]["workflows"] if w["id"] == workflow_id), None)
     if not workflow or workflow["action"] not in ("preview", "manual_handoff"):
         raise err("CONFIG_INVALID", "该版本没有可执行的工作流")
@@ -37,7 +37,7 @@ def _snapshot(instance, actor_id, workflow_id, text, budget, expires_at, revisio
     if len(template) + template.count("{input}") * (len(text) - len("{input}")) > 50000:
         raise err("CONFIG_INVALID", "草稿超过 50000 字，请缩短输入或模板")
     preview = template.replace("{input}", text)
-    return {
+    snap = {
         "task_id": task_id,
         "tenant_id": instance["tenant_id"],
         "workspace_id": instance["workspace_id"],
@@ -58,6 +58,15 @@ def _snapshot(instance, actor_id, workflow_id, text, budget, expires_at, revisio
         "connectors": sorted(instance["connectors"]),
         "mapping": instance["mapping"],
     }
+    # 附加本次 CSV 字段，同时保留原实例映射供审批时复核。旧任务的快照和哈希保持兼容。
+    if csv_column is not None:
+        if "csv" not in instance["connectors"]:
+            raise err("CONFIG_INVALID", "该实例未启用 CSV 输入")
+        snap["instance_mapping"] = instance["mapping"]
+        snap["mapping"] = {"input": csv_column}
+        snap["csv_column"] = csv_column
+        snap["target"] += f" · CSV 输入列「{csv_column}」"
+    return snap
 
 
 class PackTaskMixin:
@@ -246,11 +255,13 @@ class PackTaskMixin:
                         "budget",
                         "expires_at",
                         "input",
+                        "mapping",
                         "revision",
                     )
                 }
             )
             r.update(
+                csv_column=snap.get("csv_column"),
                 can_revise=p.has_perm("task.write")
                 and r["actor_id"] == p.user_id
                 and active
@@ -286,7 +297,7 @@ class PackTaskMixin:
             tenant = self._fetchone(conn, "SELECT quota_json FROM tenants WHERE id=?" + lock, (p.tenant_id,))
             inst = self.require_pack_instance(conn, p, instance_id)
             key = _digest([p.tenant_id, inst["id"], p.user_id, data.action_key])
-            body_hash = _digest(data.model_dump())
+            body_hash = _digest(data.model_dump(exclude_none=True))
             old = self._fetchone(
                 conn, "SELECT task_id,request_hash FROM pack_approval_intents WHERE request_key=?", (key,)
             )
@@ -305,7 +316,8 @@ class PackTaskMixin:
                 raise err("QUOTA_EXCEEDED", "当前租户任务数已达上限")
             task_id = "T-" + uuid4().hex
             snap = _snapshot(
-                inst, p.user_id, data.workflow_id, data.input, data.budget, _now(data.ttl_minutes), 1, task_id
+                inst, p.user_id, data.workflow_id, data.input, data.budget, _now(data.ttl_minutes), 1, task_id,
+                csv_column=data.csv_column,
             )
             now = _now()
             self._insert_pack_record(
@@ -361,6 +373,7 @@ class PackTaskMixin:
                     _now(data.ttl_minutes),
                     data.revision + 1,
                     task_id,
+                    csv_column=current["csv_column"],
                 )
                 if current["status"] == "WAITING_APPROVAL" and not self._transition(
                     conn, task_id, intent_id, "WAITING_APPROVAL", "INVALIDATED", note="改稿后失效"
@@ -384,6 +397,7 @@ class PackTaskMixin:
                         current["expires_at"],
                         current["revision"],
                         task_id,
+                        csv_column=current["csv_column"],
                     )
                     if (
                         not (data.payload_hash == current["payload_hash"] == _digest(snap))

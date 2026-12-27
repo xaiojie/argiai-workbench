@@ -23,7 +23,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
   const [instance, setInstance] = useState<Instance>();
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const [taskId, setTaskId] = useState('');
+  const [taskId, setTaskId] = useState(initial.get('pack_task') || '');
   const [wizard, setWizard] = useState<{ slug: string; open: boolean }>();
   const [catalogOpen, setCatalogOpen] = useState(initial.has('pack_slug') && !instanceId && !demoSlug);
   const [loading, setLoading] = useState(false);
@@ -63,11 +63,11 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
     void load(true);
     const onFocus = () => { if (!document.hidden) void load(); };
     const onOpenPackEvent = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ mode?: 'demo' | 'catalog' | 'instance'; slug?: string; instanceId?: string }>).detail || {};
+      const detail = (ev as CustomEvent<{ mode?: 'demo' | 'catalog' | 'instance'; slug?: string; instanceId?: string; taskId?: string; revision?: number }>).detail || {};
       if (detail.mode === 'demo') {
-        openDemo(detail.slug || 'ai-hardware');
+        openDemo(detail.slug || 'ai-hardware', detail.taskId, detail.revision);
       } else if (detail.mode === 'instance' && detail.instanceId) {
-        change(detail.instanceId, '');
+        change(detail.instanceId, '', false, detail.taskId);
       } else {
         change('', '', true);
       }
@@ -89,7 +89,8 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
   const canInstall = catalog?.can_manage && canRun;
   const grant = catalog?.entitlements.find(g => g.id === instance?.entitlement_id);
 
-  const openDemo = (slug = 'ai-hardware') => {
+  const openDemo = (slug = 'ai-hardware', task?: string, revision?: number) => {
+    if (slug !== 'ai-hardware') { setError('该方案暂无可运行样例'); return; }
     generation.current++;
     setInstance(undefined);
     setInstanceId('');
@@ -98,7 +99,12 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
     setDemoSlug(slug);
     const url = new URL(window.location.href);
     url.searchParams.delete('pack_slug');
+    url.searchParams.delete('deliverable');
+    url.searchParams.delete('revision');
+    url.searchParams.delete('pack_task');
     url.searchParams.delete('pack_instance');
+    if (task) url.searchParams.set('deliverable', task);
+    if (revision) url.searchParams.set('revision', String(revision));
     url.searchParams.set('pack_demo', slug);
     window.history.replaceState({}, '', url);
   };
@@ -115,7 +121,11 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
     setRefresh(n => n + 1);
     const url = new URL(window.location.href);
     url.searchParams.delete('pack_slug');
+    url.searchParams.delete('deliverable');
+    url.searchParams.delete('revision');
+    url.searchParams.delete('pack_task');
     url.searchParams.delete('pack_demo');
+    if (focus) url.searchParams.set('pack_task', focus);
     if (id) url.searchParams.set('pack_instance', id);
     else url.searchParams.delete('pack_instance');
     window.history.replaceState({}, '', url);
@@ -134,7 +144,13 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
     if (!catalog || !fromCommunity.current) return;
     fromCommunity.current = false;
     const item = catalog.packs.find(p => p.slug === slug);
-    if (item && canInstall && catalog.entitlements.some(g => g.pack_id === item.id && g.status === 'active')) {
+    if (!item) return;
+    const matches = catalog.instances.filter(i => i.pack_id === item.id && i.status === 'active');
+    if (matches.length === 1) {
+      change(matches[0].id, matches[0].workspace_id);
+    } else if (matches.length > 1) {
+      setActionNotice('已安装多个实例，请选择要进入的工作空间和实例。');
+    } else if (canInstall && catalog.entitlements.some(g => g.pack_id === item.id && g.status === 'active')) {
       setWizard({ slug: item.slug, open: true });
     }
   }, [catalog, canInstall, slug]);
@@ -178,7 +194,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
             <option value="">通用工作台</option>
             <option value="catalog">行业包大厅（全部方案）</option>
             <option value="demo:ai-hardware">🚀 跨境电商行业包 · 一键体验 Demo</option>
-            {instances.map(i => <option key={i.id} value={i.id}>{i.name}{i.status === 'active' ? '（正式实例）' : ' · ' + access[i.status]}</option>)}
+            {instances.map(i => <option key={i.id} value={i.id}>{i.name}{i.status === 'active' ? '（已安装）' : ' · ' + access[i.status]}</option>)}
           </select>
           <ChevronDown className="absolute right-1.5 pointer-events-none text-muted" size={14}/>
         </label>
@@ -187,6 +203,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
           {!demoSlug && (
             <button
               type="button"
+              aria-label="打开跨境电商体验样例"
               onClick={() => openDemo('ai-hardware')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-gradient-to-r from-brand to-purple-600 text-white hover:opacity-90 cursor-pointer shadow-sm"
             >
@@ -219,7 +236,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
               <div className="space-y-1">
                 <h1 className="text-xl sm:text-2xl font-bold text-ink">行业包大厅</h1>
                 <p className="text-xs sm:text-sm text-muted">
-                  行业包 =「专属经营看板 + 岗位数字员工团队 + 标准业务流 + 哈希锁审批」。先一键进体验 Demo 看清实际业务效果，再按需接入正式店铺与数据。
+                  体验样例和授权实例的数据彼此独立。授权实例支持手动输入、CSV 单元格导入与审批交付。
                 </p>
               </div>
             </div>
@@ -238,26 +255,26 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-brand-soft text-brand">标杆行业包</span>
                         <span className="text-xs text-muted">
-                          {g ? `正式授权：${access[g.status]} · v${g.version}` : '体验 Demo 免费免配置开放'}
+                          {g ? `${g.kind === 'trial' ? '试用' : '正式授权'} · ${access[g.status]} · v${g.version}` : isEcom ? '免费样例模板' : '尚未授权'}
                         </span>
                       </div>
                       <h2 className="text-lg font-bold text-ink">{isEcom ? '跨境电商行业包（AI 硬件出海）' : p.name}</h2>
                       <p className="text-xs sm:text-sm text-muted max-w-2xl">
                         {isEcom
-                          ? '面向智能硬件出海与多渠道电商团队：预装经营异常监测、SKU 事实卡合规底盘、3 版短视频分镜脚本生产、每日经营晨报与 Argi IM 审批回执闭环。'
+                          ? '使用样例订单查看经营预警、生成三版分镜脚本和经营晨报，再推送至 IM 审批。可选的实时模型建议按所用通道计费。'
                           : p.description}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <button
+                      {isEcom && <button
                         type="button"
                         onClick={() => openDemo(p.slug)}
                         className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-brand to-purple-600 text-white text-xs font-semibold hover:opacity-95 cursor-pointer shadow-sm"
                       >
                         <Rocket size={14} /> 一键进入体验 Demo（免配置）
-                      </button>
+                      </button>}
                       {installed ? (
-                        <button className={secondary + ' text-xs'} onClick={() => change(installed.id, currentSpace)}>进入正式实例</button>
+                        <button className={secondary + ' text-xs'} onClick={() => change(installed.id, currentSpace)}>进入已安装实例</button>
                       ) : g?.status === 'active' && canInstall ? (
                         <button className={secondary + ' text-xs'} onClick={() => openWizard(p.slug)}>正式配置向导</button>
                       ) : !g && canInstall ? (
@@ -270,7 +287,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                             try {
                               await packs.selfTrial(p.id, p.active_version, 14);
                               await load(false);
-                              setActionNotice(`已为当前空间开通「${p.name}」14 天正式试用授权，可随时进入配置向导对接数据。`);
+                              setActionNotice(`已为当前空间开通「${p.name}」14 天试用，可进入配置向导。`);
                               setWizard({ slug: p.slug, open: true });
                             } catch (e) {
                               setError(errorMessage(e));
@@ -279,7 +296,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                             }
                           }}
                         >
-                          {actionBusy === p.id ? '正在开通…' : '开通 14 天正式授权'}
+                          {actionBusy === p.id ? '正在开通…' : '开通 14 天试用'}
                         </button>
                       ) : !g ? (
                         <button
@@ -288,8 +305,14 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                           onClick={async () => {
                             setActionBusy(p.id);
                             try {
-                              await packs.requestAccess(p.id);
-                              setActionNotice(`已向本空间管理员发送「${p.name}」正式开通申请通知。`);
+                              setError('');
+                              setActionNotice('');
+                              const result = await packs.requestAccess(p.id);
+                              if (result.notified < 1) {
+                                setError('申请未送达。当前空间没有可接收通知的管理员，请联系平台支持。');
+                              } else {
+                                setActionNotice(`「${p.name}」开通申请已通知 ${result.notified} 位管理员，请等待处理。`);
+                              }
                             } catch (e) {
                               setError(errorMessage(e));
                             } finally {
@@ -299,21 +322,21 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                         >
                           {actionBusy === p.id ? '正在发送…' : '申请正式授权'}
                         </button>
-                      ) : null}
+                      ) : <span className="text-xs text-muted">{g.status === 'active' ? '已授权，请联系管理员安装实例或分配工作空间。' : '授权已失效，请联系管理员续期。'}</span>}
                     </div>
                   </div>
 
                   {/* 一眼看懂：包含哪些数字员工、跑什么流程、怎么防出错 */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {isEcom && <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <div className="p-3.5 rounded-xl bg-panel border border-line/80 space-y-1">
                       <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
-                        <Bot size={14} className="text-brand" /> 预装 4 位行业数字员工
+                        <Bot size={14} className="text-brand" /> 样例中的四个业务角色
                       </div>
-                      <p className="text-xs text-muted">经营分析师、增长策划官、短视频分镜导演、合规与审批官，开箱协同分工。</p>
+                      <p className="text-xs text-muted">经营分析师、增长策划官、短视频分镜导演、合规与审批官。</p>
                     </div>
                     <div className="p-3.5 rounded-xl bg-panel border border-line/80 space-y-1">
                       <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
-                        <Sparkles size={14} className="text-amber-500" /> 3 条一键业务闭环
+                        <Sparkles size={14} className="text-amber-500" /> 三条体验流程
                       </div>
                       <p className="text-xs text-muted">销量下跌归因诊断、SKU 卖点 + 3 版短视频分镜脚本、每日全渠道毛利与缺货停投晨报。</p>
                     </div>
@@ -323,13 +346,17 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                       </div>
                       <p className="text-xs text-muted">禁止编造无证据参数，改稿自动作废旧审批，支持一键推到 Argi IM 群聊手机拍板。</p>
                     </div>
-                  </div>
+                  </div>}
+                  {catalog.instances.filter(i => i.pack_id === p.id && i.id !== installed?.id).map(i =>
+                    <button key={i.id} type="button" className={secondary + ' text-xs mr-2'} onClick={() => change(i.id, i.workspace_id)}>
+                      {catalog.workspaces.find(w => w.id === i.workspace_id)?.name} · {i.name} · {access[i.status]}
+                    </button>)}
 
                   {installed && (
                     <div className="pt-2 border-t border-line flex items-center justify-between text-xs text-muted">
-                      <span className="flex items-center gap-1.5"><FileCheck2 size={14} className="text-brand" /> 当前空间已绑定正式实例：{installed.name}（{installed.market} / {installed.currency}）</span>
+                      <span className="flex items-center gap-1.5"><FileCheck2 size={14} className="text-brand" /> 当前空间已绑定实例：{installed.name}（{installed.market} / {installed.currency}）</span>
                       <button type="button" onClick={() => change(installed.id, currentSpace)} className="text-brand font-medium hover:underline cursor-pointer">
-                        打开正式实例 →
+                        打开实例 →
                       </button>
                     </div>
                   )}

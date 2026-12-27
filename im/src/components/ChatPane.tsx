@@ -392,6 +392,7 @@ export const ChatPane: React.FC<{
       await loadMessages(channel.id, true);
     } catch (e: any) {
       onToast(e?.message || '审批失败', false);
+      await loadMessages(channel.id, true);
     } finally {
       setDecidingPackMsgId('');
     }
@@ -701,10 +702,12 @@ export const ChatPane: React.FC<{
           const isSystem = m.sender_type === 'system';
 
           // 0. In-stream Industry Pack Approval Card & Multi-Agent Team Delivery Card
-          if (m.msg_type === 'pack_approval' && m.meta?.deliverable_id) {
+          if (!m.recalled && m.msg_type === 'pack_approval' && m.meta?.deliverable_id) {
             const meta = m.meta || {};
             const st = String(meta.status || 'WAITING_APPROVAL');
             const isPending = st === 'WAITING_APPROVAL';
+            const allows = (perm: string) => ['*', perm, perm.split('.')[0] + '.*'].some(x => me.permissions.includes(x));
+            const canDecide = allows('approval.decide') && allows('task.read');
             return (
               <div key={m._clientKey || m.id} id={`im-msg-${m.id}`} className="max-w-xl mx-auto rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.05] p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -720,7 +723,7 @@ export const ChatPane: React.FC<{
                       )}
                       <span className="text-[11px] font-mono text-muted">v{meta.revision || 1}</span>
                       <span className={`text-[11px] font-semibold ${st === 'APPROVED' ? 'text-emerald-600' : st === 'REJECTED' ? 'text-red-500' : 'text-amber-600'}`}>
-                        {st === 'APPROVED' ? '已批准交付' : st === 'REJECTED' ? '已驳回' : '待负责人拍板'}
+                        {st === 'APPROVED' ? '已批准交付' : st === 'REJECTED' ? '已驳回' : isPending ? '待审批' : '已失效'}
                       </span>
                     </div>
                     <h4 className="text-sm font-bold text-ink">{meta.title || '行业包交付物审批'}</h4>
@@ -729,18 +732,18 @@ export const ChatPane: React.FC<{
                     </div>
                   </div>
                   <a
-                    href={`/workbench/?pack_demo=${encodeURIComponent(meta.pack_slug || 'ai-hardware')}`}
+                    href={`/workbench/?pack_demo=${encodeURIComponent(meta.pack_slug || 'ai-hardware')}&deliverable=${encodeURIComponent(meta.deliverable_id)}&revision=${encodeURIComponent(meta.revision || 1)}`}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface border border-line text-[11px] font-medium text-ink hover:border-brand shrink-0"
                   >
                     查看完整稿件 <ArrowUpRight className="w-3 h-3" />
                   </a>
                 </div>
                 <div className="text-xs text-ink/90 whitespace-pre-wrap leading-relaxed">{m.content}</div>
-                {isPending ? (
+                {isPending && !canDecide ? <div className="text-xs text-muted">等待有审批权限的群成员处理</div> : isPending ? (
                   <div className="flex items-center justify-end gap-2 pt-1">
                     <button
                       type="button"
-                      disabled={decidingPackMsgId === m.id}
+                      disabled={Boolean(decidingPackMsgId)}
                       onClick={() => handleDecidePackCard(m, 'reject')}
                       className="px-3 py-1.5 rounded-xl border border-line bg-surface text-xs text-red-600 hover:bg-red-500/10 cursor-pointer disabled:opacity-50"
                     >
@@ -748,7 +751,7 @@ export const ChatPane: React.FC<{
                     </button>
                     <button
                       type="button"
-                      disabled={decidingPackMsgId === m.id}
+                      disabled={Boolean(decidingPackMsgId)}
                       onClick={() => handleDecidePackCard(m, 'approve')}
                       className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
                     >
@@ -758,7 +761,7 @@ export const ChatPane: React.FC<{
                   </div>
                 ) : (
                   <div className="text-[11px] text-muted border-t border-line/60 pt-2">
-                    审批结论：{st === 'APPROVED' ? '✅ 已批准' : '❌ 已驳回'}
+                    审批结论：{st === 'APPROVED' ? '已批准' : st === 'REJECTED' ? '已驳回' : '此版本已失效，请查看最新稿件'}
                     {meta.decided_by ? ` · 审批人：${meta.decided_by}` : ''}
                     {meta.note ? ` · ${meta.note}` : ''}
                   </div>

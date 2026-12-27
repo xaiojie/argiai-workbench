@@ -1,4 +1,5 @@
 import React from "react";
+import { SolutionTickets } from "./SolutionTickets";
 import {
   ArrowUpRight,
   Bookmark,
@@ -37,12 +38,13 @@ import {
   type UnifiedProfileData,
 } from "./workbenchBridge";
 
-type TabId = "overview" | "saved" | "memories" | "settings";
+type TabId = "overview" | "solutions" | "saved" | "memories" | "settings";
 
 const AVATAR_SWATCHES = ["#7C3AED", "#2563EB", "#059669", "#D97706", "#DC2626", "#0F172A"];
 
 const TABS: { id: TabId; label: string; route: string; paths: string[] }[] = [
   { id: "overview", label: "总览与工作台", route: "/profile/overview", paths: ["/profile", "/profile/overview", "/profile/notifications"] },
+  { id: "solutions", label: "方案受理", route: "/profile/solutions", paths: ["/profile/solutions"] },
   { id: "saved", label: "收藏与报名", route: "/profile/favorites", paths: ["/profile/favorites", "/profile/learning", "/profile/creations", "/profile/tools", "/profile/hardware"] },
   { id: "memories", label: "第二大脑记忆", route: "/profile/growth", paths: ["/profile/growth", "/profile/learning-records", "/profile/opportunities", "/profile/resumes"] },
   { id: "settings", label: "账号与安全", route: "/profile/settings", paths: ["/profile/settings", "/profile/argi-settings", "/profile/authorizations"] },
@@ -289,7 +291,7 @@ export function WayProfile({
   };
 
   return (
-    <div className="way-wrap argi-prof-page">
+    <div className={`way-wrap argi-prof-page${activeTab === "solutions" ? " argi-prof-solutions" : ""}`}>
       <input
         ref={avatarFileRef}
         type="file"
@@ -427,9 +429,11 @@ export function WayProfile({
         ))}
       </div>
 
-      {loading && !data ? (
+      {activeTab !== "solutions" && loading && !data ? (
         <div className="argi-prof-empty">正在加载你的真实工作台与社区数据…</div>
       ) : null}
+
+      {activeTab === "solutions" && <SolutionTickets key={auth.subject} onLogin={onOpenLogin} />}
 
       {/* Tab 1: 总览与工作台联动 */}
       {activeTab === "overview" && data ? (

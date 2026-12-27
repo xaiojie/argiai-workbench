@@ -20,7 +20,15 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const seq = useRef(0);
-  const task = items.find(t => t.id === selected) || items[0];
+  const task = selected ? items.find(t => t.id === selected) : items[0];
+  useEffect(() => {
+    if (!task || !selected) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('pack_instance') === instance.id && url.searchParams.get('pack_task') !== task.id) {
+      url.searchParams.set('pack_task', task.id);
+      window.history.replaceState({}, '', url);
+    }
+  }, [task?.id, instance.id, selected]);
   const active = instance.status === 'active';
   const approver = catalog.approvers.find(a => a.id === instance.approver_id);
   const { manifest } = instance;
@@ -107,6 +115,7 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
                 {loaded && !items.length && <p className="text-xs text-muted p-3">暂无任务</p>}
               </div>
             </div>
+            {loaded && selected && !task && <Alert>原任务不可用，请重新选择任务。</Alert>}
             {task && <TaskDetails key={task.intent_id} task={task} instance={instance} approver={approver?.name}
               onSubmitted={handleTask} onRevise={() => setDraft({ workflow: task.workflow_id, task })}
               canRun={active && canRun} canApprove={active && canApprove}/>}

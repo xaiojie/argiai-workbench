@@ -270,7 +270,7 @@ export const App: React.FC = () => {
     if (requestedSession || params.has('ask') || params.has('ref_route') || params.has('next') || params.has('tab') || params.has('channel')) {
       try {
         const retained = new URLSearchParams();
-        for (const key of ['pack_slug', 'pack_instance']) {
+        for (const key of ['pack_slug', 'pack_instance', 'pack_demo', 'deliverable', 'revision', 'pack_task']) {
           if (params.get(key)) retained.set(key, params.get(key)!);
         }
         window.history.replaceState({}, '', window.location.pathname + (retained.size ? '?' + retained : ''));

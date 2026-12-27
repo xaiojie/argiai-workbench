@@ -752,3 +752,45 @@ export async function startCommunityChat(
 
   return { sessionId, runId, stop };
 }
+
+export type SolutionTicket = {
+  id: string;
+  status: "pending" | "processing" | "withdrawn" | "completed";
+  kind: "consult" | "publish";
+  created_at: string;
+  updated_at: string;
+  reply: string;
+};
+
+const solutionEndpoint = "/api/community/solution-requests";
+
+export async function submitSolution(kind: SolutionTicket["kind"], values: Record<string, string>, source: string, consent: boolean) {
+  const { contact, name, scene, budget, provider, title, industry, intro, material, models, how } = values;
+  const details = kind === "consult"
+    ? { name, description: scene, budget, source }
+    : { name: provider, title, description: intro, industry, material, models, how };
+  const { item } = await apiJson<{ item: SolutionTicket }>(solutionEndpoint, {
+    method: "POST",
+    body: JSON.stringify({ kind, consent, contact, ...details }),
+  });
+  if (!item?.id || item.kind !== kind || !["pending", "processing"].includes(item.status)) {
+    throw new Error("没有收到有效受理单，请在个人中心核对后重试");
+  }
+  return item;
+}
+
+export async function fetchSolutions(offset: number, signal: AbortSignal) {
+  const result = await apiJson<{ items: SolutionTicket[]; has_more: boolean }>(
+    solutionEndpoint + "?limit=20&offset=" + offset, { signal, cache: "no-store" },
+  );
+  if (!Array.isArray(result.items)) throw new Error("无法读取受理记录，请重试");
+  return result;
+}
+
+export async function withdrawSolution(id: string) {
+  const { item } = await apiJson<{ item: SolutionTicket }>(
+    solutionEndpoint + "/" + encodeURIComponent(id) + "/withdraw", { method: "POST" },
+  );
+  if (item?.id !== id || item.status !== "withdrawn") throw new Error("无法确认撤回结果，请刷新核对");
+  return item;
+}

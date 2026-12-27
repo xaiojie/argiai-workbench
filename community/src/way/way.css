@@ -5795,3 +5795,29 @@ html.dark .argi-md strong { color: #f3f4f6; }
 }
 
 
+
+/* 场景方案和站内搜索共用行业包入口。 */
+.way-pack-samples { max-width: 820px; margin: 20px auto; text-align: left; }
+.way-pack-sample {
+  margin-top: 12px; padding: 18px 20px; border-radius: 16px; overflow-wrap: anywhere;
+  border: 1px solid rgba(124, 58, 237, .28);
+  background: linear-gradient(135deg, rgba(124, 58, 237, .06), rgba(99, 102, 241, .02));
+}
+.way-pack-label { color: var(--w-txt-2); font-size: 12px; font-weight: 600; }
+.way-pack-sample h2 { font-size: 18px; font-weight: 700; margin: 5px 0; }
+.way-pack-sample p { margin: 8px 0 14px; font-size: 14px; line-height: 1.65; color: var(--w-txt-2); }
+.way-pack-actions, .way-pack-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.way-pack-notice { margin: 20px 0; justify-content: center; }
+.way-root .way-pack-actions a.way-btn-primary { color: #fff; background: #171721; }
+.way-root[data-theme="dark"] .way-pack-actions a.way-btn-primary { background: #7c3aed; }
+.way-root .way-pack-actions a.way-btn-primary:hover { background: #6d28d9; }
+.way-pack-actions a { white-space: normal; min-height: 40px; height: auto; padding-block: 8px; text-align: center; }
+@media (max-width: 560px) {
+  .way-pack-actions a { width: 100%; min-height: 44px; padding-inline: 8px; }
+  .way-pack-sample { padding: 16px; }
+  .way-solutions .way-chips-row { flex-basis: 100% !important; }
+  .argi-prof-solutions { padding-inline: 16px; }
+  .argi-prof-solutions .argi-prof-banner,
+  .argi-prof-solutions .argi-prof-hero,
+  .argi-prof-solutions .argi-prof-stats { display: none; }
+}

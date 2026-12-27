@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -56,6 +56,9 @@ const SKU_STATUS_META: Record<
     cls: 'bg-orange-500/12 text-orange-700 dark:text-orange-300 border-orange-500/25',
     icon: AlertTriangle,
   },
+  insufficient_data: {
+    label: '数据不全', cls: 'bg-subtle text-muted border-line', icon: AlertTriangle,
+  },
   healthy: {
     label: '经营健康',
     cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
@@ -65,26 +68,48 @@ const SKU_STATUS_META: Record<
 
 const DLV_STATUS_META: Record<DemoDeliverable['status'], { label: string; cls: string }> = {
   WAITING_APPROVAL: {
-    label: '待哈希锁审批',
+    label: '待审批',
     cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
   },
   APPROVED: {
     label: '已批准交付',
     cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
   },
+  INVALIDATED: { label: '已失效，请重新生成', cls: 'bg-subtle text-muted border-line' },
   REJECTED: {
     label: '已驳回修改',
     cls: 'bg-red-500/12 text-red-600 dark:text-red-400 border-red-500/25',
   },
 };
 
+const metric = (value: number | null, unit = '') => value == null ? '缺数据' : value.toLocaleString() + unit;
+const generationLabel = (d: DemoDeliverable) => {
+  if (d.generation_mode !== 'live_ai') return d.generation_mode === 'template' ? '样例模板' : '历史稿（来源未记录）';
+  const gen = d.generation;
+  if (!gen?.model) return '模板 + 实时模型建议';
+  const source = gen.billing_source === 'user_byok' ? '个人 API' : gen.billing_source === 'tenant_byok' ? '企业 API' : '平台模型';
+  return `模板 + 实时建议 · ${gen.model} · ${source} · ${gen.elapsed_ms} ms · 平台积分 ${gen.credits_charged}`;
+};
+
 export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware', onOpenFormalSetup }) => {
-  const [tab, setTab] = useState<DemoTab>('overview');
+  const [link] = useState(() => new URLSearchParams(window.location.search));
+  const [tab, setTab] = useState<DemoTab>(link.has('deliverable') ? 'approvals' : 'overview');
+  const [linkedVersion, setLinkedVersion] = useState(link.get('revision'));
+  const feedback = useRef<HTMLDivElement>(null);
+  const [syncError, setSyncError] = useState('');
+  const readSeq = useRef(0);
+  const writing = useRef(false);
   const [demo, setDemo] = useState<PackDemoState | null>(null);
   const [imGroups, setImGroups] = useState<Array<{ id: string; name: string }>>([]);
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
-  const [busyKey, setBusyKey] = useState('');
+  const [busyKey, setBusy] = useState('');
+  const setBusyKey = (key: string) => {
+    readSeq.current++;
+    writing.current = Boolean(key);
+    if (key) { setNotice(''); setSyncError(''); }
+    setBusy(key);
+  };
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -95,9 +120,21 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
   const [wfUseLiveAi, setWfUseLiveAi] = useState(false);
 
   // Approvals & deliverable detail
-  const [selectedDlvId, setSelectedDlvId] = useState('');
+  const [selectedDlvId, selectId] = useState(link.get('deliverable') || '');
+  const setSelectedDlvId = (id: string) => {
+    selectId(id);
+    setApproveNote('');
+    setLinkedVersion(null);
+    if (new URLSearchParams(window.location.search).get('pack_demo') !== slug) return;
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set('deliverable', id);
+    else url.searchParams.delete('deliverable');
+    url.searchParams.delete('revision');
+    window.history.replaceState({}, '', url);
+  };
   const [revising, setRevising] = useState(false);
   const [reviseText, setReviseText] = useState('');
+  const [editHash, setEditHash] = useState('');
   const [reviseReason, setReviseReason] = useState('');
   const [approveNote, setApproveNote] = useState('');
   const [selectedImGroup, setSelectedImGroup] = useState('');
@@ -107,32 +144,54 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
   const [claimsDraft, setClaimsDraft] = useState('');
   const [forbiddenDraft, setForbiddenDraft] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const [factVersion, setFactVersion] = useState(0);
+  const load = useCallback(async (silent = false) => {
+    if (writing.current) return;
+    const seq = ++readSeq.current;
+    if (!silent) { setLoading(true); setError(''); }
     try {
       const res = await packs.demo(slug);
+      if (readSeq.current !== seq) return;
+      setSyncError('');
       setDemo(res.demo);
       setImGroups(res.im_groups || []);
       setProjects(res.projects || []);
-      if (!selectedImGroup && res.im_groups?.length) {
-        setSelectedImGroup(res.im_groups[0].id);
-      }
-      if (!selectedDlvId && res.demo.deliverables?.length) {
-        setSelectedDlvId(res.demo.deliverables[0].id);
-      }
+      setSelectedImGroup(id => res.im_groups.some(g => g.id === id) ? id : '');
+      selectId(id => id || res.demo.deliverables[0]?.id || '');
     } catch (e) {
-      setError(errorMessage(e));
+      if (readSeq.current !== seq) return;
+      if (silent) setSyncError('状态同步失败，请刷新后再审批。');
+      else setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (readSeq.current === seq) setLoading(false);
     }
   }, [slug]);
 
   useEffect(() => {
     void load();
+    return () => { readSeq.current++; };
   }, [load]);
 
-  const runWorkflow = async (workflowId: string, skuIdOverride?: string, noteOverride?: string) => {
+  useEffect(() => {
+    if ((tab === 'approvals' && revising) || (tab === 'facts' && editingSkuId) || busyKey) return;
+    const refresh = () => { if (!document.hidden) void load(true); };
+    const timer = window.setInterval(refresh, tab === 'approvals' ? 4000 : 20000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load, tab, busyKey, revising, editingSkuId]);
+
+  useEffect(() => {
+    if (error || notice) feedback.current?.scrollIntoView({ block: 'start' });
+  }, [error, notice]);
+
+  const runWorkflow = async (workflowId: string, skuIdOverride?: string) => {
+    const fromForm = tab === 'workflows';
+    const live = fromForm && wfUseLiveAi;
     const sku = skuIdOverride || wfSkuId || 'SKU-AM-X1';
     setBusyKey(`run:${workflowId}:${sku}`);
     setError('');
@@ -141,15 +200,16 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
       const res = await packs.demoRun(slug, {
         workflow_id: workflowId,
         sku_id: sku,
-        custom_note: noteOverride ?? wfNote,
-        use_live_ai: wfUseLiveAi,
-        project_id: wfProjectId,
+        custom_note: fromForm ? wfNote : '',
+        use_live_ai: live,
+        project_id: fromForm ? wfProjectId : '',
       });
       setDemo(res.demo);
       setSelectedDlvId(res.deliverable.id);
       setRevising(false);
       setTab('approvals');
-      setNotice(`已生成「${res.deliverable.title}」，已锁定 SHA-256 哈希待审批（可就地批准、改稿验证作废或一键推送 Argi IM 审批）。`);
+      setWfUseLiveAi(false);
+      setNotice(`已生成「${res.deliverable.title}」 · ${generationLabel(res.deliverable)}。审批通过后可导出。`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -157,9 +217,18 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
     }
   };
 
-  const activeDlv = demo?.deliverables.find((d) => d.id === selectedDlvId) || demo?.deliverables[0] || null;
+  const activeDlv = demo?.deliverables.find((d) => d.id === selectedDlvId);
+  const oldLink = Boolean(activeDlv && linkedVersion && Number(linkedVersion) !== activeDlv.revision);
+  useEffect(() => { setApproveNote(''); }, [activeDlv?.payload_hash]);
+  useEffect(() => {
+    if (tab === 'approvals' && link.has('deliverable') && demo && !notice) {
+      document.getElementById('pack-demo-detail')?.scrollIntoView({ block: 'start' });
+    }
+  }, [Boolean(demo), tab]);
 
   const handleStartRevise = (d: DemoDeliverable) => {
+    readSeq.current++;
+    setEditHash(d.payload_hash);
     setReviseText(d.content);
     setReviseReason('');
     setRevising(true);
@@ -170,9 +239,10 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
     setBusyKey('revise');
     setError('');
     try {
-      const res = await packs.demoRevise(slug, activeDlv.id, reviseText, reviseReason);
+      const res = await packs.demoRevise(slug, activeDlv.id, reviseText, reviseReason, editHash);
       setDemo(res.demo);
       setRevising(false);
+      setSelectedDlvId(res.deliverable.id);
       setNotice(`已保存修订版 v${res.deliverable.revision}，旧版哈希已自动作废并重新锁定待审。`);
     } catch (e) {
       setError(errorMessage(e));
@@ -202,9 +272,9 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
     setBusyKey('push-im');
     setError('');
     try {
-      const res = await packs.demoPushIm(slug, activeDlv.id, selectedImGroup);
+      const res = await packs.demoPushIm(slug, activeDlv.id, selectedImGroup, activeDlv.payload_hash);
       setDemo(res.demo);
-      setNotice(`已推送审批卡到 Argi IM 群「${res.channel_name}」！负责人可直接在 Argi IM 里点通过/驳回并实时回写此处。`);
+      setNotice(`已推送到「${res.channel_name}」。群内审批结果会自动同步。`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -213,7 +283,12 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
   };
 
   const handleDownload = (d: DemoDeliverable) => {
-    const blob = new Blob([d.content], { type: 'text/markdown;charset=utf-8' });
+    if (d.status !== 'APPROVED') return;
+    const header = [
+      '# 体验样例 · 已批准交付', `稿件 ${d.id} · v${d.revision} · ${generationLabel(d)}`,
+      `审批人 ${d.decided_by} · ${d.decided_at}`, `SHA-256 ${d.payload_hash}`,
+    ].join('\n\n');
+    const blob = new Blob([header, '\n\n', d.content], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -223,12 +298,19 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
   };
 
   const handleReset = async () => {
+    if (!window.confirm('这会重置本租户所有成员共享的样例数据，现有待审稿和群卡将失效。确认重置？')) return;
     setBusyKey('reset');
     setError('');
     try {
       const res = await packs.demoReset(slug);
       setDemo(res.demo);
-      setSelectedDlvId(res.demo.deliverables[0]?.id || '');
+      setSelectedDlvId('');
+      setEditingSkuId('');
+      setRevising(false);
+      setTab('overview');
+      setWfUseLiveAi(false);
+      setWfNote('');
+      setWfProjectId('');
       setNotice('已重置为干净的初始跨境电商体验样例数据。');
     } catch (e) {
       setError(errorMessage(e));
@@ -238,6 +320,8 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
   };
 
   const openFactEditor = (sku: DemoSku) => {
+    readSeq.current++;
+    setFactVersion(sku.fact_card.version);
     setEditingSkuId(sku.sku_id);
     setClaimsDraft((sku.fact_card.verified_claims || []).join('\n'));
     setForbiddenDraft((sku.fact_card.forbidden_claims || []).join('\n'));
@@ -250,10 +334,11 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
     try {
       const claims = claimsDraft.split('\n').map((x) => x.trim()).filter(Boolean);
       const forb = forbiddenDraft.split('\n').map((x) => x.trim()).filter(Boolean);
-      const res = await packs.demoUpdateFactCard(slug, editingSkuId, claims, forb);
+      const res = await packs.demoUpdateFactCard(slug, editingSkuId, claims, forb, factVersion);
       setDemo(res.demo);
       setEditingSkuId('');
-      setNotice(`已更新 ${editingSkuId} 商品事实卡，后续生成的短视频脚本和营销方案将严格遵守新红线。`);
+      setNotice(res.sku.fact_card.version === factVersion ? '事实卡没有变更。' :
+        `${editingSkuId} 事实卡已更新至 v${res.sku.fact_card.version}。${res.invalidated_count} 份旧待审稿已失效。`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -279,7 +364,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
   const pendingCount = demo.deliverables.filter((d) => d.status === 'WAITING_APPROVAL').length;
 
   return (
-    <main className="flex-1 min-h-0 overflow-auto bg-panel">
+    <main className="flex-1 min-w-0 min-h-0 overflow-auto bg-panel [overflow-wrap:anywhere]">
       <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
         {/* 顶部清晰定位横幅：显式标注体验样例 + 4 步业务主线 */}
         <section className="rounded-2xl border border-brand/25 bg-gradient-to-br from-brand/10 via-surface to-surface p-5 space-y-4">
@@ -293,30 +378,30 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
               </div>
               <h1 className="text-xl sm:text-2xl font-bold text-ink">{demo.pack_name} · 一键体验工作舱</h1>
               <p className="text-xs sm:text-sm text-muted max-w-3xl">
-                无需 6 步配置，直接体验行业包完整业务价值：从实时经营告警出发，由 4 位行业数字员工协同诊断并生成受合规红线约束的营销方案与短视频分镜，经 Argi IM 审批后交付归档。
+                基于共享的样例订单和商品事实卡生成诊断、营销方案与分镜脚本。可推送至实际 IM 群，获批后可导出。这里不会连接店铺、投放广告或发布视频。
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleReset}
-                disabled={busyKey === 'reset'}
+                disabled={!demo.can_reset || Boolean(busyKey)}
                 className={secondary + ' text-xs'}
-                title="恢复初始体验数据"
+                title={demo.can_reset ? '恢复初始体验数据' : '仅管理员可以重置共享样例'}
               >
                 <RotateCcw className="w-3.5 h-3.5" /> 重置样例
               </button>
               <a
-                href="/im/"
+                href={activeDlv?.im_channel_id ? `/im/?channel=${encodeURIComponent(activeDlv.im_channel_id)}` : '/im/'}
                 target="_blank"
                 rel="noreferrer"
                 className={secondary + ' text-xs'}
               >
-                <MessagesSquare className="w-3.5 h-3.5 text-brand" /> 打开 Argi IM 审批群 <ArrowUpRight className="w-3 h-3" />
+                <MessagesSquare className="w-3.5 h-3.5 text-brand" /> {activeDlv?.im_channel_id ? '打开审批群' : '打开 Argi IM'} <ArrowUpRight className="w-3 h-3" />
               </a>
               {onOpenFormalSetup && (
                 <button type="button" onClick={onOpenFormalSetup} className={primary + ' text-xs'}>
-                  正式接入自有店铺 / 授权配置
+                  查看授权与手动导入
                 </button>
               )}
             </div>
@@ -326,9 +411,9 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
             {[
               { step: '①', title: '看经营告警', desc: '定位销量骤降/缺货 SKU', target: 'overview' as DemoTab },
-              { step: '②', title: '一键跑 AI 流程', desc: '生成营销方案与 3 版短视频脚本', target: 'workflows' as DemoTab },
-              { step: '③', title: 'IM / 哈希锁审批', desc: '改稿自动作废旧审，防错发', target: 'approvals' as DemoTab },
-              { step: '④', title: '事实卡合规底盘', desc: '编辑参数证据与禁止宣称红线', target: 'facts' as DemoTab },
+              { step: '②', title: '生成样例稿', desc: '生成营销方案与 3 版短视频脚本', target: 'workflows' as DemoTab },
+              { step: '③', title: '审稿与交付', desc: '改稿自动作废旧审，防错发', target: 'approvals' as DemoTab },
+              { step: '④', title: '商品事实卡', desc: '编辑参数证据与禁止宣称红线', target: 'facts' as DemoTab },
             ].map((s) => (
               <button
                 key={s.step}
@@ -350,21 +435,24 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
           </div>
         </section>
 
-        {error && <Alert>{error}</Alert>}
-        {notice && (
-          <div className="px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice('')} className="cursor-pointer opacity-70 hover:opacity-100">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+        <div ref={feedback} role="status" className="empty:hidden">
+          {error && <Alert>{error}</Alert>}
+          {syncError && <Alert>{syncError}</Alert>}
+          {notice && (
+            <div className="px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+              <span>{notice}</span>
+              <button type="button" aria-label="关闭提示" onClick={() => setNotice('')} className="cursor-pointer opacity-70 hover:opacity-100">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* 主导航标签 */}
         <div className="flex items-center gap-2 flex-wrap border-b border-line pb-3">
           {[
             { id: 'overview' as DemoTab, label: '经营总览 & 智能预警', icon: BarChart3 },
-            { id: 'workflows' as DemoTab, label: '数字员工 & 一键业务流', icon: Bot },
+            { id: 'workflows' as DemoTab, label: '业务流程', icon: Bot },
             { id: 'approvals' as DemoTab, label: `审批队列 & 交付报告${pendingCount ? ` (${pendingCount} 待审)` : ''}`, icon: FileCheck2 },
             { id: 'facts' as DemoTab, label: 'SKU 事实卡 & 合规红线', icon: ShieldCheck },
           ].map((t) => {
@@ -408,15 +496,15 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
             <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-ink">AI 经营异常监测与一键处置（预置体验 SKU）</h2>
+                  <h2 className="text-sm font-semibold text-ink">样例商品经营预警</h2>
                   <p className="text-xs text-muted mt-0.5">
-                    已汇总 {demo.channels.join(' · ')} 近 7 日样例数据。点击异常商品右侧按钮，立即由数字员工团队输出方案并推送审批。
+                    已汇总 {demo.channels.join(' · ')} 近 7 日样例数据。快捷操作使用免费样例模板。如需关联项目或调用模型，请到「业务流程」设置。
                   </p>
                 </div>
                 <button
                   type="button"
-                  disabled={Boolean(busyKey)}
-                  onClick={() => runWorkflow('daily_morning_brief', 'SKU-AM-BLADE6')}
+                  disabled={!demo.can_run || Boolean(busyKey)}
+                  onClick={() => runWorkflow('daily_morning_brief')}
                   className={secondary + ' text-xs'}
                 >
                   {busyKey.startsWith('run:daily_morning_brief') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-brand" />}
@@ -426,7 +514,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
 
               <div className="space-y-3">
                 {demo.skus.map((sku) => {
-                  const st = SKU_STATUS_META[sku.status] || SKU_STATUS_META.healthy;
+                  const st = SKU_STATUS_META[sku.status] || SKU_STATUS_META.insufficient_data;
                   const StIcon = st.icon;
                   return (
                     <div
@@ -443,21 +531,21 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                         </div>
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                           <span>售价 <b className="text-ink">{sku.price}</b></span>
-                          <span>7日销量 <b className="text-ink">{sku.sales_7d_qty} 件</b>（<b className={sku.sales_change_pct < 0 ? 'text-red-500' : 'text-emerald-600'}>{sku.sales_change_pct > 0 ? '+' : ''}{sku.sales_change_pct}%</b>）</span>
-                          <span>7日净额 <b className="text-ink">¥{sku.sales_7d_cny.toLocaleString()}</b></span>
-                          <span>毛利率 <b className="text-ink">{sku.margin_pct}%</b></span>
-                          <span>退货率 <b className={sku.refund_rate_pct > 5 ? 'text-orange-600' : 'text-ink'}>{sku.refund_rate_pct}%</b></span>
-                          <span>可售天数 <b className={sku.dos_days <= 7 ? 'text-red-500' : 'text-ink'}>{sku.dos_days} 天</b></span>
+                          <span>7日销量 <b className="text-ink">{metric(sku.sales_7d_qty, ' 件')}</b>（<b className={(sku.sales_change_pct ?? 0) < 0 ? 'text-red-500' : 'text-emerald-600'}>{(sku.sales_change_pct ?? 0) > 0 ? '+' : ''}{metric(sku.sales_change_pct, '%')}</b>）</span>
+                          <span>7日净额 <b className="text-ink">{sku.sales_7d_cny == null ? '缺数据' : `¥${metric(sku.sales_7d_cny)}`}</b></span>
+                          <span>毛利率 <b className="text-ink">{metric(sku.margin_pct, '%')}</b></span>
+                          <span>退款率 <b className={(sku.refund_rate_pct ?? 0) > 5 ? 'text-orange-600' : 'text-ink'}>{metric(sku.refund_rate_pct, '%')}</b></span>
+                          <span>可售天数 <b className={sku.dos_days != null && sku.dos_days < 7 ? 'text-red-500' : 'text-ink'}>{metric(sku.dos_days, ' 天')}</b></span>
                         </div>
                         <div className="text-xs text-ink/90 bg-surface border border-line/80 rounded-lg px-3 py-2">
-                          <span className="font-medium text-brand">AI 监测提示：</span>
+                          <span className="font-medium text-brand">样例分析　</span>
                           {sku.alert_title} — {sku.alert_reason}
                         </div>
                       </div>
                       <div className="flex flex-wrap lg:flex-col gap-2 shrink-0">
                         <button
                           type="button"
-                          disabled={Boolean(busyKey)}
+                          disabled={!demo.can_run || Boolean(busyKey)}
                           onClick={() => runWorkflow('sales_drop_diagnosis', sku.sku_id)}
                           className={primary + ' text-xs justify-center'}
                         >
@@ -466,11 +554,11 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                           ) : (
                             <Sparkles className="w-3.5 h-3.5" />
                           )}
-                          AI 诊断 + 营销方案
+                          诊断与营销方案
                         </button>
                         <button
                           type="button"
-                          disabled={Boolean(busyKey)}
+                          disabled={!demo.can_run || Boolean(busyKey)}
                           onClick={() => runWorkflow('short_video_pack', sku.sku_id)}
                           className={secondary + ' text-xs justify-center'}
                         >
@@ -492,7 +580,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
             <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-ink">全渠道标准化订单流水（体验样例）</h2>
-                <span className="text-[11px] text-muted">归因口径：7 天点击 / 1 天浏览 UTM 归因</span>
+                <span className="text-[11px] text-muted">近 7 日样例</span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
@@ -503,6 +591,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                       <th className="py-2 pr-3">SKU</th>
                       <th className="py-2 pr-3">数量</th>
                       <th className="py-2 pr-3">销售净额</th>
+                      <th className="py-2 pr-3">退款额</th>
                       <th className="py-2 pr-3">贡献毛利</th>
                       <th className="py-2 pr-3">内容归因</th>
                       <th className="py-2">状态</th>
@@ -515,8 +604,9 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                         <td className="py-2.5 pr-3">{o.channel}</td>
                         <td className="py-2.5 pr-3 font-mono">{o.sku_id}</td>
                         <td className="py-2.5 pr-3">{o.qty}</td>
-                        <td className="py-2.5 pr-3 font-medium">¥{o.net_cny.toLocaleString()}</td>
-                        <td className="py-2.5 pr-3 text-emerald-600 dark:text-emerald-400 font-medium">¥{o.margin_cny.toLocaleString()}</td>
+                        <td className="py-2.5 pr-3 font-medium">{o.net_cny == null ? '缺数据' : `¥${metric(o.net_cny)}`}</td>
+                        <td className="py-2.5 pr-3">{o.refund_cny == null ? '缺数据' : `¥${metric(o.refund_cny)}`}</td>
+                        <td className="py-2.5 pr-3 text-emerald-600 dark:text-emerald-400 font-medium">{o.margin_cny == null ? '缺数据' : `¥${metric(o.margin_cny)}`}</td>
                         <td className="py-2.5 pr-3"><span className="px-2 py-0.5 rounded bg-subtle font-mono text-[11px]">{o.attribution}</span></td>
                         <td className="py-2.5">{o.status}</td>
                       </tr>
@@ -528,12 +618,12 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
           </div>
         )}
 
-        {/* TAB 2: 数字员工 & 一键业务流 */}
+        {/* TAB 2: 业务流程 */}
         {tab === 'workflows' && (
           <div className="space-y-5">
             {/* 4 位内置数字员工 */}
             <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5 space-y-3">
-              <h2 className="text-sm font-semibold text-ink">本行业包预装数字员工团队（4 位协同分工）</h2>
+              <h2 className="text-sm font-semibold text-ink">样例中的四个业务角色</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {demo.digital_employees.map((de) => (
                   <div key={de.id} className="rounded-xl border border-line bg-panel/60 p-3.5 space-y-2">
@@ -550,7 +640,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                       </div>
                     </div>
                     <p className="text-xs text-muted leading-relaxed">{de.role}</p>
-                    <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">● {de.status}</div>
+                    <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">样例角色</div>
                   </div>
                 ))}
               </div>
@@ -575,7 +665,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                   </select>
                 </label>
                 <label className="space-y-1 text-xs">
-                  <span className="text-muted font-medium">同步沉淀交付物到项目（可选）</span>
+                  <span className="text-muted font-medium">审批通过后归档到项目（可选）</span>
                   <select
                     value={wfProjectId}
                     onChange={(e) => setWfProjectId(e.target.value)}
@@ -597,20 +687,23 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                       checked={wfUseLiveAi}
                       onChange={(e) => setWfUseLiveAi(e.target.checked)}
                     />
-                    <span className="text-xs text-ink">调用当前生效大模型实时生成（默认秒出样例）</span>
+                    <span className="text-xs text-ink">在模板上追加实时模型建议</span>
                   </div>
                 </label>
               </div>
               <label className="block space-y-1 text-xs">
-                <span className="text-muted font-medium">给数字员工的补充业务指令（可选）</span>
+                <span className="text-muted font-medium">补充业务要求（可选）</span>
                 <input
                   value={wfNote}
                   onChange={(e) => setWfNote(e.target.value)}
-                  placeholder="例如：重点面向北美庭院业主，强调不埋线与 45° 爬坡，预算控制在 $1,500 以内"
+                  placeholder="例如，优先列出需要运营团队核对的事项"
                   className="w-full px-3 py-2 rounded-xl border border-line bg-panel text-ink text-xs"
                 />
               </label>
 
+              <p className="text-xs text-muted" role="status">
+                {wfUseLiveAi ? '将发送样例订单、商品事实卡和补充要求给当前模型，平台通道可能消耗积分。失败时可重试，或取消勾选改用模板。' : '使用免费模板，补充要求只作策划备注。经营晨报汇总所有商品。'}
+              </p>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2">
                 {demo.workflows.map((wf) => (
                   <div key={wf.id} className="rounded-2xl border border-line bg-panel/60 p-4 flex flex-col justify-between gap-4">
@@ -634,12 +727,12 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                     </div>
                     <button
                       type="button"
-                      disabled={Boolean(busyKey)}
+                      disabled={!demo.can_run || Boolean(busyKey)}
                       onClick={() => runWorkflow(wf.id)}
                       className={primary + ' w-full justify-center text-xs'}
                     >
                       {busyKey.startsWith(`run:${wf.id}`) ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                      立即运行并送审
+                      {wfUseLiveAi ? '调用模型并生成待审稿' : '生成样例待审稿'}
                     </button>
                   </div>
                 ))}
@@ -654,20 +747,23 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
             <aside className="rounded-2xl border border-line bg-surface p-3 space-y-2">
               <div className="flex items-center justify-between px-1">
                 <h2 className="text-xs font-semibold text-ink">交付与审批队列 ({demo.deliverables.length})</h2>
-                <button type="button" onClick={() => load()} className="p-1 rounded hover:bg-subtle text-muted cursor-pointer" title="刷新审批状态">
+                <button type="button" disabled={revising || Boolean(busyKey)} onClick={() => load()} className="p-1 rounded hover:bg-subtle text-muted cursor-pointer" title="刷新审批状态">
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="space-y-1.5 max-h-[60vh] overflow-y-auto">
+              <div className="space-y-1.5 max-h-40 lg:max-h-[60vh] overflow-y-auto">
                 {demo.deliverables.map((d) => {
                   const st = DLV_STATUS_META[d.status];
                   const active = activeDlv?.id === d.id;
                   return (
                     <button
                       key={d.id}
+                      disabled={Boolean(busyKey)}
                       type="button"
                       onClick={() => {
                         setSelectedDlvId(d.id);
+                        setNotice('');
+                        setError('');
                         setRevising(false);
                       }}
                       className={`w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1 ${
@@ -677,7 +773,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                       <div className="text-xs font-semibold text-ink line-clamp-2">{d.title}</div>
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className={`px-1.5 py-0.5 rounded border ${st.cls}`}>{st.label}</span>
-                        <span className="text-muted font-mono">v{d.revision}</span>
+                        <span className="text-muted font-mono">{d.id.slice(-6)} · v{d.revision}</span>
                       </div>
                     </button>
                   );
@@ -686,7 +782,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
             </aside>
 
             {activeDlv ? (
-              <article className="rounded-2xl border border-line bg-surface p-5 space-y-4 min-w-0">
+              <article id="pack-demo-detail" className="rounded-2xl border border-line bg-surface p-5 space-y-4 min-w-0">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -703,12 +799,18 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                       执行角色：{activeDlv.actor_name} · 目标：{activeDlv.target} · 更新于 {dateTime(activeDlv.updated_at)}
                     </p>
                   </div>
+                  <div className="w-full text-xs text-muted space-y-1">
+                    {activeDlv.custom_note && <p>策划备注　{activeDlv.custom_note}</p>}
+                    <p>{generationLabel(activeDlv)}{activeDlv.fact_card_snapshot?.version ? ' · 事实卡 v' + activeDlv.fact_card_snapshot.version : ''}</p>
+                    {activeDlv.project_id && <p>项目 {projects.find(p => p.id === activeDlv.project_id)?.name || activeDlv.project_id} · {activeDlv.project_deliverable_id ? '已归档 v' + activeDlv.project_version : '仅在本版获批后归档'}</p>}
+                    {oldLink && <Alert>原卡指向 v{linkedVersion}，当前已更新。请核对新稿后再审批。</Alert>}
+                  </div>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => handleDownload(activeDlv)} className={secondary + ' text-xs'}>
+                    <button type="button" disabled={activeDlv.status !== 'APPROVED' || revising || Boolean(syncError)} onClick={() => handleDownload(activeDlv)} className={secondary + ' text-xs'}>
                       <Download className="w-3.5 h-3.5" /> 导出 Markdown
                     </button>
-                    <button type="button" onClick={() => handleStartRevise(activeDlv)} className={secondary + ' text-xs'}>
-                      <Pencil className="w-3.5 h-3.5" /> 在线改稿（体验哈希重锁）
+                    <button type="button" disabled={!activeDlv.can_revise || revising || Boolean(busyKey)} onClick={() => handleStartRevise(activeDlv)} className={secondary + ' text-xs'}>
+                      <Pencil className="w-3.5 h-3.5" /> 改稿重审
                     </button>
                   </div>
                 </div>
@@ -728,7 +830,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                     <input
                       value={reviseReason}
                       onChange={(e) => setReviseReason(e.target.value)}
-                      placeholder="修订说明（例如：调整预算上限为 $1,000，补充独立站捆绑赠品）"
+                      placeholder="修订说明（可选）"
                       className="w-full px-3 py-2 rounded-xl border border-line bg-surface text-xs text-ink"
                     />
                     <div className="flex justify-end gap-2">
@@ -754,12 +856,13 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                       <ShieldAlert className="w-4 h-4 text-brand" /> 审批闸门与 Argi IM 联动
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {imGroups.length > 0 && (
+                      {activeDlv.can_send && !revising && imGroups.length > 0 && (
                         <select
                           value={selectedImGroup}
                           onChange={(e) => setSelectedImGroup(e.target.value)}
-                          className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-ink"
+                          className="max-w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface text-xs text-ink"
                         >
+                          <option value="">选择审批群</option>
                           {imGroups.map((g) => (
                             <option key={g.id} value={g.id}>
                               推送至：{g.name}
@@ -767,24 +870,29 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                           ))}
                         </select>
                       )}
-                      <button
+                      {activeDlv.can_send && !revising && (imGroups.length > 0 ? <button
                         type="button"
-                        disabled={busyKey === 'push-im'}
+                        disabled={Boolean(busyKey) || !selectedImGroup || Boolean(syncError)}
                         onClick={handlePushIm}
                         className={secondary + ' text-xs'}
                       >
                         {busyKey === 'push-im' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5 text-brand" />}
-                        一键推到 Argi IM 审批
-                      </button>
+                        推到 Argi IM 审批
+                      </button> : <span className="text-xs text-muted">请先在 IM 创建或加入群聊</span>)}
                     </div>
                   </div>
 
-                  {activeDlv.status === 'WAITING_APPROVAL' ? (
+                  {activeDlv.status === 'WAITING_APPROVAL' && !activeDlv.can_approve && (
+                    <p className="text-xs text-muted">
+                      {activeDlv.im_channel_id && activeDlv.can_send ? '请确认审批权限和群卡状态，已撤回的卡片需重新推送。' : '等待有权限的成员审批。'}
+                    </p>
+                  )}
+                  {activeDlv.status === 'WAITING_APPROVAL' && activeDlv.can_approve && !revising && !syncError ? (
                     <div className="space-y-2.5 pt-1">
                       <input
                         value={approveNote}
                         onChange={(e) => setApproveNote(e.target.value)}
-                        placeholder="填写负责人审批意见（选填，例如：同意按此组合策略上线，控制预算在 $1,200 内）"
+                        placeholder="填写审批意见（选填）"
                         className="w-full px-3 py-2 rounded-xl border border-line bg-surface text-xs text-ink"
                       />
                       <div className="flex flex-wrap justify-end gap-2">
@@ -822,9 +930,12 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                     {activeDlv.history.map((h, i) => (
                       <div key={i} className="p-2.5 rounded-lg bg-panel border border-line/70 flex flex-wrap items-center justify-between gap-2">
                         <span>
-                          <b>v{h.revision}</b> · {h.status} · {h.note}
+                          <b>v{h.revision}</b> · {DLV_STATUS_META[h.status as DemoDeliverable['status']]?.label || h.status} · {h.note}
                         </span>
                         <code className="text-[11px] font-mono text-muted">SHA-256 {h.payload_hash.slice(0, 20)}…</code>
+                        {h.content && <details className="w-full"><summary className="cursor-pointer">查看历史正文</summary>
+                          <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words">{h.content}</pre>
+                        </details>}
                       </div>
                     ))}
                   </div>
@@ -832,7 +943,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
               </article>
             ) : (
               <div className="rounded-2xl border border-line bg-surface p-8 text-center text-xs text-muted">
-                请点击左侧交付物或在「经营总览」一键生成诊断方案。
+                {selectedDlvId ? '原稿已移除或样例已重置，请重新选择稿件。' : '请选择交付物或在经营总览生成诊断方案。'}
               </div>
             )}
           </div>
@@ -862,8 +973,9 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                       <div>
                         <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-subtle text-ink">{sku.sku_id}</span>
                         <h3 className="text-sm font-semibold text-ink mt-1">{sku.name}</h3>
+                        <p className="text-xs text-muted">事实卡 v{sku.fact_card.version} · {sku.fact_card.source}</p>
                       </div>
-                      {!editing && (
+                      {!editing && demo.can_edit_facts && (
                         <button type="button" onClick={() => openFactEditor(sku)} className={secondary + ' text-xs'}>
                           <Pencil className="w-3 h-3" /> 编辑事实卡
                         </button>
@@ -918,7 +1030,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug = 'ai-hardware'
                           </ul>
                         </div>
                         <div className="pt-1 border-t border-line/60 text-[11px] text-muted">
-                          授权实拍素材：{sku.fact_card.assets_ready.join(' · ')}
+                          样例素材清单　{sku.fact_card.assets_ready.join(' · ')}
                         </div>
                       </>
                     )}

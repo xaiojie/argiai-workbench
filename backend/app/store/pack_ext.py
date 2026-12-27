@@ -236,10 +236,12 @@ class PackStoreMixin:
         return [r["connector"] for r in rows]
 
     def give_pack_entitlement(
-        self, *, tenant_id: str, pack_id: str, version: str, kind: str, days: int | None, preserve_expiry: bool
+        self, *, tenant_id: str, pack_id: str, version: str, kind: str, days: int | None, preserve_expiry: bool,
+        self_service: bool = False,
     ) -> dict:
         with self.pack_task_tx() as conn:
-            if not self._pack_definition(conn, pack_id)["listed"]:
+            definition = self._pack_definition(conn, pack_id)
+            if not definition["listed"]:
                 raise _conflict("请先上架行业包")
             tenant = self._fetchone(
                 conn, "SELECT id,status FROM tenants WHERE id=?" + self._pack_for_update, (tenant_id,)
@@ -257,6 +259,11 @@ class PackStoreMixin:
                 "SELECT * FROM pack_entitlement WHERE tenant_id=? AND pack_id=?" + self._pack_for_update,
                 (tenant_id, pack_id),
             )
+            if self_service:
+                if existing:
+                    raise _conflict("本空间已有授权记录，请查看当前授权或联系平台续期")
+                if kind != "trial" or version != definition["active_version"] or not days or not 1 <= days <= 90:
+                    raise _conflict("只能试用当前上架版本，最长 90 天")
             if preserve_expiry:
                 if not existing or _status(existing) != "active" or offer["id"] != existing["offer_id"]:
                     raise _conflict("仅有效的同类授权可保留到期时间")

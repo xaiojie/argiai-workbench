@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.pack_demo import build_initial_demo_state
+from app.store.pack_demo_sync import demo_tx
 from app.core.security import hash_password
 
 DEMO_ORG_PASSWORD = "ArgiDemo@2026!"
@@ -195,12 +195,6 @@ def seed_im_demo_organization(
         bots.append(_ensure_demo_bot(ctn, tenant_id, actor_user["id"], bspec))
     bot_by_handle = {b["handle"]: b for b in bots}
 
-    demo_state = ctn.store.get_pack_demo_state(tenant_id, "ai-hardware")
-    if not demo_state:
-        demo_state = build_initial_demo_state()
-        ctn.store.save_pack_demo_state(tenant_id, "ai-hardware", demo_state)
-    first_dlv = (demo_state.get("deliverables") or [None])[0]
-
     demo_file_rel = "demo_q1_overseas_brief.md"
     try:
         fs = ctn.files_for_tenant(tenant_id)
@@ -208,9 +202,9 @@ def seed_im_demo_organization(
             fs.write_text(
                 demo_file_rel,
                 "# AI 硬件出海 Q1 增长攻坚简报（演示样例）\n\n"
-                "- **重点商品**：ArgiMow X1 无边界 RTK 智能割草机（近 7 日环比 -34.2%）\n"
-                "- **高毛利耗材**：钛合金替换刀片 6 片装（美东仓仅剩 6 天可售，需暂停投流）\n"
-                "- **核心行动**：上线「主机+1年刀片订阅」组合包 + 发布 3 支实拍竖屏短视频。\n",
+                "- **重点商品**：ArgiMow X1 智能割草机，核对近期订单明细与退款。\n"
+                "- **高毛利耗材**：钛合金替换刀片，投流前请核对可售库存与补货计划。\n"
+                "- **核心行动**：评估组合包，准备三条竖屏实拍脚本，仅供内部审批演练。\n",
             )
     except Exception:
         pass
@@ -218,7 +212,7 @@ def seed_im_demo_organization(
     group_name = "AI 硬件出海 Q1 增长攻坚群（演示）"
     all_channels = ctn.store.list_im_channels(tenant_id=tenant_id)
     demo_group = next(
-        (c for c in all_channels if c.get("name") == group_name or c.get("source_object_id") == "demo-q1-growth"),
+        (c for c in all_channels if c.get("kind") == "group" and c.get("source_object_id") == "demo-q1-growth"),
         None,
     )
     member_user_ids = list({actor_user["id"], *[u["id"] for u in users]})
@@ -226,7 +220,11 @@ def seed_im_demo_organization(
 
     if demo_group and reset:
         with ctn.store._lock, ctn.store._conn() as conn:
-            cur = ctn.store._exec(conn, "DELETE FROM im_messages WHERE channel_id=?", (demo_group["id"],))
+            # 审批卡属于跨端业务记录，单独重置演示对话不能删除其他稿件的有效凭据。
+            cur = ctn.store._exec(
+                conn, "DELETE FROM im_messages WHERE channel_id=? AND tenant_id=? AND msg_type<>'pack_approval'",
+                (demo_group["id"], tenant_id),
+            )
             if ctn.store.dialect == "mysql":
                 cur.close()
 
@@ -248,6 +246,10 @@ def seed_im_demo_organization(
             ),
             pinned=True,
         )
+    else:
+        members = set(demo_group.get("member_ids") or [])
+        if not members.issuperset(member_user_ids):
+            ctn.store.update_im_channel(demo_group["id"], {"member_ids": sorted(members.union(member_user_ids))})
     for uid in member_user_ids:
         ctn.store.upsert_channel_member(
             demo_group["id"],
@@ -258,8 +260,23 @@ def seed_im_demo_organization(
     for bid in bot_ids:
         ctn.store.upsert_channel_member(demo_group["id"], "bot", bid, role="member", agent_seat="executor")
 
+    existing_projects = ctn.store.list_projects(tenant_id, status="active")
+    demo_project = next((p for p in existing_projects if p["name"] == "AI 硬件出海 Q1 增长项目（示例）"), None)
+    if not demo_project:
+        demo_project = ctn.store.create_project(
+            tenant_id,
+            actor_user["username"],
+            {
+                "name": "AI 硬件出海 Q1 增长项目（示例）",
+                "description": "归拢 ArgiMow X1 主机止跌反击、短视频素材生产、耗材库存预警与全渠道毛利复盘的统一项目工作区。",
+                "color": "#7C3AED",
+                "member_ids": [actor_user["username"], *[u["username"] for u in users]],
+                "bot_ids": bot_ids,
+            },
+        )
+
     existing_msgs = ctn.store.list_im_messages(demo_group["id"], limit=20)
-    if len(existing_msgs) == 0:
+    if reset or not existing_msgs:
         pm = user_by_role["demo_pm"]
         ops = user_by_role["demo_ops"]
         dev = user_by_role["demo_dev"]
@@ -286,10 +303,8 @@ def seed_im_demo_organization(
             sender_name=b_fin["name"],
             sender_avatar=b_fin.get("avatar_color") or "#0EA5E9",
             content=(
-                "已核对近 7 日全渠道体验样例经营数据：\n"
-                "1. **主力主机 `SKU-AM-X1`**：近 7 日 112 台（¥198,240），**环比下跌 -34.2%**，主因 TikTok US 曝光下滑 48% + 竞品降价 $150，独立站加购率降至 2.6%。\n"
-                "2. **高毛利耗材 `SKU-AM-BLADE6`**：复购暴涨 +22.8%，但**美东仓仅剩 6 天可售**，建议立刻暂停站外投流排期。\n"
-                "3. **综合毛利**：当前贡献毛利率 34.0%，建议通过「主机 + 刀片订阅捆绑」反击，避免直接裸降价。"
+                "请在行业包「每日经营晨报」查看样例订单、退款和毛利明细。\n"
+                "主机 SKU-AM-X1 先核对销量变化，耗材 SKU-AM-BLADE6 结合库存和补货进度复核投放计划。"
             ),
             meta={"bot_handle": b_fin["handle"]},
         )
@@ -322,10 +337,10 @@ def seed_im_demo_organization(
             sender_name=b_mkt["name"],
             sender_avatar=b_mkt.get("avatar_color") or "#EC4899",
             content=(
-                "已结合 `SKU-AM-X1` 事实卡（RTK ±2cm / 45° 爬坡 / IPX6 防水，规避禁词红线）规划 3 组差异化脚本：\n"
-                "- **脚本 A（TikTok 痛点对比）**：暴晒埋线 vs 手机 8 分钟无线建图，主打「主机+1年刀片订阅立省 $120」；\n"
-                "- **脚本 B（YouTube Shorts 硬核实测）**：树荫 RTK 精度实测 + 3 分钟换刀片特写；\n"
-                "- **脚本 C（老客复购）**：90 天刀片磨损草尖对比，撬动高毛利耗材订阅。"
+                "先按 SKU-AM-X1 事实卡准备三条实拍方向，成片参数和承诺须逐项核实。\n"
+                "- 脚本 A：拍摄用户首次使用的全过程。\n"
+                "- 脚本 B：对比现场实拍和操作界面。\n"
+                "- 脚本 C：演示日常保养和耗材更换。"
             ),
             meta={"bot_handle": b_mkt["handle"]},
         )
@@ -336,7 +351,7 @@ def seed_im_demo_organization(
             sender_id=dev["id"],
             sender_name=dev["display_name"],
             sender_avatar=dev.get("avatar_color") or "#0EA5E9",
-            content="独立站捆绑套餐 SKU 映射和 UTM 7 天归因字段我这边已联调好，审批通过随时可切上线。",
+            content="这是演示群，审批只更新样例记录和关联项目，未连接独立站。",
         )
         ctn.store.add_im_message(
             tenant_id=tenant_id,
@@ -345,24 +360,8 @@ def seed_im_demo_organization(
             sender_id=fin["id"],
             sender_name=fin["display_name"],
             sender_avatar=fin.get("avatar_color") or "#10B981",
-            content="财务核算确认：捆绑赠送 1 年刀片 + 停机坪 5 折方案综合成本仅 $38，毛利率可稳守 33% 以上，比直接降价 $150 划算太多！",
+            content="组合包的折扣与毛利还需要结合真实成本核算，先保留为内部建议。",
         )
-
-        # 示范项目先建好，方便任务和交付物直接归属项目
-        existing_projects = ctn.store.list_projects(tenant_id)
-        demo_project = next((p for p in existing_projects if "Q1" in p["name"] or "出海" in p["name"]), None)
-        if not demo_project:
-            demo_project = ctn.store.create_project(
-                tenant_id,
-                actor_user["username"],
-                {
-                    "name": "AI 硬件出海 Q1 增长项目（示例）",
-                    "description": "归拢 ArgiMow X1 主机止跌反击、短视频素材生产、耗材库存预警与全渠道毛利复盘的统一项目工作区。",
-                    "color": "#7C3AED",
-                    "member_ids": [actor_user["username"], *[u["username"] for u in users]],
-                    "bot_ids": bot_ids,
-                },
-            )
 
         demo_task = ctn.store.create_task(
             title="【示例任务】ArgiMow X1 北美 Q1 营销反击与 3 版短视频交付包",
@@ -395,59 +394,23 @@ def seed_im_demo_organization(
             },
         )
 
-        if first_dlv:
-            approval_msg = ctn.store.add_im_message(
-                tenant_id=tenant_id,
-                channel_id=demo_group["id"],
-                sender_type="bot",
-                sender_id=b_xj["id"],
-                sender_name="行业包审批官",
-                sender_avatar="#10B981",
-                msg_type="pack_approval",
-                content=(
-                    f"📋 **行业包待审批交付物**：{first_dlv['title']}\n"
-                    f"- 关联商品：{first_dlv.get('sku_name') or first_dlv.get('sku_id')}\n"
-                    f"- 版本哈希：`v{first_dlv['revision']} · {first_dlv['payload_hash'][:12]}...`\n"
-                    f"- 请负责人在下方卡片直接点击「批准交付」或「驳回修改」，结果将实时同步回跨境电商行业包。"
-                ),
-                meta={
-                    "bot_handle": "xiaoji",
-                    "pack_slug": "ai-hardware",
-                    "deliverable_id": first_dlv["id"],
-                    "title": first_dlv["title"],
-                    "sku_id": first_dlv.get("sku_id", ""),
-                    "revision": first_dlv["revision"],
-                    "payload_hash": first_dlv["payload_hash"],
-                    "status": first_dlv["status"],
-                    "is_demo_sample": True,
-                },
-            )
-            first_dlv["im_channel_id"] = demo_group["id"]
-            first_dlv["im_message_id"] = approval_msg["id"]
-            ctn.store.save_pack_demo_state(tenant_id, "ai-hardware", demo_state)
-            if demo_project and not ctn.store.list_project_deliverables(demo_project["id"], tenant_id):
-                ctn.store.create_project_deliverable(
-                    demo_project["id"],
-                    tenant_id,
-                    {
-                        "task_id": demo_task["id"],
-                        "title": first_dlv["title"],
-                        "kind": "pack_output",
-                        "content": first_dlv["content"],
-                        "created_by": actor_user["username"],
-                    },
-                )
+        # 预置流程只使用原始样例，绝不把最近一次用户草稿转发到演示群，批准后才归档。
+        with demo_tx(ctn.store, tenant_id, "ai-hardware") as sync:
+            seed = next((d for d in sync.state["deliverables"] if d["id"] == sync.state.get("seed_id")), None)
+            if seed and seed["status"] == "WAITING_APPROVAL" and not seed.get("initiator_id") and not seed.get("im_message_id"):
+                seed["project_id"] = demo_project["id"]
+                sync.push(seed, demo_group["id"], actor_user["id"], actor_user["username"])
 
     dm_pairs = [
         (
             "user",
             user_by_role["demo_pm"],
-            "老板您好，我刚在《AI 硬件出海 Q1 增长攻坚群》拉齐了运营、研发和财务，X1 主机的营销反击方案也推到群里等您拍板啦。您可以用 demo_pm 账号在另一个浏览器登录直接和我实时互发测试！",
+            "老板您好，我刚在《AI 硬件出海 Q1 增长攻坚群》拉齐了运营、研发和财务，群内有示例任务和行业包审批演练。您可以用 demo_pm 账号在另一个浏览器登录直接和我实时互发测试！",
         ),
         (
             "user",
             user_by_role["demo_ops"],
-            "您好！美东仓刀片耗材库存只剩 6 天了，我在跨境电商行业包里点了一下「每日经营晨报」就能直接生成停投建议，非常顺手。",
+            "您好！行业包的「每日经营晨报」可以汇总样例订单与库存提醒。",
         ),
         (
             "bot",
@@ -478,21 +441,6 @@ def seed_im_demo_organization(
                 content=greeting,
                 meta={"bot_handle": target_obj.get("handle", "")} if target_type == "bot" else {},
             )
-
-    existing_projects = ctn.store.list_projects(tenant_id)
-    demo_project = next((p for p in existing_projects if "Q1" in p["name"] or "出海" in p["name"]), None)
-    if not demo_project:
-        demo_project = ctn.store.create_project(
-            tenant_id,
-            actor_user["username"],
-            {
-                "name": "AI 硬件出海 Q1 增长项目（示例）",
-                "description": "归拢 ArgiMow X1 主机止跌反击、短视频素材生产、耗材库存预警与全渠道毛利复盘的统一项目工作区。",
-                "color": "#7C3AED",
-                "member_ids": [actor_user["username"], *[u["username"] for u in users]],
-                "bot_ids": bot_ids,
-            },
-        )
 
     return {
         "ok": True,

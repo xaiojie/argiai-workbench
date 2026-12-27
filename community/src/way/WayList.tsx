@@ -8,7 +8,7 @@ import {
 import { readToolbox, toggleToolbox } from "../data/toolbox";
 import { fixedCategoriesFor } from "../data/taxonomy";
 import { Empty, ItemCard, Pager, SubNav, type Nav } from "./WayBits";
-import { PackSamples } from "./PackSamples";
+import { PackSamples, usePackSamples } from "./PackSamples";
 import { WayImmersive } from "./WayImmersive";
 import { MODULE_LABEL, normalize } from "./wayLang";
 
@@ -268,6 +268,12 @@ export function WayList({
     });
   }, [pageItems, typeSel, filter, q, matchesFacet]);
 
+  const solutions = config.route === "/capabilities/solutions";
+  const showPacks = solutions && filter === "全部" && typeSel === "全部" && !facet;
+  const packs = usePackSamples(solutions, q);
+  const count = filtered.length + (showPacks ? packs.items.length : 0);
+  const incomplete = showPacks && packs.phase !== "ready";
+
   const usePager = filtered.length > NO_PAGER_UNDER;
   const total = usePager ? Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)) : 1;
   const current = Math.min(page, total);
@@ -284,7 +290,7 @@ export function WayList({
   };
 
   return (
-    <div className="way-wrap">
+    <div className={solutions ? "way-wrap way-solutions" : "way-wrap"}>
       <div className="way-hero" style={{ paddingBottom: 0 }}>
         {/* v8.30：板块首页只留两行——板块名 + 一句主题语；
             原来第三层的分类/用法说明整段撤掉，不再叠标题和口号 */}
@@ -324,7 +330,7 @@ export function WayList({
 
         <SubNav module={config.module} activeRoute={config.route} onNavigate={onNavigate} />
 
-        {config.route === "/capabilities/solutions" && <PackSamples />}
+        {showPacks && <PackSamples catalog={packs} showEmpty={!q.trim()} />}
 
         {action || config.route === "/community/events" || config.route === "/community/circles" || config.route === "/community/daily" || config.route === "/community/opc" || config.route === "/community/opportunities" ? (
           <div style={{ marginTop: 14, display: "flex", gap: 10 }}>
@@ -460,7 +466,7 @@ export function WayList({
             }}
           >
             全部
-            <span className="cnt">{pageItems.length}</span>
+            <span className="cnt">{pageItems.length + packs.available}</span>
           </button>
           {typePool.map((f) => (
             <button
@@ -501,7 +507,7 @@ export function WayList({
             style={{ fontSize: 13, color: "var(--w-txt-2)" }}
             aria-live="polite"
           >
-            共 {filtered.length} 个结果
+            {incomplete ? `方案 ${filtered.length} 条` : `共 ${count} 个结果`}
           </span>
           {isWorks ? (
             <button
@@ -562,7 +568,7 @@ export function WayList({
         </div>
       ) : null}
 
-      {slice.length === 0 ? (
+      {!slice.length && (count > 0 || incomplete) ? null : slice.length === 0 ? (
         isMyTools ? (
           <Empty
             title="还没有加入工具"

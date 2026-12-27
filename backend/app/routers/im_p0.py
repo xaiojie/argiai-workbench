@@ -1266,10 +1266,10 @@ class ImPackApprovalDecideBody(BaseModel):
     pack_slug: str = "ai-hardware"
     deliverable_id: str = Field(..., min_length=1)
     decision: str = Field(..., pattern="^(approve|reject)$")
-    payload_hash: str = ""
-    note: str = ""
-    channel_id: str = ""
-    message_id: str = ""
+    payload_hash: str = Field(default="", max_length=64)
+    note: str = Field(default="", max_length=500)
+    channel_id: str = Field(..., min_length=1, max_length=64)
+    message_id: str = Field(..., min_length=1, max_length=64)
 
 
 @router.get("/demo/accounts")
@@ -1286,11 +1286,11 @@ def get_im_demo_accounts(
     }
 
 
-@router.post("/demo/seed")
+@router.post("/demo/seed", dependencies=[Depends(require_feature("im_group_chat")), Depends(require_feature("tasks"))])
 def seed_im_demo_org(
     body: SeedImDemoBody | None = None,
     request: Request = None,
-    principal: Principal = Depends(get_principal),
+    principal: Principal = Depends(require_perm("task.write")),
     ctn: Container = Depends(get_container),
 ):
     """一键为当前租户幂等初始化 Argi IM 演示组织（4 位可登录同事 + 3 位数字员工 + 协作群 + 私聊 + 任务卡与行业包审批卡）。"""
@@ -1318,66 +1318,21 @@ def seed_im_demo_org(
     return result
 
 
-@router.post("/pack-approval/decide")
+@router.post("/pack-approval/decide", dependencies=[Depends(require_feature("tasks"))])
 def decide_im_pack_approval_card(
     body: ImPackApprovalDecideBody,
-    principal: Principal = Depends(get_principal),
+    request: Request,
+    principal: Principal = Depends(require_feature("im_group_chat")),
     ctn: Container = Depends(get_container),
 ):
-    """在 Argi IM 群内直接批准/驳回行业包审批卡，实时同步更新行业包 Demo 状态与群内回执。"""
-    from app.core.pack_demo import build_initial_demo_state, decide_demo_deliverable
+    """IM 和工作台走同一审批事务，额外校验当前群和原卡身份。"""
+    from app.store.pack_demo_sync import demo_tx
 
-    state = ctn.store.get_pack_demo_state(principal.tenant_id, body.pack_slug)
-    if not state:
-        state = build_initial_demo_state()
-    item = next((d for d in state.get("deliverables", []) if d["id"] == body.deliverable_id), None)
-    if not item:
-        raise err("NOT_FOUND", "对应的行业包审批单不存在")
-
-    ok, msg = decide_demo_deliverable(
-        item,
-        decision=body.decision,
-        decided_by=principal.display_name or principal.username,
-        payload_hash=body.payload_hash,
-        note=body.note,
+    assert_user_can_speak_im(ctn, principal)
+    with demo_tx(ctn.store, principal.tenant_id, body.pack_slug) as sync:
+        item = sync.decide(principal, body.deliverable_id, body, via_im=True)
+    ctn.record_audit(
+        principal, action="im.pack_approval.decide", target_type="pack_demo", target_id=item["id"],
+        summary=f"IM 审批行业包样例 v{item['revision']} · {item['status']}", ip=get_client_ip(request),
     )
-    if not ok:
-        raise err("PACK_STATE_CONFLICT", msg, status=409)
-    ctn.store.save_pack_demo_state(principal.tenant_id, body.pack_slug, state)
-
-    # 同步更新原 IM 消息卡片 meta 状态，避免刷新后还显示待审批
-    if body.message_id:
-        old_msg = ctn.store.get_im_message(body.message_id)
-        if old_msg and old_msg["tenant_id"] == principal.tenant_id:
-            new_meta = {
-                **(old_msg.get("meta") or {}),
-                "status": item["status"],
-                "decided_by": item["decided_by"],
-                "decided_at": item["decided_at"],
-                "note": item["note"],
-            }
-            import json as _json
-
-            with ctn.store._lock, ctn.store._conn() as conn:
-                cur = ctn.store._exec(
-                    conn,
-                    "UPDATE im_messages SET meta_json=? WHERE id=?",
-                    (_json.dumps(new_meta, ensure_ascii=False), body.message_id),
-                )
-                if ctn.store.dialect == "mysql":
-                    cur.close()
-
-    target_cid = body.channel_id or item.get("im_channel_id") or ""
-    if target_cid and ctn.store.get_im_channel(target_cid):
-        verb = "✅ 已在 Argi IM 批准并交付" if body.decision == "approve" else "❌ 已在 Argi IM 驳回修改"
-        ctn.store.add_im_message(
-            tenant_id=principal.tenant_id,
-            channel_id=target_cid,
-            sender_type="bot",
-            sender_id="pack-approver",
-            sender_name="行业包审批官",
-            sender_avatar="#10B981",
-            msg_type="text",
-            content=f"{verb}：**{item['title']}**（v{item['revision']}）\n审批人：{principal.display_name or principal.username}｜意见：{item.get('note') or '无'}",
-        )
     return {"ok": True, "deliverable": item}

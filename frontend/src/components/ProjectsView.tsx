@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { openPackTask, summaryLabel, type PackTaskSummary } from './packs/summary';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
@@ -84,7 +85,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     }
   }, [selectedId]);
 
+  const workspaceSeq = useRef(0);
   const loadWorkspace = useCallback(async (pid: string) => {
+    const seq = ++workspaceSeq.current;
     if (!pid) {
       setWorkspace(null);
       return;
@@ -92,14 +95,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     setWsLoading(true);
     try {
       const res = await api.getProjectWorkspace(pid);
+      if (seq !== workspaceSeq.current) return;
       setWorkspace(res);
-      if (res.deliverables?.length && (!previewDlv || !res.deliverables.some((d: any) => d.id === previewDlv.id))) {
-        setPreviewDlv(res.deliverables[0]);
-      }
+      setPreviewDlv((prev: any) => res.deliverables?.find((d: any) => d.id === prev?.id) || res.deliverables?.[0] || null);
     } catch (e: any) {
       setError(e?.message || '加载项目工作区失败');
     } finally {
-      setWsLoading(false);
+      if (seq === workspaceSeq.current) setWsLoading(false);
     }
   }, []);
 
@@ -108,8 +110,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (selectedId) void loadWorkspace(selectedId);
-  }, [selectedId, loadWorkspace]);
+    const reload = () => { if (selectedId) void loadWorkspace(selectedId); };
+    reload();
+    const onFocus = () => { reload(); void loadProjects(); };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      workspaceSeq.current++;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [selectedId, loadWorkspace, loadProjects]);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,7 +184,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   };
 
   const handleDownloadDlv = (d: any) => {
-    const blob = new Blob([d.content || ''], { type: 'text/markdown;charset=utf-8' });
+    const source = d.pack_source;
+    const receipt = source ? `体验样例 · 已批准稿 ${source.deliverable_id} v${source.revision}\n\n${source.decided_by} · ${source.decided_at}\n\nSHA-256 ${source.payload_hash}\n\n` : '';
+    const blob = new Blob([receipt, d.content || ''], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -330,7 +341,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {[
                   { id: 'sessions' as ProjectSubTab, label: '对话记录', count: workspace.sessions?.length || 0, icon: MessageSquare },
-                  { id: 'tasks' as ProjectSubTab, label: '任务与审批', count: workspace.tasks?.length || 0, icon: ListTodo },
+                  { id: 'tasks' as ProjectSubTab, label: '任务与审批', count: (workspace.tasks?.length || 0) + (workspace.pack_tasks?.length || 0), icon: ListTodo },
                   { id: 'deliverables' as ProjectSubTab, label: '交付物版本', count: workspace.deliverables?.length || 0, icon: FileText },
                   { id: 'team' as ProjectSubTab, label: '数字员工团队', count: workspace.assigned_bots?.length || 0, icon: Bot },
                   { id: 'kb' as ProjectSubTab, label: '项目资料/知识库', count: workspace.kb_documents?.length || 0, icon: BookOpen },
@@ -396,13 +407,20 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             {subTab === 'tasks' && (
               <section className="rounded-2xl border border-line bg-surface p-5 space-y-3">
                 <h2 className="text-sm font-bold text-ink">项目任务列表（执行过程 · 人工审批 · 执行结果）</h2>
-                {(workspace.tasks || []).length === 0 ? (
+                {workspace.pack_tasks?.map((task: PackTaskSummary) => (
+                  <button key={task.id} type="button" onClick={() => openPackTask(task)}
+                    className="block w-full text-left p-3 rounded-xl border border-brand/30 hover:border-brand text-xs space-y-1">
+                    <span className="block font-medium text-ink">{task.title}</span>
+                    <span className="block text-muted">{summaryLabel(task)} → 查看任务</span>
+                  </button>
+                ))}
+                {!workspace.pack_tasks?.length && !workspace.tasks?.length ? (
                   <div className="p-6 text-center text-xs text-muted">
                     暂无任务，可在项目对话中一键「转为正式任务」或点击上方「组建数字员工团队协作」自动生成任务。
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {workspace.tasks.map((t: any) => (
+                    {workspace.tasks?.map((t: any) => (
                       <div key={t.id} className="p-3.5 rounded-xl border border-line bg-panel/60 flex flex-wrap items-center justify-between gap-3">
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-2">
@@ -510,6 +528,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         <div>
                           <div className="text-sm font-bold text-ink">{previewDlv.title} <span className="text-xs font-mono text-brand">v{previewDlv.version}</span></div>
                           <div className="text-[11px] text-muted">创建人：{previewDlv.created_by} · {previewDlv.created_at}</div>
+                          {previewDlv.pack_source && (
+                            <div className="mt-1 text-xs text-muted break-all">
+                              体验样例 · 审批稿 v{previewDlv.pack_source.revision} · {previewDlv.pack_source.decided_by} 已批准 · {previewDlv.pack_source.decided_at}
+                              <p>SHA-256 {previewDlv.pack_source.payload_hash}</p>
+                              <a className="text-brand underline" href={`?pack_demo=${encodeURIComponent(previewDlv.pack_source.pack_slug)}&deliverable=${encodeURIComponent(previewDlv.pack_source.deliverable_id)}&revision=${previewDlv.pack_source.revision}`}>查看原审批单</a>
+                            </div>
+                          )}
                         </div>
                         <div className="flex gap-2">
                           <button

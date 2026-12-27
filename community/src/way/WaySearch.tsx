@@ -1,4 +1,5 @@
 import React from "react";
+import { PackSamples, usePackSamples } from "./PackSamples";
 import { Search } from "lucide-react";
 import {
   V2_PAGE_CONFIGS,
@@ -56,7 +57,8 @@ export function WaySearchPage({
 }) {
   const rawQ = new URLSearchParams(window.location.search).get("q") ?? "";
   const [q, setQ] = React.useState(rawQ);
-  const key = normalize(rawQ).toLowerCase();
+  const key = normalize(rawQ.trim()).toLowerCase();
+  const packs = usePackSamples(Boolean(key), rawQ);
 
   const results = React.useMemo<Bucket[]>(() => {
     if (!key) return [];
@@ -97,7 +99,7 @@ export function WaySearchPage({
       )
     : [];
 
-  const total = results.reduce((n, b) => n + b.items.length, 0) + dailyHits.length;
+  const total = results.reduce((n, b) => n + b.items.length, 0) + dailyHits.length + packs.items.length;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,7 +119,7 @@ export function WaySearchPage({
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="搜课程、工具、作品、硬件、活动或文章"
+            placeholder="搜行业包、课程、工具、作品或文章"
             aria-label="站内搜索"
             autoFocus
           />
@@ -129,14 +131,16 @@ export function WaySearchPage({
 
       {key ? (
         <p style={{ color: "var(--w-txt-2)", margin: "6px 0 18px" }}>
-          「{rawQ}」共找到 {total} 条结果
-          {total === 0 ? "——换个更短的关键词试试，或去各板块逛逛。" : ""}
+          「{rawQ}」{packs.phase === "ready" ? `共找到 ${total} 条结果` : `其他内容 ${total} 条`}
+          {total === 0 && packs.phase === "ready" ? "——换个更短的关键词试试，或去各板块逛逛。" : ""}
         </p>
       ) : (
         <p style={{ color: "var(--w-txt-2)", margin: "6px 0 18px" }}>
           输入关键词，跨全部板块检索课程、工具、作品、硬件与社区内容。
         </p>
       )}
+
+      {key && <PackSamples catalog={packs} />}
 
       {dailyHits.length > 0 ? (
         <section className="way-zone">

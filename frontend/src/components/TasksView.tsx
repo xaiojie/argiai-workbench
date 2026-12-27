@@ -19,6 +19,7 @@ import {
 import { api, downloadFileUrl, streamRunEvents } from '../lib/api';
 import { SmoothTypewriter } from '../lib/smoothTypewriter';
 import type { ApprovalItem, Artifact, RunEvent, RunRecord, TaskItem } from '../types/api';
+import { openPackTask, summaryLabel, type PackTaskSummary } from './packs/summary';
 import { MarkdownContent } from './MarkdownContent';
 
 interface TasksViewProps {
@@ -51,7 +52,7 @@ const ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'waiting_approval']);
 
 export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovalsChanged }) => {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [packTasks, setPackTasks] = useState<any[]>([]);
+  const [packTasks, setPackTasks] = useState<PackTaskSummary[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [projectFilter, setProjectFilter] = useState('');
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
@@ -96,13 +97,17 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
     return { text, reasoning, seen };
   };
 
-  const loadAll = async (projId = projectFilter) => {
+  const listSeq = useRef(0);
+  const filterRef = useRef('');
+  const loadAll = async (projId = filterRef.current) => {
+    const seq = ++listSeq.current;
     try {
       const [tRes, aRes, pRes] = await Promise.all([
         api.listTasks('', '', { project_id: projId || undefined, include_my_packs: true }),
         api.listApprovals('PENDING'),
         api.listProjects().catch(() => ({ items: [] })),
       ]);
+      if (seq !== listSeq.current) return;
       setTasks(tRes.items);
       setPackTasks(tRes.pack_tasks || []);
       setProjects(pRes.items || []);
@@ -211,8 +216,12 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
   };
 
   useEffect(() => {
-    loadAll();
+    const refresh = () => { void loadAll(); };
+    refresh();
+    window.addEventListener('focus', refresh);
     return () => {
+      listSeq.current++;
+      window.removeEventListener('focus', refresh);
       stopSseRef.current?.();
       writerRef.current?.cancel();
     };
@@ -345,6 +354,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
               value={projectFilter}
               onChange={(e) => {
                 const v = e.target.value;
+                filterRef.current = v;
                 setProjectFilter(v);
                 void loadAll(v);
               }}
@@ -399,20 +409,14 @@ export const TasksView: React.FC<TasksViewProps> = ({ initialTaskId, onApprovals
               <button
                 key={pt.id}
                 type="button"
-                onClick={() =>
-                  window.dispatchEvent(
-                    new CustomEvent('argiai:open-pack', {
-                      detail: { mode: 'instance', instanceId: pt.pack_instance_id },
-                    }),
-                  )
-                }
+                onClick={() => openPackTask(pt)}
                 className="shrink-0 text-left px-3 py-2 rounded-xl bg-surface border border-brand/25 hover:border-brand text-xs space-y-0.5 cursor-pointer"
               >
                 <div className="font-semibold text-ink">
                   [{pt.pack_name}] {pt.title}
                 </div>
                 <div className="text-[11px] text-muted">
-                  {pt.workspace_name} · {pt.role === 'approver' ? '待我审批' : '我发起'} · {pt.status} · v{pt.revision} → 前往处理
+                  {summaryLabel(pt)} → 查看任务
                 </div>
               </button>
             ))}

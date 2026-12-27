@@ -96,6 +96,8 @@ export interface DemoSkuFactCard {
   verified_claims: string[];
   forbidden_claims: string[];
   assets_ready: string[];
+  version: number;
+  source: string;
 }
 
 export interface DemoSku {
@@ -103,14 +105,16 @@ export interface DemoSku {
   name: string;
   category: string;
   price: string;
-  sales_7d_qty: number;
-  sales_7d_cny: number;
-  sales_change_pct: number;
-  margin_pct: number;
-  refund_rate_pct: number;
+  sales_7d_qty: number | null;
+  sales_7d_cny: number | null;
+  sales_change_pct: number | null;
+  margin_pct: number | null;
+  refund_rate_pct: number | null;
   stock_qty: number;
-  dos_days: number;
-  status: 'sales_drop' | 'low_stock' | 'high_refund' | 'healthy';
+  dos_days: number | null;
+  status: 'sales_drop' | 'low_stock' | 'high_refund' | 'healthy' | 'insufficient_data';
+  alerts: string[];
+  missing: string[];
   alert_title: string;
   alert_reason: string;
   fact_card: DemoSkuFactCard;
@@ -124,7 +128,17 @@ export interface DemoDeliverable {
   title: string;
   target: string;
   actor_name: string;
-  status: 'WAITING_APPROVAL' | 'APPROVED' | 'REJECTED';
+  status: 'WAITING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'INVALIDATED';
+  can_approve: boolean;
+  can_revise: boolean;
+  can_send: boolean;
+  project_id?: string;
+  project_version?: number;
+  project_deliverable_id?: string;
+  custom_note?: string;
+  generation_mode?: 'template' | 'live_ai';
+  generation?: { model: string; billing_source: string; elapsed_ms: number; credits_charged: number };
+  fact_card_snapshot?: DemoSkuFactCard;
   revision: number;
   payload_hash: string;
   content: string;
@@ -136,10 +150,13 @@ export interface DemoDeliverable {
   is_demo_sample: boolean;
   created_at: string;
   updated_at: string;
-  history: Array<{ revision: number; status: string; payload_hash: string; note: string; at: string }>;
+  history: Array<{ content?: string; revision: number; status: string; payload_hash: string; note: string; at: string }>;
 }
 
 export interface PackDemoState {
+  can_run: boolean;
+  can_reset: boolean;
+  can_edit_facts: boolean;
   pack_slug: string;
   pack_name: string;
   is_demo_sample: boolean;
@@ -154,6 +171,7 @@ export interface PackDemoState {
     channel: string;
     sku_id: string;
     qty: number;
+    refund_cny: number;
     net_cny: number;
     margin_cny: number;
     attribution: string;
@@ -182,25 +200,25 @@ export const packs = {
     slug: string,
     body: { workflow_id: string; sku_id: string; custom_note?: string; use_live_ai?: boolean; project_id?: string },
   ) => post<{ deliverable: DemoDeliverable; demo: PackDemoState }>(`/api/packs/demo/${encodeURIComponent(slug)}/run`, body),
-  demoRevise: (slug: string, deliverableId: string, content: string, reason = '') =>
+  demoRevise: (slug: string, deliverableId: string, content: string, reason: string, payload_hash: string) =>
     post<{ deliverable: DemoDeliverable; demo: PackDemoState }>(
       `/api/packs/demo/${encodeURIComponent(slug)}/deliverables/${encodeURIComponent(deliverableId)}/revise`,
-      { content, reason },
+      { content, reason, payload_hash },
     ),
   demoDecide: (slug: string, deliverableId: string, decision: 'approve' | 'reject', payload_hash: string, note = '') =>
     post<{ deliverable: DemoDeliverable; demo: PackDemoState }>(
       `/api/packs/demo/${encodeURIComponent(slug)}/deliverables/${encodeURIComponent(deliverableId)}/decide`,
       { decision, payload_hash, note },
     ),
-  demoPushIm: (slug: string, deliverableId: string, channel_id = '') =>
+  demoPushIm: (slug: string, deliverableId: string, channel_id: string, payload_hash: string) =>
     post<{ ok: boolean; channel_id: string; channel_name: string; message_id: string; deliverable: DemoDeliverable; demo: PackDemoState }>(
       `/api/packs/demo/${encodeURIComponent(slug)}/deliverables/${encodeURIComponent(deliverableId)}/push-im`,
-      { channel_id },
+      { channel_id, payload_hash },
     ),
-  demoUpdateFactCard: (slug: string, skuId: string, verified_claims: string[], forbidden_claims: string[]) =>
-    post<{ sku: DemoSku; demo: PackDemoState }>(
+  demoUpdateFactCard: (slug: string, skuId: string, verified_claims: string[], forbidden_claims: string[], version: number) =>
+    post<{ sku: DemoSku; demo: PackDemoState; invalidated_count: number }>(
       `/api/packs/demo/${encodeURIComponent(slug)}/skus/${encodeURIComponent(skuId)}/fact-card`,
-      { verified_claims, forbidden_claims },
+      { verified_claims, forbidden_claims, version },
     ),
   demoReset: (slug = 'ai-hardware') =>
     post<{ demo: PackDemoState }>(`/api/packs/demo/${encodeURIComponent(slug)}/reset`, {}),
@@ -216,8 +234,8 @@ export const packs = {
     request<{ items: Article[]; can_manage: boolean }>(path(id) + '/knowledge?q=' + encodeURIComponent(q)),
   addArticle: (id: string, body: Article) => post(path(id) + '/knowledge', body),
   tasks: (id: string) => request<{ items: PackTask[] }>(path(id) + '/tasks'),
-  run: (id: string, workflow_id: string, input: string, action_key: string, budget = 0, ttl_minutes = 60) =>
-    post<{ task: PackTask }>(path(id) + '/tasks', { workflow_id, input, action_key, budget, ttl_minutes }),
+  run: (id: string, workflow_id: string, input: string, action_key: string, budget = 0, ttl_minutes = 60, csv_column?: string) =>
+    post<{ task: PackTask }>(path(id) + '/tasks', { workflow_id, input, action_key, budget, ttl_minutes, csv_column }),
   revise: (id: string, task: PackTask, input: string, budget: number, ttl_minutes: number) =>
     post<{ task: PackTask }>(action(id, task.id, 'revise'), { revision: task.revision, input, budget, ttl_minutes }),
   decide: (id: string, task: PackTask, decision: 'approve' | 'reject', note: string) =>

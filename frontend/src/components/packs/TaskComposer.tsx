@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { newActionKey, packs, type Instance, type PackTask } from './api';
-import { CsvInput, csvValue, type CsvSelection } from './CsvInput';
+import { CsvInput, csvHeader, csvValue, type CsvSelection } from './CsvInput';
 import { Alert, Dialog, Field, errorMessage, field, primary, secondary } from './ui';
 
 export interface TaskDraft {
@@ -17,12 +17,13 @@ export function TaskComposer({ instance, draft, onSubmit, onClose }: {
   const [workflowId, setWorkflowId] = useState(draft.workflow);
   const [text, setText] = useState(task?.input || draft.quote || '');
   const [csv, setCsv] = useState<CsvSelection>();
+  const [source, setSource] = useState(instance.connectors.includes('manual') ? 'manual' : 'csv');
   const [budget, setBudget] = useState(String(task?.budget ?? 0));
   const [ttl, setTtl] = useState('60');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const workflow = instance.manifest.workflows.find(w => w.id === workflowId);
-  const useCsv = !task && !draft.quote && !instance.connectors.includes('manual');
+  const useCsv = !task && !draft.quote && source === 'csv';
   const input = useCsv ? csvValue(csv) : text.trim();
   const valid = input && input.length <= 12000 && workflow && budget && Number.isInteger(+budget) && +budget >= 0 && +budget <= 100000000
     && (+ttl >= 1 && +ttl <= 1440 && Number.isInteger(+ttl));
@@ -31,7 +32,7 @@ export function TaskComposer({ instance, draft, onSubmit, onClose }: {
     setBusy(true);
     try {
       const res = task ? await packs.revise(instance.id, task, input, +budget, +ttl)
-        : await packs.run(instance.id, workflowId, input, key, +budget, +ttl);
+        : await packs.run(instance.id, workflowId, input, key, +budget, +ttl, useCsv ? csvHeader(csv) : undefined);
       onSubmit(res.task);
     } catch (e) {
       setError(errorMessage(e));
@@ -50,6 +51,12 @@ export function TaskComposer({ instance, draft, onSubmit, onClose }: {
           {instance.manifest.workflows.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
       </Field>
+      {!task && !draft.quote && instance.connectors.length > 1 && <Field title="输入来源">
+        <select className={field} value={source} onChange={e => setSource(e.target.value)}>
+          <option value="manual">手工输入</option>
+          <option value="csv">CSV 样例</option>
+        </select>
+      </Field>}
       {useCsv ? <CsvInput column={instance.mapping.input} value={csv} onChange={setCsv}/> :
         <Field title="任务输入"><textarea className={field} rows={4} value={text} maxLength={12000} onChange={e => setText(e.target.value)}/></Field>}
       <div className="grid grid-cols-2 gap-3">

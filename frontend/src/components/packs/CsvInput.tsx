@@ -11,6 +11,26 @@ export function csvValue(selection?: CsvSelection) {
   return selection?.rows[selection.row]?.[selection.column]?.trim() || '';
 }
 
+export function csvHeader(selection?: CsvSelection) {
+  return selection?.rows[0]?.[selection.column];
+}
+
+export function isSkuHeader(header?: string) {
+  return /^(?:sku(?:id|code|编号|编码)?|商品(?:编号|编码|id)|货号)$/i.test(header?.replace(/[\s_-]/g, '') || '');
+}
+
+export function defaultCsvColumn(headers: string[], bound?: string) {
+  const previous = bound ? headers.indexOf(bound) : -1;
+  if (previous >= 0 && !isSkuHeader(bound)) return previous;
+  const normalized = headers.map(h => h.toLowerCase());
+  for (const field of ['input', '正文', '任务输入', '商品资料', 'content', 'description']) {
+    const index = normalized.indexOf(field);
+    if (index >= 0) return index;
+  }
+  // 表头发生变化且没有明确的正文列时，避免悄悄提交其他字段。
+  return bound ? previous : 0;
+}
+
 // Read the header and up to 20 sample records locally. Never upload the file.
 function readSample(text: string): string[][] {
   const rows: string[][] = [];
@@ -44,8 +64,8 @@ function readSample(text: string): string[][] {
     throw new Error('请检查表头、数据行和列数是否一致');
   }
   const headers = rows[0];
-  if (headers.some(h => !h || h.length > 100) || new Set(headers).size !== headers.length) {
-    throw new Error('表头须唯一且长度为 1 至 100 个字符');
+  if (headers.some(h => !h || h.length > 100 || /[\x00-\x1f]/.test(h)) || new Set(headers).size !== headers.length) {
+    throw new Error('表头须唯一、无换行或控制字符，且长度为 1 至 100 个字符');
   }
   return rows;
 }
@@ -68,11 +88,9 @@ export function CsvInput({ value, onChange, column, showFile = true, showMapping
       const data = await file.arrayBuffer();
       if (seq !== generation.current) return;
       const rows = readSample(new TextDecoder('utf-8', { fatal: true }).decode(data));
-      const index = column ? rows[0].indexOf(column) : 0;
-      if (index < 0) throw new Error('CSV 文件缺少已绑定的输入列');
-      onChange({ rows, column: index, row: 1 });
+      onChange({ rows, column: defaultCsvColumn(rows[0], column), row: 1 });
     } catch (e) {
-      setError(errorMessage(e));
+      if (seq === generation.current) setError(errorMessage(e));
     }
   };
   const input = csvValue(value);
@@ -92,7 +110,8 @@ export function CsvInput({ value, onChange, column, showFile = true, showMapping
     {value && showMapping && <>
       <div className="grid grid-cols-2 gap-3">
         <Field title="输入列">
-          <select className={field} disabled={!!column} value={value.column} onChange={e => onChange({ ...value, column: +e.target.value })}>
+          <select className={field} value={value.column} onChange={e => onChange({ ...value, column: +e.target.value })}>
+            {value.column < 0 && <option value={-1} disabled>请选择输入列</option>}
             {value.rows[0].map((h, i) => <option key={h} value={i}>{h}</option>)}
           </select>
         </Field>
@@ -102,6 +121,10 @@ export function CsvInput({ value, onChange, column, showFile = true, showMapping
           </select>
         </Field>
       </div>
+      {column && <p className="text-xs text-muted break-words">
+        实例绑定列为「{column}」。{!value.rows[0].includes(column) && '当前文件中没有该列。'}本次选择仅用于当前任务，不修改实例配置。
+      </p>}
+      {isSkuHeader(csvHeader(value)) && <Alert>当前只会导入商品编号，商品正文和其他字段不会提交。需要商品资料时，请切换到正文列。</Alert>}
       {input && input.length <= 12000
         ? <pre className="bg-panel border border-line p-3 rounded-lg text-xs whitespace-pre-wrap break-words max-h-36 overflow-auto">{input}</pre>
         : <Alert>请选择 1 至 12000 个字符的非空单元格</Alert>}

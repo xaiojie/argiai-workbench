@@ -11,6 +11,7 @@ from app.core.container import Container
 from app.core.errors import err
 from app.core.pack_manifest import Connector, Identifier, Label, PackManifest, PackModel, Version
 from app.core.rbac import Principal
+from app.store.pack_demo_sync import can_reset, conflict, demo_tx, demo_view, groups_for, require_editor
 from app.routers.deps import (
     get_client_ip,
     get_container,
@@ -194,6 +195,7 @@ def self_trial(body: SelfTrialBody, request: Request, p: Manager, ctn: Store):
         kind="trial",
         days=body.days,
         preserve_expiry=False,
+        self_service=True,
     )
     _audit(ctn, request, p, "self_trial", row["id"], "一键开通行业包试用", **row)
     return {"entitlement": row}
@@ -202,6 +204,10 @@ def self_trial(body: SelfTrialBody, request: Request, p: Manager, ctn: Store):
 @workbench.post("/request-access")
 def request_access(body: RequestAccessBody, request: Request, p: Reader, ctn: Store):
     """普通成员向本租户管理员发起行业包开通申请通知。"""
+    catalog = ctn.store.pack_catalog(p, False)
+    pack = next((v for v in catalog["packs"] if v["id"] == body.pack_id and v["listed"]), None)
+    if not pack:
+        raise err("NOT_FOUND", "未找到已上架的行业包")
     admins = [
         u for u in ctn.store.list_users(tenant_id=p.tenant_id, status="active")
         if u.get("role_id") in ("super_admin", "tenant_admin")
@@ -212,13 +218,13 @@ def request_access(body: RequestAccessBody, request: Request, p: Reader, ctn: St
             tenant_id=p.tenant_id,
             user_id=adm["id"],
             kind="pack_request",
-            title=f"成员 {p.display_name or p.username} 申请开通行业包「{body.pack_id}」",
+            title=f"成员 {p.display_name or p.username} 申请开通行业包「{pack['name']}」",
             body=body.note.strip() or "请前往管理后台「行业包与授权」或工作台目录为本空间一键开通。",
-            link="/workbench/",
+            link=f"/workbench/?pack_slug={pack['slug']}",
         )
         notified += 1
     _audit(ctn, request, p, "request_access", body.pack_id, "发起行业包授权申请", notified=notified, note=body.note)
-    return {"ok": True, "pack_id": body.pack_id, "notified": notified}
+    return {"ok": notified > 0, "pack_id": body.pack_id, "notified": notified}
 
 
 @workbench.post("/workspaces")
@@ -267,6 +273,7 @@ class DemoRunBody(PackModel):
 
 
 class DemoReviseBody(PackModel):
+    payload_hash: str = Field(default="", max_length=64)
     content: str = Field(..., min_length=10, max_length=50000)
     reason: str = Field(default="", max_length=300)
 
@@ -278,108 +285,49 @@ class DemoDecideBody(PackModel):
 
 
 class DemoPushImBody(PackModel):
+    payload_hash: str = Field(default="", max_length=64)
     channel_id: str = Field(default="", max_length=64)
 
 
 class DemoFactCardBody(PackModel):
+    version: int | None = Field(default=None, ge=1)
     verified_claims: list[str] = Field(default_factory=list, max_length=20)
     forbidden_claims: list[str] = Field(default_factory=list, max_length=20)
 
 
 def _get_or_init_demo_state(ctn: Container, tenant_id: str, pack_slug: str) -> dict:
-    from app.core.pack_demo import build_initial_demo_state
-
-    state = ctn.store.get_pack_demo_state(tenant_id, pack_slug)
-    if not state:
-        state = build_initial_demo_state()
-        ctn.store.save_pack_demo_state(tenant_id, pack_slug, state)
-    return state
+    with demo_tx(ctn.store, tenant_id, pack_slug) as sync:
+        return sync.state
 
 
 @workbench.get("/demo/{pack_slug}")
 def get_pack_demo(pack_slug: Identifier, p: Reader, ctn: Store):
-    """零配置一键进入行业包体验 Demo，显式返回体验样例 KPI、SKU、订单、数字员工、工作流与待审交付物。"""
+    """只列出本人可推送的活跃群和租户内未归档的项目。"""
     state = _get_or_init_demo_state(ctn, p.tenant_id, pack_slug)
-    channels = [
-        {"id": c["id"], "name": c["name"], "kind": c.get("kind", "group")}
-        for c in ctn.store.list_im_channels(tenant_id=p.tenant_id)
-        if (c.get("kind") or "group") == "group"
+    groups = groups_for(ctn.store, p) if ctn.is_feature_enabled(p.tenant_id, "im_group_chat") else []
+    projects = [
+        {"id": pr["id"], "name": pr["name"]}
+        for pr in ctn.store.list_projects(p.tenant_id, status="active", limit=30)
     ]
-    projects = [{"id": pr["id"], "name": pr["name"]} for pr in ctn.store.list_projects(p.tenant_id, limit=30)]
-    return {"demo": state, "im_groups": channels, "projects": projects}
+    return {"demo": demo_view(ctn, p, state, groups), "im_groups": groups, "projects": projects}
 
 
 @workbench.post("/demo/{pack_slug}/run")
 def run_pack_demo_workflow(pack_slug: Identifier, body: DemoRunBody, request: Request, p: Reader, ctn: Store):
-    from app.core.pack_demo import generate_demo_deliverable
+    from app.core.pack_demo import generate_demo_deliverable, validate_demo_request
+    from app.core.pack_demo_model import request_demo_advice
 
+    if not p.has_perm("task.write"):
+        raise err("AUTH_FORBIDDEN")
     state = _get_or_init_demo_state(ctn, p.tenant_id, pack_slug)
-    live_text = ""
+    sku = validate_demo_request(state, body.workflow_id, body.sku_id, body.custom_note)
+    if body.project_id:
+        project = ctn.store.get_project(body.project_id, tenant_id=p.tenant_id)
+        if not project or project["status"] != "active":
+            raise err("NOT_FOUND", "项目不存在或已归档，请重新选择")
+    live_text, generation, settle = "", {}, None
     if body.use_live_ai:
-        try:
-            from app.core.billing import assert_sufficient_credits, settle_simple_chat_call
-            from app.core.model_routing import resolve_effective_model
-
-            route = resolve_effective_model(
-                ctn,
-                tenant_id=p.tenant_id,
-                user_id=p.user_id,
-                username=p.username,
-                modality="text_chat",
-                prompt_hint=f"{body.workflow_id} {body.sku_id} {body.custom_note}",
-                strict_personal=True,
-            )
-            assert_sufficient_credits(
-                ctn,
-                tenant_id=p.tenant_id,
-                user_id=p.user_id,
-                username=p.username,
-                is_super_admin=p.is_super_admin,
-                model_key=route["model_key"],
-                billing_source=route["billing_source"],
-            )
-            client = ctn.make_model_client(
-                {"base_url": route["base_url"], "api_key": route["api_key"], "model": route["model"]},
-                tenant_id=p.tenant_id,
-            )
-            if client and client.base_url and (client.api_key or "127.0.0.1" in client.base_url or "localhost" in client.base_url):
-                sku = next((s for s in state.get("skus", []) if s["sku_id"] == body.sku_id), {})
-                res = client.chat(
-                    [
-                        {
-                            "role": "system",
-                            "content": (
-                                "你是跨境电商 AI 硬件行业包数字员工团队。请严格遵守商品事实卡，绝不编造未经验证的宣称，"
-                                "输出结构化中文 Markdown 交付稿，并在开头标注「体验样例数据」。"
-                            ),
-                        },
-                        {
-                            "role": "user",
-                            "content": (
-                                f"流程：{body.workflow_id}\n商品：{sku}\n补充要求：{body.custom_note or '无'}"
-                            ),
-                        },
-                    ],
-                    model=route["model"],
-                    temperature=0.4,
-                )
-                live_text = str(res.get("content") or "").strip()
-                settle_simple_chat_call(
-                    ctn,
-                    tenant_id=p.tenant_id,
-                    user_id=p.user_id,
-                    username=p.username,
-                    is_super_admin=p.is_super_admin,
-                    runner="pack_demo",
-                    provider=route.get("provider_id") or "",
-                    model=route["model"],
-                    model_key=route.get("model_key") or "",
-                    usage=res.get("usage") or {},
-                    source_scene="pack_demo",
-                    billing_source=route.get("billing_source") or "platform_credits",
-                )
-        except Exception:
-            live_text = ""
+        live_text, generation, settle = request_demo_advice(ctn, p, state, body.workflow_id, sku, body.custom_note)
 
     wf_obj = next((w for w in state.get("workflows", []) if w["id"] == body.workflow_id), None)
     actor = (wf_obj or {}).get("owner_role") or "行业包数字员工"
@@ -391,146 +339,99 @@ def run_pack_demo_workflow(pack_slug: Identifier, body: DemoRunBody, request: Re
         actor_name=actor,
         live_ai_content=live_text,
     )
-    state["deliverables"] = [item, *(state.get("deliverables") or [])][:30]
-    saved = ctn.store.save_pack_demo_state(p.tenant_id, pack_slug, state)
-
-    if body.project_id and ctn.store.get_project(body.project_id, tenant_id=p.tenant_id):
-        ctn.store.create_project_deliverable(
-            body.project_id,
-            p.tenant_id,
-            {
-                "title": item["title"],
-                "kind": "pack_output",
-                "content": item["content"],
-                "created_by": p.username,
-            },
-        )
+    item["initiator_id"] = p.user_id
+    item["generation"] = generation
+    with demo_tx(ctn.store, p.tenant_id, pack_slug) as sync:
+        sync.add(state, item, body.project_id)
+        if settle:
+            item["generation"].update(settle(sync.conn))
     _audit(ctn, request, p, "demo.run", item["id"], f"运行行业包 Demo 流程：{body.workflow_id}", sku_id=body.sku_id)
-    return {"deliverable": item, "demo": saved}
+    return {"deliverable": item, "demo": demo_view(ctn, p, sync.state)}
 
 
 @workbench.post("/demo/{pack_slug}/deliverables/{deliverable_id}/revise")
 def revise_pack_demo(pack_slug: Identifier, deliverable_id: str, body: DemoReviseBody, p: Reader, ctn: Store):
     from app.core.pack_demo import revise_demo_deliverable
 
-    state = _get_or_init_demo_state(ctn, p.tenant_id, pack_slug)
-    item = next((d for d in state.get("deliverables", []) if d["id"] == deliverable_id), None)
-    if not item:
-        raise err("NOT_FOUND", "体验交付物不存在")
-    revise_demo_deliverable(item, body.content, body.reason)
-    saved = ctn.store.save_pack_demo_state(p.tenant_id, pack_slug, state)
-    return {"deliverable": item, "demo": saved}
+    with demo_tx(ctn.store, p.tenant_id, pack_slug) as sync:
+        item = sync.item(deliverable_id, body.payload_hash)
+        require_editor(p, item)
+        revise_demo_deliverable(item, body.content, body.reason, state=sync.state)
+        item.update(im_message_id="", im_channel_id="", project_deliverable_id="", project_version=None, decided_by_id="")
+        if not item.get("initiator_id"):
+            item["initiator_id"] = p.user_id
+    return {"deliverable": item, "demo": demo_view(ctn, p, sync.state)}
 
 
 @workbench.post("/demo/{pack_slug}/deliverables/{deliverable_id}/decide")
 def decide_pack_demo(pack_slug: Identifier, deliverable_id: str, body: DemoDecideBody, request: Request, p: Reader, ctn: Store):
-    from app.core.pack_demo import decide_demo_deliverable
+    from app.core.im_moderation import assert_user_can_speak_im
 
-    state = _get_or_init_demo_state(ctn, p.tenant_id, pack_slug)
-    item = next((d for d in state.get("deliverables", []) if d["id"] == deliverable_id), None)
-    if not item:
-        raise err("NOT_FOUND", "体验交付物不存在")
-    ok, msg = decide_demo_deliverable(
-        item,
-        decision=body.decision,
-        decided_by=p.display_name or p.username,
-        payload_hash=body.payload_hash,
-        note=body.note,
-    )
-    if not ok:
-        raise err("PACK_STATE_CONFLICT", msg, status=409)
-    saved = ctn.store.save_pack_demo_state(p.tenant_id, pack_slug, state)
-    # 若曾推送到 Argi IM，同步在群内回发审批结论
-    if item.get("im_channel_id") and ctn.store.get_im_channel(item["im_channel_id"]):
-        verb = "✅ 已批准交付" if body.decision == "approve" else "❌ 已驳回修改"
-        ctn.store.add_im_message(
-            tenant_id=p.tenant_id,
-            channel_id=item["im_channel_id"],
-            sender_type="bot",
-            sender_id="pack-approver",
-            sender_name="行业包审批官",
-            sender_avatar="#10B981",
-            msg_type="text",
-            content=f"{verb}：**{item['title']}**（v{item['revision']}）\n审批人：{p.display_name or p.username}｜意见：{item.get('note') or '无'}",
-        )
+    with demo_tx(ctn.store, p.tenant_id, pack_slug) as sync:
+        if sync.item(deliverable_id).get("im_channel_id"):
+            if not ctn.is_feature_enabled(p.tenant_id, "im_group_chat"):
+                raise err("FEATURE_DISABLED", "当前租户已关闭群聊审批")
+            assert_user_can_speak_im(ctn, p)
+        item = sync.decide(p, deliverable_id, body)
     _audit(ctn, request, p, "demo.decide", deliverable_id, f"行业包 Demo 审批：{body.decision}", note=body.note)
-    return {"deliverable": item, "demo": saved}
+    return {"deliverable": item, "demo": demo_view(ctn, p, sync.state)}
 
 
-@workbench.post("/demo/{pack_slug}/deliverables/{deliverable_id}/push-im")
+@workbench.post("/demo/{pack_slug}/deliverables/{deliverable_id}/push-im", dependencies=[Depends(require_feature("im_group_chat"))])
 def push_pack_demo_to_im(pack_slug: Identifier, deliverable_id: str, body: DemoPushImBody, p: Reader, ctn: Store):
     from app.core.im_demo_seed import seed_im_demo_organization
+    from app.core.im_moderation import assert_user_can_speak_im
 
-    state = _get_or_init_demo_state(ctn, p.tenant_id, pack_slug)
-    item = next((d for d in state.get("deliverables", []) if d["id"] == deliverable_id), None)
-    if not item:
-        raise err("NOT_FOUND", "体验交付物不存在")
-
-    target_cid = body.channel_id.strip()
-    if not target_cid:
-        groups = [c for c in ctn.store.list_im_channels(tenant_id=p.tenant_id) if (c.get("kind") or "group") == "group"]
+    assert_user_can_speak_im(ctn, p)
+    cid = body.channel_id.strip()
+    if not cid:
+        groups = groups_for(ctn.store, p)
+        if len(groups) > 1:
+            raise err("CONFIG_INVALID", "请选择接收审批的群聊")
         if groups:
-            target_cid = groups[0]["id"]
+            cid = groups[0]["id"]
         else:
-            seeded = seed_im_demo_organization(ctn, p.tenant_id, p.user_id, p.username)
-            target_cid = seeded["group_channel_id"]
-
-    ch = ctn.store.get_im_channel(target_cid)
-    if not ch or ch["tenant_id"] != p.tenant_id:
-        raise err("NOT_FOUND", "目标 Argi IM 群聊不存在")
-
-    msg = ctn.store.add_im_message(
-        tenant_id=p.tenant_id,
-        channel_id=target_cid,
-        sender_type="bot",
-        sender_id="pack-approver",
-        sender_name="行业包审批官",
-        sender_avatar="#10B981",
-        msg_type="pack_approval",
-        content=(
-            f"📋 **行业包待审批交付物**：{item['title']}\n"
-            f"- 关联商品：{item.get('sku_name') or item.get('sku_id')}\n"
-            f"- 版本哈希：`v{item['revision']} · {item['payload_hash'][:12]}...`\n"
-            f"- 请负责人直接点击下方「批准交付」或「驳回修改」，审批结果将实时回写行业包。"
-        ),
-        meta={
-            "pack_slug": pack_slug,
-            "deliverable_id": item["id"],
-            "title": item["title"],
-            "sku_id": item.get("sku_id", ""),
-            "revision": item["revision"],
-            "payload_hash": item["payload_hash"],
-            "status": item["status"],
-            "is_demo_sample": True,
-        },
-    )
-    item["im_channel_id"] = target_cid
-    item["im_message_id"] = msg["id"]
-    saved = ctn.store.save_pack_demo_state(p.tenant_id, pack_slug, state)
-    return {"ok": True, "channel_id": target_cid, "channel_name": ch["name"], "message_id": msg["id"], "deliverable": item, "demo": saved}
+            # 初始化演示群会另开写事务，须提前校验权限，并在推送前重新检查当前版本。
+            with demo_tx(ctn.store, p.tenant_id, pack_slug) as check:
+                pending = check.item(deliverable_id, body.payload_hash)
+                require_editor(p, pending)
+                if pending["status"] != "WAITING_APPROVAL":
+                    raise conflict("仅待审批版本可推送至 IM")
+            cid = seed_im_demo_organization(ctn, p.tenant_id, p.user_id, p.username)["group_channel_id"]
+    with demo_tx(ctn.store, p.tenant_id, pack_slug) as sync:
+        item = sync.item(deliverable_id, body.payload_hash)
+        require_editor(p, item)
+        ch = sync.push(item, cid, p.user_id, p.username)
+    return {
+        "ok": True, "channel_id": cid, "channel_name": ch["name"], "message_id": item["im_message_id"],
+        "deliverable": item, "demo": demo_view(ctn, p, sync.state),
+    }
 
 
 @workbench.post("/demo/{pack_slug}/skus/{sku_id}/fact-card")
 def update_demo_fact_card(pack_slug: Identifier, sku_id: str, body: DemoFactCardBody, p: Reader, ctn: Store):
-    state = _get_or_init_demo_state(ctn, p.tenant_id, pack_slug)
-    sku = next((s for s in state.get("skus", []) if s["sku_id"] == sku_id), None)
-    if not sku:
-        raise err("NOT_FOUND", "样例 SKU 不存在")
-    fc = sku.setdefault("fact_card", {})
-    fc["verified_claims"] = [x.strip() for x in body.verified_claims if x.strip()]
-    fc["forbidden_claims"] = [x.strip() for x in body.forbidden_claims if x.strip()]
-    saved = ctn.store.save_pack_demo_state(p.tenant_id, pack_slug, state)
-    return {"sku": sku, "demo": saved}
+    from app.core.pack_demo import invalidate_demo_deliverables, update_demo_fact_card as apply_fact_card
+
+    if not p.has_perm("task.write"):
+        raise err("AUTH_FORBIDDEN", "当前角色不能修改商品事实卡")
+    with demo_tx(ctn.store, p.tenant_id, pack_slug) as sync:
+        sku = next((s for s in sync.state["skus"] if s["sku_id"] == sku_id), None)
+        if not sku:
+            raise err("NOT_FOUND", "样例 SKU 不存在")
+        if body.version is not None and body.version != sku["fact_card"]["version"]:
+            raise conflict("商品事实卡已更新，请刷新后再编辑")
+        apply_fact_card(sku, body.verified_claims, body.forbidden_claims, source=f"用户编辑 · {p.username}")
+        invalidated = invalidate_demo_deliverables(sync.state, sku_id)
+    return {"sku": sku, "demo": demo_view(ctn, p, sync.state), "invalidated_count": len(invalidated)}
 
 
 @workbench.post("/demo/{pack_slug}/reset")
 def reset_pack_demo(pack_slug: Identifier, p: Reader, ctn: Store):
-    from app.core.pack_demo import build_initial_demo_state
-
-    ctn.store.delete_pack_demo_state(p.tenant_id, pack_slug)
-    state = build_initial_demo_state()
-    saved = ctn.store.save_pack_demo_state(p.tenant_id, pack_slug, state)
-    return {"demo": saved}
+    if not can_reset(p):
+        raise err("AUTH_FORBIDDEN", "仅管理员可重置租户共享体验数据")
+    with demo_tx(ctn.store, p.tenant_id, pack_slug) as sync:
+        sync.reset()
+    return {"demo": demo_view(ctn, p, sync.state)}
 
 
 router.include_router(admin)

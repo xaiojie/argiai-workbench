@@ -37,7 +37,7 @@ import { TypeIcon } from "./TypeIcon";
 import { ToolBrandBadge } from "./BrandIcons";
 import { toRenderableHtml } from "./cmsCatalog";
 import { ArgiTryBanner } from "./CmsRichBlock";
-import { fetchCmsContentByRoute, getAuthToken, toggleBackendBookmark, type PublicCmsItem } from "./workbenchBridge";
+import { fetchCmsContentByRoute, getAuthToken, toggleBackendBookmark, workbenchUrl, type PublicCmsItem } from "./workbenchBridge";
 
 /* ---------- 事实拆分：目录 facts + 补充层（PRD 契约新增字段）合并 ---------- */
 function parseFacts(item: V2CatalogItem) {
@@ -1481,17 +1481,25 @@ function actionOf(tmpl: TemplateId, item: V2CatalogItem): ActionConfig {
     /* v8.35：复制/下载/订阅等能力为后续规划，视提供方开放方式与授权再定，不在原型里承诺 */
     workflow: {
       title: "查看这套工作流",
-      desc: "步骤、输入与所需工具在正文里；复制、下载等使用方式在正式版按提供方的开放方式与授权开放。",
+      desc: "在工作台向阿吉助理了解所需输入、操作步骤与检查方法。",
       label: "查看使用方式",
       form: "collect",
       receipt: "",
+      link: {
+        label: "在工作台查看使用方式",
+        route: workbenchUrl({
+          ask: `请根据「${item.title}」的说明（${item.summary}）列出所需输入、操作步骤和验收方法，标明还需确认的信息。`,
+          refRoute: item.route,
+        }),
+      },
     },
     solution: {
       title: "方案资料与沟通",
-      desc: "方案的适用对象、内容清单和使用边界在正文里；需要进一步讨论再留联系方式（体验版演示，不会真实发送）。",
+      desc: "填写场景和联系方式，提交后可在个人中心查看受理进度。",
       label: "预约方案沟通",
       form: "consult",
-      receipt: "已在你的浏览器本地记录（体验版，不会发送）。",
+      receipt: "",
+      link: { label: "预约方案沟通", route: "/capabilities/solutions/consult?source=" + encodeURIComponent(item.route) },
     },
     dataset: {
       title: "申请使用该数据集",

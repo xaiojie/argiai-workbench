@@ -245,7 +245,25 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
   return s ? `?${s}` : '';
 }
 
+export interface SolutionRequest {
+  id: string;
+  kind: 'consult' | 'publish';
+  status: 'pending' | 'processing' | 'withdrawn' | 'completed';
+  tenant_id: string;
+  created_at: string;
+  updated_at: string;
+  reply: string;
+  details: Record<string, string>;
+}
+
 export const adminApi = {
+  solutionRequests: (offset: number, signal: AbortSignal) =>
+    req<{ items: SolutionRequest[]; has_more: boolean }>(`/api/admin/solution-requests${qs({ offset, limit: 20 })}`, { signal, cache: 'no-store' }),
+  handleSolutionRequest: (id: string, status: 'processing' | 'completed', reply: string) =>
+    req<{ item: SolutionRequest }>(`/api/admin/solution-requests/${encodeURIComponent(id)}`, {
+      method: 'PATCH', body: JSON.stringify({ status, reply }),
+    }),
+
   // Auth
   me: () => req<AuthMe>('/api/auth/me', {}, true),
   login: (account: string, password: string, remember = true) =>

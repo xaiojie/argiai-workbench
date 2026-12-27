@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, Check, ShieldCheck } from 'lucide-react';
 import { packs, newActionKey, type Catalog, type Connector, type Instance } from './api';
-import { CsvInput, csvValue, type CsvSelection } from './CsvInput';
+import { CsvInput, csvHeader, csvValue, isSkuHeader, type CsvSelection } from './CsvInput';
 import { Alert, Dialog, Field, dateTime, errorMessage, field, methods, primary, secondary } from './ui';
 
 const steps = ['选择空间', '市场与币种', '数据来源', '映射校验', '模板与审批', '样例首跑'];
@@ -51,7 +51,7 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
   const approver = approvers.find(a => a.id === approverId) || approvers.find(a => a.id === userId) || approvers[0];
   const workflow = manifest?.workflows.find(w => w.id === workflowId) || manifest?.workflows[0];
   const input = connector === 'csv' ? csvValue(csv) : manual.trim();
-  const column = connector === 'csv' ? csv?.rows[0][csv.column] || '' : 'input';
+  const column = connector === 'csv' ? csvHeader(csv) || '' : 'input';
   const valid = [
     !!manifest && !!grant && !existing && (creating ? !!spaceName.trim() : !!space),
     !!market.trim() && /^[A-Z]{3}$/.test(currency),
@@ -80,7 +80,7 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
         })).instance;
         setInstalled(instance);
       }
-      const { task } = await packs.run(instance.id, workflow.id, input, actionKey);
+      const { task } = await packs.run(instance.id, workflow.id, input, actionKey, 0, 60, connector === 'csv' ? column : undefined);
       onFinish(instance.id, task.id);
     } catch (e) {
       setError(errorMessage(e));
@@ -186,7 +186,9 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
           <p className="font-medium">{pack?.name} · {grant?.version}</p>
           <p className="text-muted">{space?.name || spaceName} · {market} / {currency}</p>
           <p>{workflow?.name} → {approver?.name}</p>
+          {connector === 'csv' && <p>CSV 输入列「{column}」 · 数据行 {csv?.row}</p>}
         </div>
+        {connector === 'csv' && isSkuHeader(column) && <Alert>本次任务仅包含商品编号。如需商品正文，请返回映射校验步骤重新选列。</Alert>}
         <pre className="p-3 text-sm bg-panel rounded-xl whitespace-pre-wrap break-words max-h-44 overflow-auto">{workflow?.template.replaceAll('{input}', () => input)}</pre>
         <p className="flex items-start gap-2 text-xs text-muted leading-5"><ShieldCheck size={16} className="text-brand shrink-0"/>样例首跑仅生成待审批任务，不扣积分，不向外部系统发送数据。</p>
         {installed && <p className="text-xs text-brand">实例已创建，首跑任务尚未确认。</p>}

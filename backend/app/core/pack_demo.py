@@ -13,9 +13,17 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+
+from app.core.errors import ArgiError, err
+from app.core.pack_demo_metrics import (
+    HIGH_REFUND_PCT, LOW_STOCK_DAYS, SALES_DROP_PCT, money, pct, recompute_demo_metrics, units,
+)
+
 
 
 def _now() -> str:
@@ -34,37 +42,6 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
     "sample_badge": "体验样例模式 · 预置仿真经营数据，非真实店铺成交",
     "brand_name": "ArgiMow 智能硬件出海事业部（示例）",
     "channels": ["WooCommerce 北美站", "TikTok Shop US", "抖店品牌旗舰店", "Amazon DE"],
-    "kpis": [
-        {
-            "id": "net_sales",
-            "label": "近 7 日净销售额",
-            "value": "¥284,600",
-            "sub": "折合 $39,520 · 环比 -11.4%",
-            "trend": "down",
-            "highlight": True,
-        },
-        {
-            "id": "margin",
-            "label": "贡献毛利（含退货/履约）",
-            "value": "¥96,760",
-            "sub": "综合毛利率 34.0%",
-            "trend": "flat",
-        },
-        {
-            "id": "refund_rate",
-            "label": "全渠道退货率",
-            "value": "4.8%",
-            "sub": "口径：退款额 / 净销售额",
-            "trend": "warn",
-        },
-        {
-            "id": "alert_skus",
-            "label": "AI 预警待处理 SKU",
-            "value": "2 个",
-            "sub": "1 个销量骤降 · 1 个库存告急",
-            "trend": "alert",
-        },
-    ],
     "digital_employees": [
         {
             "id": "de_analyst",
@@ -80,7 +57,7 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "name": "增长策划官",
             "role": "竞品反击策略、卖点重写、渠道转化率优化",
             "color": "#7C3AED",
-            "status": "就绪 · 已挂载品牌词库",
+            "status": "就绪 · 基于样例事实卡",
         },
         {
             "id": "de_video",
@@ -96,7 +73,7 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "name": "合规与审批官",
             "role": "强校验禁止宣称红线、锁定版本哈希、推送 Argi IM 审批卡",
             "color": "#10B981",
-            "status": "物理红线守卫开启",
+            "status": "已启用事实卡规则校验",
         },
     ],
     "skus": [
@@ -105,16 +82,8 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "name": "ArgiMow X1 无边界 RTK 智能割草机（主机）",
             "category": "核心主机",
             "price": "$1,299",
-            "sales_7d_qty": 112,
-            "sales_7d_cny": 198240,
-            "sales_change_pct": -34.2,
-            "margin_pct": 36.2,
-            "refund_rate_pct": 3.4,
-            "stock_qty": 448,
-            "dos_days": 28,
-            "status": "sales_drop",
-            "alert_title": "近 7 日销量环比下滑 34.2%",
-            "alert_reason": "TikTok US 站外达人视频曝光量下跌 48%，且竞品 Luba 2 限时降价 $150，导致独立站加购转化率从 4.1% 降至 2.6%。",
+            "prior_7d_qty": 3,
+            "stock_qty": 8,
             "fact_card": {
                 "verified_claims": [
                     "RTK + 视觉双融合无边界定位，实验室实测精度 ±2cm（报告编号 LAB-2026-019）",
@@ -134,16 +103,8 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "name": "X1 钛合金替换刀片 6 片装（季度订阅耗材）",
             "category": "高毛利耗材",
             "price": "$29.9",
-            "sales_7d_qty": 346,
-            "sales_7d_cny": 48440,
-            "sales_change_pct": 22.8,
-            "margin_pct": 58.5,
-            "refund_rate_pct": 1.1,
-            "stock_qty": 295,
-            "dos_days": 6,
-            "status": "low_stock",
-            "alert_title": "美东仓可售仅剩 6 天（安全线 14 天）",
-            "alert_reason": "老客复购与订阅续费环比增长 22.8%，建议立即暂停该 SKU 站外引流素材排期并触发空运补货审批。",
+            "prior_7d_qty": 4,
+            "stock_qty": 4,
             "fact_card": {
                 "verified_claims": [
                     "SK5 精钢 + 钛金涂层，单组标准庭院连续使用周期 60–90 天",
@@ -160,16 +121,8 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "name": "ArgiMow Mini 庭院轻享版（≤500㎡）",
             "category": "入门主机",
             "price": "$699",
-            "sales_7d_qty": 38,
-            "sales_7d_cny": 12960,
-            "sales_change_pct": -6.5,
-            "margin_pct": 29.4,
-            "refund_rate_pct": 8.9,
-            "stock_qty": 210,
-            "dos_days": 38,
-            "status": "high_refund",
-            "alert_title": "退货率 8.9% 高于警戒线（5.0%）",
-            "alert_reason": "售后工单 Top1 原因：62% 退单用户反馈首次 App 建图引导步骤偏长，建议补拍 60 秒开箱首配短视频挂商详首图。",
+            "prior_7d_qty": 1,
+            "stock_qty": 5,
             "fact_card": {
                 "verified_claims": [
                     "轻量 7.8kg 机身，适合 500㎡ 以内精致庭院",
@@ -186,16 +139,8 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "name": "ArgiMow 防雨快充停机坪（官方配件）",
             "category": "配套配件",
             "price": "$149",
-            "sales_7d_qty": 64,
-            "sales_7d_cny": 24960,
-            "sales_change_pct": 9.4,
-            "margin_pct": 41.0,
-            "refund_rate_pct": 2.1,
-            "stock_qty": 280,
-            "dos_days": 31,
-            "status": "healthy",
-            "alert_title": "经营健康 · 适合与主机捆绑加购",
-            "alert_reason": "搭配 X1 主机结账页加购率达 34%，毛利稳健。",
+            "prior_7d_qty": 2,
+            "stock_qty": 8,
             "fact_card": {
                 "verified_claims": [
                     "抗 UV 聚碳酸酯顶棚，耐温 -20℃ 至 65℃",
@@ -207,21 +152,21 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
         },
     ],
     "recent_orders": [
-        {"order_id": "WOO-US-98412", "channel": "WooCommerce 北美站", "sku_id": "SKU-AM-X1", "qty": 1, "net_cny": 9280, "margin_cny": 3420, "attribution": "YT-SHORTS-041", "status": "已履约"},
-        {"order_id": "TT-US-55108", "channel": "TikTok Shop US", "sku_id": "SKU-AM-BLADE6", "qty": 3, "net_cny": 640, "margin_cny": 378, "attribution": "TT-HOOK-B02", "status": "已履约"},
-        {"order_id": "DY-CN-31094", "channel": "抖店品牌旗舰店", "sku_id": "SKU-AM-X1", "qty": 1, "net_cny": 8999, "margin_cny": 3210, "attribution": "DY-LIVE-1225", "status": "待发货"},
-        {"order_id": "AMZ-DE-77219", "channel": "Amazon DE", "sku_id": "SKU-AM-MINI", "qty": 1, "net_cny": 5020, "margin_cny": 1390, "attribution": "自然搜索", "status": "退货中"},
-        {"order_id": "WOO-US-98409", "channel": "WooCommerce 北美站", "sku_id": "SKU-AM-GARAGE", "qty": 2, "net_cny": 2140, "margin_cny": 890, "attribution": "主机捆绑加购", "status": "已履约"},
-        {"order_id": "TT-US-55091", "channel": "TikTok Shop US", "sku_id": "SKU-AM-BLADE6", "qty": 2, "net_cny": 428, "margin_cny": 252, "attribution": "老客订阅续费", "status": "已履约"},
+        {"order_id": "WOO-US-98412", "channel": "WooCommerce 北美站", "sku_id": "SKU-AM-X1", "qty": 1, "net_cny": 9280, "margin_cny": 3420, "refund_cny": 0, "attribution": "YT-SHORTS-041", "status": "已履约"},
+        {"order_id": "TT-US-55108", "channel": "TikTok Shop US", "sku_id": "SKU-AM-BLADE6", "qty": 3, "net_cny": 640, "margin_cny": 378, "refund_cny": 0, "attribution": "TT-HOOK-B02", "status": "已履约"},
+        {"order_id": "DY-CN-31094", "channel": "抖店品牌旗舰店", "sku_id": "SKU-AM-X1", "qty": 1, "net_cny": 8999, "margin_cny": 3210, "refund_cny": 0, "attribution": "DY-LIVE-1225", "status": "待发货"},
+        {"order_id": "AMZ-DE-77219", "channel": "Amazon DE", "sku_id": "SKU-AM-MINI", "qty": 1, "net_cny": 5020, "margin_cny": 1390, "refund_cny": 450, "attribution": "自然搜索", "status": "部分退款"},
+        {"order_id": "WOO-US-98409", "channel": "WooCommerce 北美站", "sku_id": "SKU-AM-GARAGE", "qty": 2, "net_cny": 2140, "margin_cny": 890, "refund_cny": 0, "attribution": "主机捆绑加购", "status": "已履约"},
+        {"order_id": "TT-US-55091", "channel": "TikTok Shop US", "sku_id": "SKU-AM-BLADE6", "qty": 2, "net_cny": 428, "margin_cny": 252, "refund_cny": 0, "attribution": "老客订阅续费", "status": "已履约"},
     ],
     "workflows": [
         {
             "id": "sales_drop_diagnosis",
-            "name": "销量异常诊断 + 营销反击方案",
+            "name": "SKU 经营诊断 + 营销建议",
             "owner_role": "经营分析师 + 增长策划官",
             "badge": "最常用 · 推荐先试",
-            "summary": "自动定位销量下滑根因、校验商品事实卡卖点，输出 3 天可执行营销反击计划与预算测算，并进入哈希锁审批。",
-            "steps": ["拉取近 7 日订单与转化漏斗", "AI 诊断下跌原因与竞品差异", "生成可执行营销反击方案", "人工/IM 哈希锁审批交付"],
+            "summary": "复算销量变化、退款和库存，依据预警与事实卡生成 3 天核查计划，提交审批。",
+            "steps": ["汇总近 7 日样例订单", "识别预警与待核对项", "生成营销建议", "人工/IM 哈希锁审批交付"],
         },
         {
             "id": "short_video_pack",
@@ -229,37 +174,350 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "owner_role": "短视频分镜导演 + 合规审批官",
             "badge": "CC-01 内容闭环",
             "summary": "严格依据授权事实卡，一次性产出 3 条不重复 1080×1920 竖屏分镜脚本（钩子 A/B、镜头画面、口播字幕、多平台适配与禁词红线自检）。",
-            "steps": ["核验 SKU 事实卡与实拍素材", "生成 3 组差异化短视频分镜", "合规红线自动筛查打标", "推送 Argi IM 审批后交付发布包"],
+            "steps": ["核验 SKU 事实卡与实拍素材", "生成 3 组差异化短视频分镜", "合规红线自动筛查打标", "审批后导出分镜文稿"],
         },
         {
             "id": "daily_morning_brief",
             "name": "每日全渠道经营晨报 & 缺货停投预警",
             "owner_role": "经营分析师 + 合规审批官",
             "badge": "EC-01 经营闭环",
-            "summary": "确定性口径汇总全渠道净额、退货率与贡献毛利；发现可售天数 < 7 天 SKU 时自动建议暂停站外投流排期。",
-            "steps": ["按法人与店铺汇总昨日净额/毛利", "扫描退货率与可售天数异常", "生成停投排期与补货建议卡", "人工审批确认执行并归档报告"],
+            "summary": "确定性口径汇总全渠道净额、退款率与贡献毛利；发现可售天数 < 7 天 SKU 时自动建议暂停站外投流排期。",
+            "steps": ["汇总近 7 日样例净额与毛利", "扫描退款率与可售天数异常", "生成停投排期与补货建议卡", "人工审批后导出报告"],
         },
     ],
     "deliverables": [],
 }
 
 
+_DIAGNOSIS = "sales_drop_diagnosis"
+_VIDEO = "short_video_pack"
+_MORNING = "daily_morning_brief"
+_FACT_FIELDS = ("verified_claims", "forbidden_claims", "assets_ready")
+_PRESETS = {sku["sku_id"]: sku for sku in DEFAULT_ECOMMERCE_DEMO["skus"]}
+
+
+def _clean_lines(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(v.strip() for v in values if isinstance(v, str) and v.strip()))
+
+
+def _fact_data(card: dict) -> dict:
+    return {key: _clean_lines(card.get(key) or []) for key in _FACT_FIELDS}
+
+
+def _ensure_card(sku: dict) -> dict:
+    card = sku.setdefault("fact_card", {})
+    data = _fact_data(card)
+    fingerprint = _sha256(data)
+    if card.get("fingerprint") != fingerprint:
+        preset = _PRESETS.get(sku["sku_id"], {}).get("fact_card")
+        source = "预置样例" if preset == data else "已有样例，来源待核对"
+        card.update(data, version=int(card.get("version") or 0) + 1,
+                    source=source, fingerprint=fingerprint)
+    return card
+
+
+def update_demo_fact_card(
+    sku: dict, verified_claims: list[str], forbidden_claims: list[str], *, source: str = "用户编辑"
+) -> dict:
+    card = _ensure_card(sku)
+    data = _fact_data(dict(card, verified_claims=verified_claims, forbidden_claims=forbidden_claims))
+    if any(len(value) > 500 or "\n" in value or "\r" in value for values in data.values() for value in values):
+        raise err("CONFIG_INVALID", "事实卡每条限单行 500 字")
+    fingerprint = _sha256(data)
+    if fingerprint != card["fingerprint"]:
+        card.update(data, version=card["version"] + 1, source=source,
+                    fingerprint=fingerprint, updated_at=_now())
+    return card
+
+
+def _invalidate(item: dict, note: str) -> None:
+    item.update(status="INVALIDATED", note=note, updated_at=_now())
+    if item.get("history"):
+        item["history"][-1].update(status="INVALIDATED", note=note, at=item["updated_at"])
+
+
+def invalidate_demo_deliverables(state: dict, sku_id: str) -> list[dict]:
+    sku = next(s for s in state["skus"] if s["sku_id"] == sku_id)
+    card = _ensure_card(sku)
+    invalidated = []
+    for item in state.get("deliverables") or []:
+        if (item.get("status") == "WAITING_APPROVAL" and item.get("workflow_id") != _MORNING
+                and item.get("sku_id") == sku_id and item.get("fact_card_snapshot") != card):
+            _invalidate(item, "商品事实卡已变更，旧稿作废，请重新生成。")
+            invalidated.append(item)
+    return invalidated
+
+
+def refresh_demo_state(state: dict) -> dict:
+    """新旧 Demo 均以明细复算。旧数据无原始退款金额和前期基数时保留缺项。"""
+    for sku in state.get("skus") or []:
+        _ensure_card(sku)
+    for item in state.get("deliverables") or []:
+        if item.get("status") == "WAITING_APPROVAL" and "metrics_snapshot" not in item:
+            _invalidate(item, "旧稿缺少来源快照，已停止审批，请重新生成。")
+    state["workflows"] = copy.deepcopy(DEFAULT_ECOMMERCE_DEMO["workflows"])
+    recompute_demo_metrics(state)
+    return state
+
+
+def _canonical(text: str) -> str:
+    # 同时处理全角、大小写、Markdown 标记、空白与零宽分隔符。
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def _check_forbidden(text: str, card: dict) -> None:
+    normalized = _canonical(text)
+    for rule in card.get("forbidden_claims") or []:
+        # 兼容「禁止宣称『A / B』」和一行一个禁词的编辑格式。
+        parts = re.split(r"[/／、，,;；|｜\n]", rule)
+        for part in parts:
+            term = _canonical(part)
+            term = re.sub(r"^(?:严禁|禁止|不得|不能|不可|避免|禁用)(?:宣称|宣传|使用|声称|承诺|出现)?", "", term)
+            # 旧卡将两个宣称写为 “100% 永不卡机”，单独的绝对承诺同样拦截。
+            if term and (term in normalized or (term.startswith("100永") and term[3:] in normalized)):
+                raise err("CONTENT_BLOCKED", "内容命中商品事实卡禁用词，请修改文案或核对事实卡。")
+
+
+def validate_demo_request(state: dict, workflow_id: str, sku_id: str, custom_note: str = "") -> dict:
+    if workflow_id not in {_VIDEO, _MORNING, _DIAGNOSIS}:
+        raise err("CONFIG_INVALID", "不支持的体验流程")
+    sku = next((s for s in state.get("skus") or [] if s["sku_id"] == sku_id), None)
+    if not sku:
+        raise err("NOT_FOUND", "样例 SKU 不存在")
+    if workflow_id != _MORNING:
+        card = _ensure_card(sku)
+        if not card["verified_claims"]:
+            raise err("CONFIG_INVALID", "缺少已验证卖点，请先完善商品事实卡。")
+        if workflow_id == _VIDEO and not card["assets_ready"]:
+            raise err("CONFIG_INVALID", "短视频缺少可用素材记录，请先完善事实卡。")
+        for claim in card["verified_claims"]:
+            _check_forbidden(claim, card)
+        _check_forbidden(custom_note, card)
+    else:
+        for other in state["skus"]:
+            _check_forbidden(custom_note, _ensure_card(other))
+    return sku
+
+
+def _validate_suggestion(text: str, card: dict) -> None:
+    """自由输入只允许策划动作，参数、经营数字与承诺必须留在系统证据行。"""
+    _check_forbidden(text, card)
+    for claim in sorted(card.get("verified_claims") or [], key=len, reverse=True):
+        text = text.replace(claim, "")
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    if re.search(r"\d|[$¥€£%]|[零一二三四五六七八九十百千万半两](?:元|折|年|个月|天|小时|分钟|秒|米|克|度|台|件)", normalized):
+        raise err("CONTENT_BLOCKED", "新增数值没有对应的证据行，请原样引用事实卡或保留原始指标。")
+    if re.search(
+        r"绝对|永不|终身|第一|最佳|领先|保证|承诺|确保|无敌|最强|免费|零成本|包邮|立减|优惠|折扣|"
+        r"降价|赠|附送|买送|限时|专享|返现|省下|直降|补贴|特价|满减|立省|包换|包退|"
+        r"支持|可达|达到|高达|具备|拥有|能够|适用于|提升|增长|降低|下降|实测|认证|质保|抗摔|耐摔|保修|保养|"
+        r"防水|防雨|抗风|防锈|坡度|快充|耐温|定位|精度|割草机|刀片|停机坪|钛合金|无边界|庭院轻享|"
+        r"rtk|mini|ipx|sku|save|free|off|guarantee|discount|waterproof|lifetime|https?|javascript",
+        _canonical(normalized),
+    ):
+        raise err("CONTENT_BLOCKED", "补充文案含未核验的商品、经营或促销宣称，请仅补充策划动作。")
+
+
+def validate_demo_live_text(state: dict, workflow_id: str, sku_id: str, live_text: str) -> str:
+    sku = validate_demo_request(state, workflow_id, sku_id)
+    text = live_text.strip()
+    if not text or len(text) > 4000:
+        raise err("CONFIG_INVALID", "模型策划建议不能为空或超过 4000 字")
+    if workflow_id == _MORNING:
+        for other in state["skus"]:
+            _check_forbidden(text, _ensure_card(other))
+    _validate_suggestion(text, sku["fact_card"] if workflow_id != _MORNING else {})
+    return text
+
+
+# 每个镜头分别指定事实卡中的卖点和素材序号。编辑过任一清单后不再沿用预设脚本。
+_SHOTS = {
+    "SKU-AM-X1": [
+        (0, 2, "草坪边缘如何定位", "跟拍草坪边沿，停在遮挡位置", "对照展示定位片段，实验室精度只作字幕引用"),
+        (1, 0, "这块草坪是否在作业范围内", "从庭院全景切到草地坡面", "在画面旁列出面积和坡度限制，提示先测量自家庭院"),
+        (2, 1, "如何安排不同区域的割草任务", "用庭院分区问题开场", "从建图录屏切到分区示意，结尾保留操作入口"),
+    ],
+    "SKU-AM-BLADE6": [
+        (0, 1, "如何观察刀片的使用状态", "先放大草尖切口", "分屏展示新旧刀片切口，提醒记录实际使用周期"),
+        (1, 0, "更换前应核对哪些配件", "暂停在螺丝特写", "依次展示包装清单和更换片段，提示参考产品说明书"),
+        (0, 0, "上次何时换过刀片", "从拆下的刀片切入", "定格刀片表面，在旁边放一张更换日期记录卡"),
+    ],
+    "SKU-AM-MINI": [
+        (0, 0, "收纳前怎样搬动机器", "定格提起机身的动作", "回放提机片段，在型号旁保留机身重量"),
+        (1, 1, "第一次建图从哪里开始", "用手机建图界面开场", "顺序展示操作录屏，保留实测条件和时间说明"),
+        (0, 1, "自家庭院面积合适吗", "从建图画面提出面积问题", "定格庭院边界，请观众先核对实际使用面积"),
+    ],
+    "SKU-AM-GARAGE": [
+        (0, 0, "户外停机坪的顶棚用什么材料", "在雨中画面圈出顶棚", "展示顶棚局部，只用事实卡标注材质和温度范围"),
+        (1, 0, "检修时从哪里打开", "定格停机坪正面", "叠加翻盖位置示意，标注示意图供检修前参考"),
+        (1, 0, "停放后信号接收如何核对", "从回充片段提出观众疑问", "在画面旁展示规格说明，提示结合安装环境复核"),
+    ],
+}
+
+
+def _video(sku: dict) -> str:
+    card = sku["fact_card"]
+    claims, assets = card["verified_claims"], card["assets_ready"]
+    name = sku["name"]
+    channels = [
+        ("A", "TikTok US", "查看商品页核对规格"),
+        ("B", "YouTube Shorts", "收藏这段选购参考"),
+        ("C", "抖店", "在评论区留下使用场景"),
+    ]
+    preset = _PRESETS.get(sku["sku_id"], {}).get("fact_card")
+    shots = _SHOTS[sku["sku_id"]] if preset == _fact_data(card) else [
+        (0, 0, "选购时看哪些细节", "从画面局部开始，定格关键部位", "拉远回到完整场景"),
+        (1, 1, "使用前要核对什么", "展示原片全景，叠加使用前的问题", "按时间顺序回放片段，标出对应细节"),
+        (2, 2, "这款适合你吗", "以观众提问开场，切入商品画面", "分屏展示原片和事实卡原文"),
+    ]
+    scripts = []
+    for (label, platform, cta), (i, j, hook, opening, shot) in zip(channels, shots, strict=True):
+        claim = claims[i % len(claims)]
+        asset = assets[j % len(assets)]
+        scripts.append(f"""### 脚本 {label} · {platform} · {name}｜{hook}
+- 0–3 秒 · {opening}。开场字幕「{hook}？」
+- 3–18 秒 · 取材于「{asset}」，{shot}。
+- 口播与字幕逐字引用「{claim}」
+- 18–24 秒 · 停在商品名与详情入口。引导语「{cta}」""")
+    return f"""# {name} · 1080×1920 竖屏分镜（体验样例）
+
+{sku['sku_id']} · 事实卡 v{card['version']} · 标注素材为样例清单，发布前需核实画面与授权。
+{sku['alert_reason'] if sku['alerts'] or sku['missing'] else ''}
+
+""" + "\n\n".join(scripts)
+
+
+def _diagnosis(sku: dict) -> str:
+    card = sku["fact_card"]
+    claims = "\n".join(f"- {c}" for c in card["verified_claims"])
+    second_day = {
+        "sales_drop": "按渠道对照两期订单，标出缺少的访问、加购和成交数据。",
+        "low_stock": "核对可用及在途库存，准备补货审批所需的数量与交期。",
+        "high_refund": "抽查退款单据和售后反馈，汇总待澄清的商品说明。",
+        "healthy": "依据事实卡准备一版商品详情文案，安排人工复核。",
+        "insufficient_data": "补齐缺项并重新计算各项指标。",
+    }[sku["status"]]
+    return f"""# {sku['name']} · 经营诊断（体验样例）
+
+## {sku['sku_id']} · {sku['alert_title']}
+- 近 7 日样例订单 {sku['order_count']} 笔，销量 {units(sku['sales_7d_qty'])}，上周 {units(sku.get('prior_7d_qty'))}，环比 {pct(sku['sales_change_pct'])}。
+- 净额 {money(sku['sales_7d_cny'])}，贡献毛利 {money(sku['margin_cny'])}，毛利率 {pct(sku['margin_pct'])}。
+- 退款额 {money(sku['refund_cny'])}，退款率 {pct(sku['refund_rate_pct'])}。
+- 库存 {units(sku.get('stock_qty'))}，按近 7 日日均销量估算可售天数为 {units(sku['dos_days'], '天')}。
+
+## 事实卡 v{card['version']} 可引用卖点
+{claims}
+
+## 三天核查计划
+1. 经营分析师 · {sku['alert_reason']}
+2. 运营负责人 · {second_day}
+3. 增长策划官 · 复查销量、退款和库存，确认后续内容是否排期。
+
+当前证据仅覆盖样例经营数据及商品事实卡。具体原因、费用与执行安排需另行核实，未发起外部操作。"""
+
+
+def _morning(state: dict) -> str:
+    metrics = state["metrics"]
+    rows, actions = [], []
+    for sku in state["skus"]:
+        row = [
+            sku["sku_id"], units(sku["sales_7d_qty"]), money(sku["sales_7d_cny"]),
+            pct(sku["sales_change_pct"]), pct(sku["margin_pct"]), pct(sku["refund_rate_pct"]),
+            units(sku.get("stock_qty")), units(sku["dos_days"], "天"),
+        ]
+        rows.append("| " + " | ".join(row) + " |")
+        if sku["alerts"] or sku["missing"]:
+            actions.append(f"- {sku['sku_id']} · {sku['alert_title']}。{sku['alert_reason']}")
+    actions.extend(f"- 待核对项 · {missing}" for missing in metrics["missing"])
+    recommendations = "\n".join(actions) or "暂无触发预警的商品。"
+    table = "\n".join(rows)
+    return f"""# 全渠道经营晨报（体验样例）
+
+## 近 7 日经营总览
+- {metrics['channel_count']} 个渠道，{metrics['order_count']} 笔订单，销量 {units(metrics['sales_7d_qty'])}。
+- 净销售额 {money(metrics['sales_7d_cny'])}，贡献毛利 {money(metrics['margin_cny'])}，毛利率 {pct(metrics['margin_pct'])}。
+- 退款额 {money(metrics['refund_cny'])}，退款率 {pct(metrics['refund_rate_pct'])}，触发预警的 SKU 共 {metrics['alert_skus']} 个。
+
+## 库存与销售
+| SKU | 销量 | 净额 | 销量环比 | 毛利率 | 退款率 | 库存 | 可售天数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+{table}
+
+## 待核查及处置建议
+{recommendations}
+
+金额按样例订单人民币净额和贡献毛利汇总，退款率按退款额除以净销售额计算。
+可售天数按库存除以近 7 日日均销量向下取整。低于 {LOW_STOCK_DAYS} 天、退款率高于 {HIGH_REFUND_PCT}% 或销量环比不高于 {SALES_DROP_PCT}% 时预警。
+同一 SKU 命中多项只计一次。未自动停投、下单或调整排期。"""
+
+
+def _metrics_snapshot(state: dict, workflow_id: str, sku_id: str) -> dict:
+    keys = ("sku_id", "name", "stock_qty", "prior_7d_qty", "sales_7d_qty", "sales_7d_cny",
+            "margin_cny", "margin_pct", "refund_cny", "refund_rate_pct", "sales_change_pct",
+            "dos_days", "order_count", "alerts", "status", "alert_title", "alert_reason", "missing")
+    all_skus = workflow_id == _MORNING
+    return copy.deepcopy({
+        "source": "近 7 日样例订单、库存和前 7 日件数",
+        "metrics": state["metrics"] if all_skus else {},
+        "skus": [{key: s.get(key) for key in keys} for s in state["skus"] if all_skus or s["sku_id"] == sku_id],
+        "orders": [order for order in state.get("recent_orders") or [] if all_skus or order.get("sku_id") == sku_id],
+    })
+
+
+def _template(item: dict) -> str:
+    snapshot = item["metrics_snapshot"]
+    if item["workflow_id"] == _MORNING:
+        return _morning(snapshot)
+    sku = dict(snapshot["skus"][0], fact_card=item["fact_card_snapshot"])
+    return _video(sku) if item["workflow_id"] == _VIDEO else _diagnosis(sku)
+
+
+def _payload_hash(item: dict) -> str:
+    fields = ("id", "workflow_id", "sku_id", "revision", "content", "title", "target",
+              "fact_card_snapshot", "metrics_snapshot", "generation_mode", "custom_note")
+    return _sha256({key: item.get(key) for key in fields})
+
+
+def _validate_content(state: dict | None, item: dict, content: str) -> None:
+    card = item.get("fact_card_snapshot") or {}
+    if item["workflow_id"] == _MORNING:
+        for sku in (state or {}).get("skus", []):
+            _check_forbidden(content, _ensure_card(sku))
+    else:
+        _check_forbidden(content, card)
+    # 可信明细只能逐行原样复用。改稿与模型附言共用额外文案校验。
+    template = _template(item)
+    if content == template:
+        return
+    source = {line.strip() for line in template.splitlines()}
+    changed = [line for line in content.splitlines() if line.strip() not in source]
+    _validate_suggestion("\n".join(changed), card)
+    if "体验样例" not in content:
+        raise err("CONTENT_BLOCKED", "请保留体验样例标识。")
+    if item["workflow_id"] == _VIDEO:
+        if any(content.count(f"### 脚本 {letter}") != 1 for letter in "ABC"):
+            raise err("CONTENT_BLOCKED", "请保留三版分镜。")
+    if card and not any(claim in content for claim in card["verified_claims"]):
+        raise err("CONTENT_BLOCKED", "请保留事实卡引用。")
+
+
+def validate_demo_deliverable(state: dict | None, item: dict) -> None:
+    if not item.get("metrics_snapshot") or item.get("payload_hash") != _payload_hash(item):
+        raise err("PACK_STATE_CONFLICT", "稿件内容或来源快照已变化，请重新生成。", status=409)
+    if state is not None:
+        sku = validate_demo_request(state, item["workflow_id"], item["sku_id"])
+        if _metrics_snapshot(state, item["workflow_id"], item["sku_id"]) != item["metrics_snapshot"]:
+            raise err("PACK_STATE_CONFLICT", "样例订单或库存已变化，请重新生成。", status=409)
+        if item["workflow_id"] != _MORNING and sku["fact_card"] != item["fact_card_snapshot"]:
+            raise err("PACK_STATE_CONFLICT", "商品事实卡已变更，请重新生成。", status=409)
+    _validate_content(state, item, item["content"])
+
+
 def build_initial_demo_state() -> dict[str, Any]:
     state = copy.deepcopy(DEFAULT_ECOMMERCE_DEMO)
-    now = _now()
-    # 预置 1 条待审批示范单，让用户打开就能直接看到完整交付物和「推 IM 审批 / 批准 / 改稿重审」闭环
-    seed_item = generate_demo_deliverable(
-        state=state,
-        workflow_id="sales_drop_diagnosis",
-        sku_id="SKU-AM-X1",
-        custom_note="请重点针对北美竞品降价 $150 给出不打价格战的组合反击方案（含耗材订阅捆绑）。",
-        actor_name="经营分析师 + 增长策划官",
-    )
-    seed_item["id"] = "DEMO-TASK-X1-001"
-    seed_item["created_at"] = now
-    seed_item["updated_at"] = now
-    state["deliverables"] = [seed_item]
-    state["updated_at"] = now
+    seed = generate_demo_deliverable(state=state, workflow_id=_DIAGNOSIS, actor_name="经营分析师 + 增长策划官")
+    state["deliverables"] = [seed]
+    state["updated_at"] = seed["created_at"]
     return state
 
 
@@ -272,156 +530,24 @@ def generate_demo_deliverable(
     actor_name: str = "行业包数字员工",
     live_ai_content: str = "",
 ) -> dict[str, Any]:
-    skus = state.get("skus") or []
-    sku = next((s for s in skus if s["sku_id"] == sku_id), skus[0] if skus else {})
-    fact = sku.get("fact_card") or {}
-    claims = fact.get("verified_claims") or []
-    forbidden = fact.get("forbidden_claims") or []
-    assets = fact.get("assets_ready") or []
-    note_line = f"\n> **业务补充要求**：{custom_note.strip()}\n" if custom_note.strip() else ""
-
-    if live_ai_content.strip():
-        content = live_ai_content.strip()
-        title_map = {
-            "sales_drop_diagnosis": f"【体验样例】{sku.get('sku_id')} 销量下跌诊断与营销反击方案",
-            "short_video_pack": f"【体验样例】{sku.get('sku_id')} 卖点文案与 3 版短视频分镜脚本",
-            "daily_morning_brief": "【体验样例】全渠道每日经营晨报与缺货停投建议",
-        }
-        title = title_map.get(workflow_id, f"【体验样例】{sku.get('sku_id')} 行业包交付报告")
-        target = f"北美/欧洲/国内多渠道 · {sku.get('sku_id')}"
-    elif workflow_id == "short_video_pack":
-        title = f"【体验样例】{sku.get('sku_id')} 卖点文案与 3 版短视频分镜脚本"
-        target = f"YouTube Shorts / TikTok US / 抖店 · {sku.get('sku_id')}"
-        claims_md = "\n".join(f"- ✅ {c}" for c in claims)
-        forbid_md = "\n".join(f"- 🚫 {c}" for c in forbidden)
-        assets_md = "、".join(assets) or "实拍主素材包"
-        content = f"""# {sku.get('name')} — 多渠道短视频内容与分镜交付包（体验样例）
-
-> **⚠️ 样例声明**：本交付稿基于预置体验样例 SKU 事实卡生成，需经负责人哈希锁审批通过后方可导出或进入发布排期。{note_line}
-
-## 一、事实卡证据核验与红线自检（已通过合规初筛）
-**引用已验证卖点（禁止脱离证据自由发挥）**：
-{claims_md}
-
-**严格规避的禁止宣称红线**：
-{forbid_md}
-
-**已绑定授权实拍素材**：{assets_md}
-
----
-
-## 二、3 组差异化 1080×1920 竖屏短视频分镜脚本（钩子 A/B）
-
-### 脚本 A · 痛点反差型（主投 TikTok US · 28 秒）
-- **0–3s 黄金钩子**：画面对比“大太阳下埋边界线满头大汗” vs “躺椅喝咖啡手机点一下开割”｜口播：`Still burying perimeter wires in 2026? Stop wasting your weekend.`
-- **4–14s 核心证据**：展示实拍 RTK + 视觉建图画面，字幕弹出实测精度 `±2cm` 与 `45° 坡度轻松爬坡`。
-- **15–23s 场景打消顾虑**：淋水实测 `IPX6 整机防水` + 雨天自动回充进防雨停机坪。
-- **24–28s 转化 CTA**：`Bundle X1 + 1-Year Titanium Blades & Save $120 — Link in bio.`
-
-### 脚本 B · 硬核实测型（主投 YouTube Shorts · 32 秒）
-- **0–3s 钩子**：激光尺实测草坪边沿裁切齐整度｜口播：`Can a wire-free robot mower really hold 2cm accuracy under trees?`
-- **4–18s 连续实拍**：树荫下 RTK+视觉融合不丢星实测 + 手机 App 分区设置前后院割草高度。
-- **19–27s 耗材价值锚点**：3 分钟免拆机更换钛合金刀片特写，算清一年省下外包草坪养护费 `$1,800+`。
-- **28–32s CTA**：引导评论区领取《美式庭院适配自测表》并跳转独立站。
-
-### 脚本 C · 老客复购/组合促销型（主投抖店 & 独立站再营销 · 25 秒）
-- **0–3s 钩子**：展示换新钛合金刀片前后草尖切口对比｜口播：「草尖发黄不是割草机不行，是你的刀片超过 90 天没换了！」
-- **4–16s 卖点拆解**：主机 3 分钟换刀片 + 购主机送防雨停机坪限时礼遇（替代直接降价伤品牌）。
-- **17–25s 转化动作**：引导点击下方小黄车/独立站组合套装（主机 + 季度刀片订阅）。
-
----
-
-## 三、多平台发布元数据与合规披露
-| 平台 | 推荐标题 | 标签 | 渠道动作 |
-| :--- | :--- | :--- | :--- |
-| **YouTube Shorts** | Wire-Free Lawn Care in 8 Mins? ArgiMow X1 Real Test (±2cm RTK) | `#SmartHome #LawnCare #RobotMower #ArgiMow` | 待审批通过后走官方 OAuth 私密上传复核 |
-| **TikTok Shop US** | Stop burying lawn wires! Watch this 45° slope test | `#LawnTok #SmartGarden #TechFinds` | 审批通过后生成差异化发布包 |
-| **抖店短视频** | 不用埋线！1500㎡庭院45°坡实测，下班回家草坪自己割好了 | `#智能割草机 #庭院好物 #AI硬件` | 严禁模拟登录，审批后导出人工发布包回填链接 |
-"""
-    elif workflow_id == "daily_morning_brief":
-        title = "【体验样例】全渠道每日经营晨报与缺货停投建议"
-        target = "全渠道经营看板 · 4 店铺 · 4 SKU"
-        rows_md = "\n".join(
-            f"| {s['sku_id']} | {s['name'][:18]} | {s['sales_7d_qty']} | ¥{s['sales_7d_cny']:,} | {s['sales_change_pct']:+.1f}% | {s['margin_pct']:.1f}% | {s['dos_days']}天 |"
-            for s in skus
-        )
-        content = f"""# 全渠道每日经营晨报（体验样例 · 口径已锁死）
-
-> **⚠️ 样例声明**：本晨报使用体验样例订单与库存数据按确定性财务口径汇总（退货率 = 退款金额 / 净销售额；汇率按订单日锁定）。{note_line}
-
-## 一、核心经营总览（近 7 日）
-- **全渠道净销售额**：**¥284,600**（折合 `$39,520`，环比 `-11.4%`）
-- **贡献毛利**：**¥96,760**（综合毛利率 `34.0%`，已扣除平台佣金、头程与尾程履约、退货折损）
-- **综合退货率**：**4.8%**（整体可控，但 `SKU-AM-MINI` 偏高达 `8.9%` 需专项处理）
-
-## 二、分 SKU 经营与库存健康表
-| SKU | 商品名称 | 7日销量 | 7日净额 | 环比 | 毛利率 | 可售天数 |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-{rows_md}
-
-## 三、AI 识别出的 3 项必须今日拍板的动作
-1. **🔴 立即执行 · 库存告急自动停投（`SKU-AM-BLADE6`）**
-   - 美东仓仅剩 295 盒（可售 **6 天**，低于 14 天安全线）。
-   - **建议审批动作**：今日起自动暂停该 SKU 站外达人投流与短视频排期（保留老客订阅自动续费库存），同时发起 2,000 盒空运补货单。
-2. **🟠 重点抢救 · 主力主机止跌反击（`SKU-AM-X1`）**
-   - 销量环比下跌 **-34.2%**，主因站外短视频曝光断档 + 竞品降价 `$150`。
-   - **建议审批动作**：批准「主机 + 1 年钛合金刀片订阅 + 防雨停机坪」增值组合方案，并投放 3 支新实拍短视频。
-3. **🟡 体验降退 · 降低入门款退货率（`SKU-AM-MINI`）**
-   - 退货率 `8.9%`（62% 集中在首配建图困惑）。
-   - **建议审批动作**：在商详首图与发货包裹卡片补挂「60 秒极速建图短视频二维码」，目标 14 天内将退货率压降至 `4.5%` 以下。
-"""
-    else:
-        title = f"【体验样例】{sku.get('sku_id')} 销量下跌诊断与营销反击方案"
-        target = f"WooCommerce 北美站 / TikTok US · {sku.get('sku_id')}"
-        claims_md = "\n".join(f"- ✅ {c}" for c in claims)
-        content = f"""# {sku.get('name')} — 销量异常诊断与 72 小时营销反击方案（体验样例）
-
-> **⚠️ 样例声明**：本诊断报告基于预置体验样例 SKU 与订单数据生成，审批通过后可同步至项目交付物与 Argi IM 执行群。{note_line}
-
-## 一、核心异常定位
-- **监控指标**：近 7 日销量 `{sku.get('sales_7d_qty')} 台`（净额 `¥{sku.get('sales_7d_cny', 0):,}`），环比 **{sku.get('sales_change_pct', 0):+.1f}%**；当前库存 `{sku.get('stock_qty')} 台`（可售 `{sku.get('dos_days')} 天`，货源充足）。
-- **AI 归因结论**：{sku.get('alert_reason')}
-- **利润安全垫**：当前单品贡献毛利 `{sku.get('margin_pct')}%`，不建议直接跟随竞品裸降 `$150`（会直接吞噬 `11.5%` 净毛利），应改为**「高毛利配件/耗材捆绑 + 内容重新起量」**。
-
-## 二、基于商品事实卡的核心反击卖点（严守合规红线）
-{claims_md}
-
-## 三、72 小时可执行反击排期
-| 阶段 | 执行动作 | 负责数字员工 / 角色 | 预期目标 |
-| :--- | :--- | :--- | :--- |
-| **Day 1（今日）** | 上线「买 X1 送 1 年份钛合金刀片订阅 + 停机坪 5 折加购」独立站着陆页（综合成本仅 `$38`，用户感知价值 `$165`） | 增长策划官 + 李娜（运营） | 独立站加购率从 `2.6%` 恢复至 `3.8%+` |
-| **Day 1–2** | 审批并发布 3 支差异化竖屏实测短视频（痛点埋线对比 / 树荫 ±2cm RTK 实测 / 45° 坡度挑战），覆盖 YouTube Shorts + TikTok US | 短视频分镜导演 + 合规审批官 | 72h 站外自然+投流曝光回升 `+60%` |
-| **Day 3** | 按 7 天点击 / 1 天浏览 UTM 归因复盘单品 ROI，并向管理层推送经营晨报 | 经营分析师 + 陈静（财务） | 贡献毛利率稳守 `33%` 以上，日销回升至 `22+ 台/日` |
-
-## 四、需负责人审批确认事项
-- [ ] 批准「价值捆绑替代裸降价」促销策略（毛利底线 `≥33%`）
-- [ ] 批准预算 `$1,200` 用于 3 支达人/自营短视频加热测流
-- [ ] 批准同步推至 Argi IM 项目群启动分工执行
-"""
-
-    tid = f"DEMO-TASK-{uuid.uuid4().hex[:6].upper()}"
+    refresh_demo_state(state)
+    sku = validate_demo_request(state, workflow_id, sku_id, custom_note)
+    workflow = next(w for w in state["workflows"] if w["id"] == workflow_id)
     now = _now()
-    revision = 1
-    hash_input = {
-        "id": tid,
+    item = {
+        "id": f"DEMO-TASK-{uuid.uuid4().hex[:16].upper()}",
         "workflow_id": workflow_id,
-        "sku_id": sku.get("sku_id", ""),
-        "revision": revision,
-        "content": content,
-    }
-    payload_hash = _sha256(hash_input)
-    return {
-        "id": tid,
-        "workflow_id": workflow_id,
-        "sku_id": sku.get("sku_id", ""),
-        "sku_name": sku.get("name", ""),
-        "title": title,
-        "target": target,
+        "sku_id": sku_id,
+        "sku_name": sku["name"] if workflow_id != _MORNING else "全渠道商品",
+        "title": f"【体验样例】{sku_id + ' ' if workflow_id != _MORNING else ''}{workflow['name']}",
+        "target": sku_id if workflow_id != _MORNING else f"全渠道经营看板 · {len(state['skus'])} SKU",
         "actor_name": actor_name,
         "status": "WAITING_APPROVAL",
-        "revision": revision,
-        "payload_hash": payload_hash,
-        "content": content,
+        "revision": 1,
+        "generation_mode": "live_ai" if live_ai_content.strip() else "template",
+        "fact_card_snapshot": copy.deepcopy(sku["fact_card"]) if workflow_id != _MORNING else None,
+        "metrics_snapshot": _metrics_snapshot(state, workflow_id, sku_id),
+        "custom_note": custom_note.strip(),
         "note": "",
         "decided_by": "",
         "decided_at": "",
@@ -430,54 +556,39 @@ def generate_demo_deliverable(
         "is_demo_sample": True,
         "created_at": now,
         "updated_at": now,
-        "history": [
-            {
-                "revision": revision,
-                "status": "WAITING_APPROVAL",
-                "payload_hash": payload_hash,
-                "note": "首次生成，等待负责人哈希锁审批",
-                "at": now,
-            }
-        ],
     }
+    item["content"] = _template(item)
+    if live_ai_content.strip():
+        text = validate_demo_live_text(state, workflow_id, sku_id, live_ai_content)
+        item["content"] += "\n\n## 模型策划建议\n" + text
+    _validate_content(state, item, item["content"])
+    item["payload_hash"] = _payload_hash(item)
+    item["history"] = [{
+        "revision": 1, "status": "WAITING_APPROVAL", "payload_hash": item["payload_hash"],
+        "note": "首次生成，等待负责人哈希锁审批", "at": now,
+    }]
+    return item
 
 
-def revise_demo_deliverable(item: dict[str, Any], new_content: str, reason: str = "") -> dict[str, Any]:
+def revise_demo_deliverable(
+    item: dict[str, Any], new_content: str, reason: str = "", *, state: dict | None = None,
+) -> dict[str, Any]:
+    if item.get("status") == "INVALIDATED":
+        raise err("PACK_STATE_CONFLICT", "原稿已作废，请重新生成。", status=409)
+    validate_demo_deliverable(state, item)
+    _validate_content(state, item, new_content)
     now = _now()
-    old_rev = int(item.get("revision") or 1)
-    # 标记旧版本哈希作废
-    hist = list(item.get("history") or [])
-    if hist and hist[-1].get("status") == "WAITING_APPROVAL":
-        hist[-1]["status"] = "INVALIDATED"
-        hist[-1]["note"] = f"因改稿自动作废（原哈希锁定失效）"
-    new_rev = old_rev + 1
-    new_hash = _sha256(
-        {
-            "id": item["id"],
-            "workflow_id": item["workflow_id"],
-            "sku_id": item.get("sku_id", ""),
-            "revision": new_rev,
-            "content": new_content,
-        }
-    )
-    hist.append(
-        {
-            "revision": new_rev,
-            "status": "WAITING_APPROVAL",
-            "payload_hash": new_hash,
-            "note": reason.strip() or f"修订第 {new_rev} 版，重新锁定 SHA-256 哈希待审",
-            "at": now,
-        }
-    )
-    item["revision"] = new_rev
-    item["payload_hash"] = new_hash
-    item["content"] = new_content
-    item["status"] = "WAITING_APPROVAL"
-    item["note"] = reason.strip()
-    item["decided_by"] = ""
-    item["decided_at"] = ""
-    item["updated_at"] = now
-    item["history"] = hist
+    hist = item["history"]
+    hist[-1]["content"] = item["content"]
+    if hist[-1]["status"] == "WAITING_APPROVAL":
+        hist[-1].update(status="INVALIDATED", note="因改稿自动作废，原哈希锁定失效。")
+    item.update(revision=item["revision"] + 1, content=new_content, status="WAITING_APPROVAL",
+                note=reason.strip(), decided_by="", decided_at="", updated_at=now)
+    item["payload_hash"] = _payload_hash(item)
+    hist.append({
+        "revision": item["revision"], "status": "WAITING_APPROVAL",
+        "payload_hash": item["payload_hash"], "note": reason.strip() or "修订后重新提交审批", "at": now,
+    })
     return item
 
 
@@ -488,22 +599,19 @@ def decide_demo_deliverable(
     decided_by: str,
     payload_hash: str = "",
     note: str = "",
+    state: dict | None = None,
 ) -> tuple[bool, str]:
-    if item.get("status") != "WAITING_APPROVAL":
-        return False, f"当前状态为 {item.get('status')}，不可重复审批"
-    if payload_hash and payload_hash != item.get("payload_hash"):
-        return False, "草稿内容已发生修改，旧审批哈希已失效，请刷新查看最新版后再审批"
+    if decision not in {"approve", "reject"} or item.get("status") != "WAITING_APPROVAL":
+        return False, f"当前状态为 {item.get('status')}，无法执行该审批"
+    if not payload_hash or payload_hash != item.get("payload_hash"):
+        return False, "缺少当前版本哈希或旧审批已失效，请刷新查看最新版后再审批"
+    try:
+        validate_demo_deliverable(state, item)
+    except ArgiError as exc:
+        return False, exc.message
     now = _now()
-    new_status = "APPROVED" if decision == "approve" else "REJECTED"
-    item["status"] = new_status
-    item["decided_by"] = decided_by
-    item["decided_at"] = now
-    item["note"] = note.strip() or ("负责人已批准，准予交付执行" if decision == "approve" else "已驳回，请按意见修改后重审")
-    item["updated_at"] = now
-    hist = list(item.get("history") or [])
-    if hist:
-        hist[-1]["status"] = new_status
-        hist[-1]["note"] = f"{decided_by}：{item['note']}"
-        hist[-1]["at"] = now
-    item["history"] = hist
+    status = "APPROVED" if decision == "approve" else "REJECTED"
+    item.update(status=status, decided_by=decided_by, decided_at=now, updated_at=now,
+                note=note.strip() or ("负责人已批准" if decision == "approve" else "已驳回，请按意见修改后重审"))
+    item["history"][-1].update(status=status, note=f"{decided_by} · {item['note']}", at=now)
     return True, "ok"

@@ -35,6 +35,7 @@ import {
   type AuthMe,
   type TenantItem,
 } from './lib/adminApi';
+import { SolutionRequestsSection } from './components/SolutionRequestsSection';
 import { AdminLogin } from './components/AdminLogin';
 import { BrandMark } from './components/BrandMark';
 import { InfraIcon } from './components/EcosystemIcons';
@@ -71,6 +72,7 @@ type NavKey =
   | 'capabilities'
   | 'cms'
   | 'im_ops'
+  | 'solutions'
   | 'packs'
   | 'industry'
   | 'evolution'
@@ -112,6 +114,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: '协作、行业与进化',
     items: [
       { id: 'im_ops', label: 'Argi IM 与风控治理', icon: MessagesSquare, perm: 'admin.access' },
+      { id: 'solutions', label: '方案受理', icon: MessagesSquare, perm: 'admin.access' },
       { id: 'packs', label: '行业包与授权', icon: Package, perm: 'admin.access' },
       { id: 'industry', label: '知识库 / 邮件 / Odoo', icon: Briefcase, perm: 'admin.access' },
       { id: 'evolution', label: '轻量进化实验室', icon: FlaskConical, perm: 'admin.access' },
@@ -201,7 +204,7 @@ export const App: React.FC = () => {
 
   const initSession = async (user: AuthMe) => {
     setMe(user);
-    if (!user.is_super_admin) setActiveNav((current) => current === 'packs' ? 'dashboard' : current);
+    if (!user.is_super_admin) setActiveNav((current) => ['packs', 'solutions'].includes(current) ? 'dashboard' : current);
     setSessionExpired(false);
     const initScope = user.is_super_admin ? '*' : user.tenant_id;
     setScopeTenant(initScope);
@@ -295,7 +298,7 @@ export const App: React.FC = () => {
 
       <nav className="flex-1 overflow-y-auto p-3 space-y-4">
         {NAV_GROUPS.map((grp) => {
-          const visible = grp.items.filter((i) => hasPerm(i.perm) && (i.id !== 'packs' || me.is_super_admin));
+          const visible = grp.items.filter((i) => hasPerm(i.perm) && (!['packs', 'solutions'].includes(i.id) || me.is_super_admin));
           if (visible.length === 0) return null;
           return (
             <div key={grp.title}>
@@ -505,6 +508,9 @@ export const App: React.FC = () => {
             )}
             {activeNav === 'im_ops' && (
               <ImOpsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+            )}
+            {activeNav === 'solutions' && me.is_super_admin && (
+              <SolutionRequestsSection key={scopeTenant} />
             )}
             {activeNav === 'packs' && me.is_super_admin && (
               <PacksSection key={scopeTenant} scopeTenant={scopeTenant} onToast={showToast} />

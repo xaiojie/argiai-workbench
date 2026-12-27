@@ -1,6 +1,7 @@
 """项目管理路由：将项目资料/知识库、对话记录、数字员工团队、任务与交付物历史版本统一为完整工作流（Batch 3 · #1）。"""
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -10,6 +11,8 @@ from app.core.container import Container
 from app.core.errors import err
 from app.core.rbac import Principal
 from app.routers.deps import get_client_ip, get_container, require_feature, require_perm
+
+from app.store.pack_demo_sync import demo_task_summaries
 
 router = APIRouter(prefix="/api/projects", tags=["项目管理与交付物"])
 
@@ -49,6 +52,13 @@ class CreateProjectSessionBody(BaseModel):
     model_key: str = ""
 
 
+def _project_demo_tasks(ctn, principal, project_id=""):
+    return demo_task_summaries(
+        ctn.store, principal, status="", q="", project_id=project_id,
+        im_enabled=ctn.is_feature_enabled(principal.tenant_id, "im_group_chat"),
+    )
+
+
 @router.get("")
 def list_projects(
     status: str | None = None,
@@ -58,10 +68,11 @@ def list_projects(
     ctn: Container = Depends(get_container),
 ):
     items = ctn.store.list_projects(principal.tenant_id, status=status, q=q)
+    demo_counts = Counter(t["project_id"] for t in _project_demo_tasks(ctn, principal) if t["project_id"])
     for p in items:
         pid = p["id"]
         p["sessions_count"] = len(ctn.store.list_sessions(tenant_id=principal.tenant_id, project_id=pid, limit=200))
-        p["tasks_count"] = len(ctn.store.list_tasks(tenant_id=principal.tenant_id, project_id=pid, limit=200))
+        p["tasks_count"] = demo_counts[pid] + len(ctn.store.list_tasks(tenant_id=principal.tenant_id, project_id=pid, limit=200))
         p["deliverables_count"] = len(ctn.store.list_project_deliverables(pid, principal.tenant_id, limit=200))
         p["team_runs_count"] = len(ctn.store.list_agent_team_runs(principal.tenant_id, project_id=pid, limit=50))
     return {"items": items, "total": len(items)}
@@ -158,6 +169,7 @@ def get_project_workspace(
         "project": project,
         "sessions": sessions,
         "tasks": tasks,
+        "pack_tasks": _project_demo_tasks(ctn, principal, project_id),
         "deliverables": deliverables,
         "team_runs": team_runs,
         "assigned_bots": assigned_bots,

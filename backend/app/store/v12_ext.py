@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.errors import err
 from app.core.rbac import DEFAULT_TENANT_ID, Principal
 
 V12_TABLES = (
@@ -21,6 +22,7 @@ V12_TABLES = (
     "user_model_preferences",
     "projects",
     "project_deliverables",
+    "pack_demo_archives",
     "agent_team_runs",
 )
 
@@ -83,6 +85,14 @@ _V12_SCHEMA = {
         file_path VARCHAR(255) NOT NULL DEFAULT '',
         created_by VARCHAR(64) NOT NULL DEFAULT '',
         created_at VARCHAR(32) NOT NULL""",
+    "pack_demo_archives": """
+        project_deliverable_id VARCHAR(64) PRIMARY KEY,
+        tenant_id VARCHAR(64) NOT NULL,
+        pack_slug VARCHAR(64) NOT NULL,
+        deliverable_id VARCHAR(64) NOT NULL,
+        revision INTEGER NOT NULL,
+        source_json LONGTEXT NOT NULL,
+        UNIQUE(tenant_id, pack_slug, deliverable_id, revision)""",
     "agent_team_runs": """
         id VARCHAR(64) PRIMARY KEY,
         tenant_id VARCHAR(64) NOT NULL,
@@ -619,12 +629,19 @@ class V12StoreMixin:
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         with self._conn() as conn:
-            return self._fetchall(
+            rows = self._fetchall(
                 conn,
-                "SELECT * FROM project_deliverables WHERE project_id=? AND tenant_id=? "
-                "ORDER BY created_at DESC, version DESC LIMIT ?",
+                """SELECT d.*, a.source_json FROM project_deliverables d
+                   LEFT JOIN pack_demo_archives a ON a.project_deliverable_id=d.id AND a.tenant_id=d.tenant_id
+                   WHERE d.project_id=? AND d.tenant_id=?
+                   ORDER BY d.created_at DESC, d.version DESC LIMIT ?""",
                 (project_id, tenant_id, max(1, min(200, limit))),
             )
+        for row in rows:
+            source = row.pop("source_json")
+            if source:
+                row["pack_source"] = _loads_dict(source)
+        return rows
 
     def create_project_deliverable(
         self,
@@ -632,86 +649,123 @@ class V12StoreMixin:
         tenant_id: str,
         data: dict[str, Any],
     ) -> dict[str, Any]:
+        with self.pack_task_tx() as conn:
+            return self._create_project_deliverable(conn, project_id, tenant_id, data)
+
+    def _create_project_deliverable(self, conn, project_id, tenant_id, data, *, pack_source=None):
+        # 同一项目的版本分配和审批一起提交，避免人工上传与行业包同时抢占版本号。
+        project = self._fetchone(
+            conn,
+            "SELECT status FROM projects WHERE id=? AND tenant_id=? AND deleted_at IS NULL" + self._pack_for_update,
+            (project_id, tenant_id),
+        )
+        if not project:
+            raise err("NOT_FOUND", "项目不存在")
+        if pack_source and project["status"] != "active":
+            raise err("PACK_STATE_CONFLICT", "项目已归档，无法写入获批稿件", status=409)
         did = f"DLV-{uuid.uuid4().hex[:10]}"
         now = _v12_now()
         title = str(data.get("title") or "项目交付物").strip()[:190]
-        with self._lock, self._conn() as conn:
-            prev = self._fetchone(
+        prev = self._fetchone(
+            conn,
+            "SELECT MAX(version) AS mv FROM project_deliverables WHERE project_id=? AND tenant_id=? AND title=?",
+            (project_id, tenant_id, title),
+        )
+        next_ver = max(int((prev or {}).get("mv") or 0) + 1, (pack_source or {}).get("revision", 1))
+        self._exec(
+            conn,
+            "INSERT INTO project_deliverables("
+            "id, project_id, tenant_id, task_id, session_id, title, version, kind, content, file_path, created_by, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                did, project_id, tenant_id, str(data.get("task_id") or ""), str(data.get("session_id") or ""),
+                title, next_ver, str(data.get("kind") or "report")[:32], str(data.get("content") or ""),
+                str(data.get("file_path") or "")[:250], str(data.get("created_by") or ""), now,
+            ),
+        ).close()
+        if pack_source:
+            self._exec(
                 conn,
-                "SELECT MAX(version) AS mv FROM project_deliverables WHERE project_id=? AND tenant_id=? AND title=?",
-                (project_id, tenant_id, title),
-            )
-            next_ver = int((prev or {}).get("mv") or 0) + 1
-            cur = self._exec(
-                conn,
-                "INSERT INTO project_deliverables("
-                "id, project_id, tenant_id, task_id, session_id, title, version, kind, content, file_path, created_by, created_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    did,
-                    project_id,
-                    tenant_id,
-                    str(data.get("task_id") or ""),
-                    str(data.get("session_id") or ""),
-                    title,
-                    next_ver,
-                    str(data.get("kind") or "report")[:32],
-                    str(data.get("content") or ""),
-                    str(data.get("file_path") or "")[:250],
-                    str(data.get("created_by") or ""),
-                    now,
-                ),
-            )
-            if self.dialect == "mysql":
-                cur.close()
-            c2 = self._exec(conn, "UPDATE projects SET updated_at=? WHERE id=?", (now, project_id))
-            if self.dialect == "mysql":
-                c2.close()
-            row = self._fetchone(conn, "SELECT * FROM project_deliverables WHERE id=?", (did,))
-        return row or {"id": did, "title": title, "version": next_ver}
+                """INSERT INTO pack_demo_archives
+                   (project_deliverable_id,tenant_id,pack_slug,deliverable_id,revision,source_json)
+                   VALUES(?,?,?,?,?,?)""",
+                (did, tenant_id, pack_source["pack_slug"], pack_source["deliverable_id"],
+                 pack_source["revision"], json.dumps(pack_source, ensure_ascii=False)),
+            ).close()
+        self._exec(
+            conn, "UPDATE projects SET updated_at=? WHERE id=? AND tenant_id=?", (now, project_id, tenant_id)
+        ).close()
+        return self._fetchone(conn, "SELECT * FROM project_deliverables WHERE id=?", (did,))
 
-    def list_authorized_pack_tasks_summary(self, principal: Principal, *, limit: int = 50) -> list[dict[str, Any]]:
-        """只读汇总当前登录成员有权参与或审批的行业包任务（严格保留 G1 空间成员与角色隔离边界）。"""
+    def list_authorized_pack_tasks_summary(
+        self,
+        principal: Principal,
+        *,
+        status: str | None = None,
+        q: str = "",
+        project_id: str = "",
+        limit: int = 50,
+        im_enabled: bool = True,
+    ) -> list[dict[str, Any]]:
+        """只读汇总本人参与的任务。先按空间、角色与生效状态过滤，再截取结果。"""
+        from app.store.pack_demo_sync import demo_task_summaries
+
+        uid = principal.user_id
+        now = _v12_now()
+        args = [now, now, principal.tenant_id, uid, uid, uid]
+        sql = """SELECT * FROM (
+                    SELECT t.id, t.title, t.project_id, t.workspace_id, t.pack_instance_id, t.updated_at, t.created_at,
+                           i.actor_id, i.approver_id, i.revision, pi.approver_id AS current_approver,
+                           pi.pack_id, pi.version, pd.name AS pack_name, w.name AS workspace_name,
+                           CASE WHEN t.status='WAITING_APPROVAL' AND
+                             (i.expires_at<=? OR i.status<>'WAITING_APPROVAL' OR e.status<>'active'
+                              OR (e.expires_at<>'' AND e.expires_at<=?) OR pi.version<>e.version)
+                             THEN 'INVALIDATED' ELSE t.status END AS status
+                    FROM tasks t
+                    JOIN pack_approval_intents i ON i.id=t.approval_intent_id AND i.task_id=t.id AND i.tenant_id=t.tenant_id
+                    JOIN pack_instance pi ON pi.id=t.pack_instance_id AND pi.tenant_id=t.tenant_id
+                         AND pi.workspace_id=t.workspace_id AND pi.entitlement_id=i.entitlement_id
+                    JOIN pack_entitlement e ON e.id=pi.entitlement_id AND e.tenant_id=t.tenant_id AND e.pack_id=pi.pack_id
+                    JOIN pack_definition pd ON pd.id=pi.pack_id
+                    JOIN pack_workspace w ON w.id=t.workspace_id AND w.tenant_id=t.tenant_id
+                    WHERE t.tenant_id=? AND t.pack_instance_id<>'' AND t.deleted_at IS NULL
+                      AND (i.actor_id=? OR i.approver_id=?)
+                      AND (w.is_default=1 OR EXISTS (
+                        SELECT 1 FROM pack_workspace_member m
+                        WHERE m.tenant_id=w.tenant_id AND m.workspace_id=w.id AND m.user_id=?
+                      ))
+                ) summary WHERE 1=1"""
+        if project_id:
+            sql += " AND project_id=?"
+            args.append(project_id.strip())
+        key = (status or "").strip().upper()
+        aliases = {"PENDING": "WAITING_APPROVAL", "DONE": "SUCCEEDED", "CANCELLED": "INVALIDATED"}
+        if key:
+            sql += " AND UPPER(status)=?"
+            args.append(aliases.get(key, key))
+        if q.strip():
+            sql += " AND (title LIKE ? OR pack_name LIKE ? OR workspace_name LIKE ? OR id LIKE ?)"
+            args.extend([f"%{q.strip()}%"] * 4)
+        sql += " ORDER BY updated_at DESC, id DESC LIMIT ?"
+        cap = max(1, min(100, limit))
+        args.append(cap)
         with self._conn() as conn:
-            rows = self._fetchall(
-                conn,
-                """SELECT t.id, t.title, t.status, t.workspace_id, t.pack_instance_id, t.updated_at, t.created_at,
-                          i.actor_id, i.approver_id, i.revision,
-                          pi.pack_id, pi.version, pd.name AS pack_name, w.name AS workspace_name
-                   FROM tasks t
-                   JOIN pack_approval_intents i ON i.id=t.approval_intent_id AND i.task_id=t.id AND i.tenant_id=t.tenant_id
-                   JOIN pack_instance pi ON pi.id=t.pack_instance_id AND pi.tenant_id=t.tenant_id
-                   JOIN pack_definition pd ON pd.id=pi.pack_id
-                   JOIN pack_workspace w ON w.id=t.workspace_id AND w.tenant_id=t.tenant_id
-                   WHERE t.tenant_id=? AND t.pack_instance_id<>'' AND t.deleted_at IS NULL
-                     AND (i.actor_id=? OR i.approver_id=?)
-                     AND (w.is_default=1 OR EXISTS (
-                       SELECT 1 FROM pack_workspace_member m
-                       WHERE m.tenant_id=w.tenant_id AND m.workspace_id=w.id AND m.user_id=?
-                     ))
-                   ORDER BY t.updated_at DESC LIMIT ?""",
-                (principal.tenant_id, principal.user_id, principal.user_id, principal.user_id, max(1, min(100, limit))),
+            rows = self._fetchall(conn, sql, args)
+        for row in rows:
+            actor = row.pop("actor_id") == uid
+            reviewer = row.pop("approver_id") == uid
+            designated = row.pop("current_approver") == uid
+            can_approve = reviewer and designated and principal.has_perm("approval.decide") and row["status"] == "WAITING_APPROVAL"
+            row.update(
+                is_initiator=actor, is_approver=reviewer, can_approve=can_approve,
+                role="approver" if can_approve or not actor else "initiator",
             )
-        out: list[dict[str, Any]] = []
-        for r in rows:
-            out.append(
-                {
-                    "id": r["id"],
-                    "title": r["title"],
-                    "status": r["status"],
-                    "workspace_id": r["workspace_id"],
-                    "workspace_name": r["workspace_name"],
-                    "pack_instance_id": r["pack_instance_id"],
-                    "pack_id": r["pack_id"],
-                    "pack_name": r["pack_name"],
-                    "version": r["version"],
-                    "revision": r["revision"],
-                    "role": "approver" if r["approver_id"] == principal.user_id else "initiator",
-                    "updated_at": r["updated_at"],
-                    "created_at": r["created_at"],
-                }
-            )
-        return out
+        rows.extend(demo_task_summaries(
+            self, principal, status="APPROVED" if key == "DONE" else aliases.get(key, key),
+            q=q.strip(), project_id=project_id.strip(), im_enabled=im_enabled,
+        ))
+        rows.sort(key=lambda row: (row["updated_at"], row["id"]), reverse=True)
+        return rows[:cap]
 
     # ============================================================
     # Batch 4 · Multi-Agent Team Collaboration Runs

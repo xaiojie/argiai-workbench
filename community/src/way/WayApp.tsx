@@ -129,6 +129,7 @@ const HARDWARE_CROSS_POOL: V2CatalogItem[] = [
 
 export default function WayApp() {
   const [path, setPath] = React.useState(() => canonical(stripBase(window.location.pathname)));
+  const [search, setSearch] = React.useState(window.location.search);
   const [auth, setAuth] = React.useState<AuthState>(EMPTY_AUTH);
   const [authModalOpen, setAuthModalOpen] = React.useState(false);
   const [authModalHint, setAuthModalHint] = React.useState<string | undefined>(undefined);
@@ -189,7 +190,10 @@ export default function WayApp() {
   }, [refreshAuth]);
 
   React.useEffect(() => {
-    const onPop = () => setPath(canonical(stripBase(window.location.pathname)));
+    const onPop = () => {
+      setPath(canonical(stripBase(window.location.pathname)));
+      setSearch(window.location.search);
+    };
     window.addEventListener("popstate", onPop);
     installConsoleApi();
     return () => window.removeEventListener("popstate", onPop);
@@ -214,6 +218,7 @@ export default function WayApp() {
     const url = `${BASE}${next}`;
     window.history.pushState({ way: true }, "", url);
     setPath(next.split("?")[0] || "/");
+    setSearch(window.location.search);
   }, []);
 
   const openLogin = React.useCallback((hint?: string) => {
@@ -334,7 +339,7 @@ export default function WayApp() {
     return shell(<WayCmsArticle id={aid} onNavigate={navigate} cms={cms} />, itemMod);
   }
   if (path === "/search") {
-    return shell(<WaySearchPage onNavigate={navigate} cms={cms} />);
+    return shell(<WaySearchPage key={search} onNavigate={navigate} cms={cms} />);
   }
   if (path.startsWith("/profile")) {
     return shell(
@@ -415,7 +420,7 @@ export default function WayApp() {
       />
     );
   } else if (config.kind === "form") {
-    body = <WayForm config={config} onNavigate={navigate} isLoggedIn={auth.authenticated} />;
+    body = <WayForm key={auth.subject} config={config} onNavigate={navigate} isLoggedIn={auth.authenticated} onLogin={openLogin} />;
   } else if (config.kind === "dashboard" && config.route.startsWith("/profile")) {
     body = (
       <WayProfile

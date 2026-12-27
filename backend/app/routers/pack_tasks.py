@@ -32,6 +32,7 @@ class Draft(PackModel):
 class Start(Draft):
     action_key: str = Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")
     workflow_id: Identifier
+    csv_column: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$")
 
 
 class Revise(Draft):
