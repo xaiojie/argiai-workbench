@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowUpRight,
   BellOff,
+  Check,
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   ExternalLink,
   FileText,
   Flag,
@@ -67,6 +70,7 @@ export const ChatPane: React.FC<{
   emergencyMuted?: boolean;
   highlightMessageId?: string;
   rightDrawerOpen: boolean;
+  onMobileBack?: () => void;
   onToggleRightDrawer: (tab?: 'tasks' | 'settings') => void;
   onChannelUpdated: () => Promise<void>;
   onTasksChanged: () => void;
@@ -81,6 +85,7 @@ export const ChatPane: React.FC<{
   emergencyMuted = false,
   highlightMessageId = '',
   rightDrawerOpen,
+  onMobileBack,
   onToggleRightDrawer,
   onChannelUpdated,
   onTasksChanged,
@@ -89,9 +94,13 @@ export const ChatPane: React.FC<{
   onToast,
 }) => {
   const [messages, setMessages] = useState<any[]>([]);
+  const [channelBots, setChannelBots] = useState<any[]>([]);
   const [liveBots, setLiveBots] = useState<LiveBotBubble[]>([]);
   const [greeting, setGreeting] = useState<any>(null);
   const [draft, setDraft] = useState('');
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [copiedId, setCopiedId] = useState('');
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<any | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -142,6 +151,7 @@ export const ChatPane: React.FC<{
       const res = await imApi.listMessages(cid);
       if (activeChannelRef.current !== cid) return;
       setMessages(res.items || []);
+      setChannelBots(Array.isArray(res.bots) ? res.bots : []);
       setGreeting(res.greeting || null);
       if (!silent) {
         isNearBottomRef.current = true;
@@ -150,7 +160,12 @@ export const ChatPane: React.FC<{
         imApi.markRead(cid, lastId).then(() => onChannelUpdated()).catch(() => {});
       }
     } catch (err: any) {
-      if (!silent) onToast(err?.message || '加载消息失败', false);
+      if (!silent) {
+        onToast(err?.message || '加载消息失败', false);
+        if (err?.status === 403 || err?.status === 404) {
+          onChannelUpdated().catch(() => {});
+        }
+      }
     }
   };
 
@@ -384,11 +399,25 @@ export const ChatPane: React.FC<{
     }
   };
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPromoteMsg(null);
+        setForwardMsg(null);
+        setAttachOpen(false);
+        setReportTarget(null);
+        setMentionQuery(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const handleOpenAttach = async () => {
     setAttachOpen(true);
     try {
       const r = await imApi.listWorkspaceFiles();
-      setWorkspaceFiles((r.items || []).filter((f: any) => f.type !== 'dir').slice(0, 30));
+      setWorkspaceFiles((r.items || []).filter((f: any) => !f.is_dir && f.type !== 'dir').slice(0, 40));
     } catch {
       setWorkspaceFiles([]);
     }
@@ -442,8 +471,18 @@ export const ChatPane: React.FC<{
   return (
     <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
       {/* Header */}
-      <header className="h-14 px-4 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-surface">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="h-14 px-3 md:px-4 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-surface">
+        <div className="flex items-center gap-2 min-w-0">
+          {onMobileBack && (
+            <button
+              type="button"
+              onClick={onMobileBack}
+              className="md:hidden p-1.5 rounded-xl text-muted hover:text-ink hover:bg-panel cursor-pointer shrink-0"
+              aria-label="返回会话列表"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
           {channel.kind === 'bot_dm' ? (
             <BotRoleAvatar handle={channel.peer_bot?.handle || 'argi'} name={displayTitle} color={channel.peer_bot?.avatar_color} size={32} rounded="xl" />
           ) : channel.kind === 'dm' ? (
@@ -600,7 +639,9 @@ export const ChatPane: React.FC<{
           </form>
           {searchHits.length > 0 && (
             <div className="max-h-36 overflow-y-auto space-y-1">
-              {searchHits.map((h) => (
+              {searchHits.map((h) => {
+                const snippet = String(h.content || '').trim() || (h.msg_type === 'file_ref' ? `📎 ${h.meta?.file_name || '文件'}` : '（系统/任务卡片消息）');
+                return (
                 <button
                   key={h.id}
                   type="button"
@@ -608,12 +649,13 @@ export const ChatPane: React.FC<{
                     const el = document.getElementById(`im-msg-${h.id}`);
                     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                   }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-surface border border-line hover:border-brand text-xs truncate cursor-pointer"
+                  className="w-full text-left px-2.5 py-2 rounded-lg bg-surface border border-line hover:border-brand text-xs text-ink flex items-baseline gap-1.5 cursor-pointer"
                 >
-                  <span className="font-semibold text-brand">{h.sender_name}：</span>
-                  <span className="text-ink">{h.content}</span>
+                  <span className="font-semibold text-brand shrink-0">{h.sender_name || '成员'}：</span>
+                  <span className="text-ink truncate flex-1">{snippet}</span>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -798,7 +840,19 @@ export const ChatPane: React.FC<{
 
                 {/* Hover Action Bar */}
                 {!m.recalled && !m._sendStatus && (
-                  <div className="opacity-0 group-hover:opacity-100 transition mt-1 flex items-center gap-1 text-[11px] text-muted">
+                  <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(String(m.content || '')).catch(() => {});
+                        setCopiedId(m.id);
+                        window.setTimeout(() => setCopiedId((cur) => (cur === m.id ? '' : cur)), 1500);
+                      }}
+                      className="px-1.5 py-0.5 rounded hover:bg-panel hover:text-ink inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedId === m.id ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                      {copiedId === m.id ? '已复制' : '复制'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -898,10 +952,13 @@ export const ChatPane: React.FC<{
           </div>
         )}
 
-        {channel.kind === 'group' && bots.length > 0 && (
+        {channel.kind === 'group' && (channelBots.length > 0 ? channelBots : bots).filter((b) => !(b.scope === 'personal' && b.visibility === 'private')).length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <span className="text-[11px] text-muted shrink-0">唤醒数字员工：</span>
-            {bots.slice(0, 6).map((b) => (
+            {(channelBots.length > 0 ? channelBots : bots)
+              .filter((b) => !(b.scope === 'personal' && b.visibility === 'private'))
+              .slice(0, 6)
+              .map((b) => (
               <button
                 key={b.id}
                 type="button"
@@ -918,6 +975,42 @@ export const ChatPane: React.FC<{
             ))}
           </div>
         )}
+
+        <div className="relative">
+          {mentionQuery !== null && channel.kind === 'group' && (() => {
+            const avail = (channelBots.length > 0 ? channelBots : bots).filter(
+              (b) =>
+                !(b.scope === 'personal' && b.visibility === 'private') &&
+                (!mentionQuery || b.handle.toLowerCase().includes(mentionQuery.toLowerCase()) || (b.name || '').toLowerCase().includes(mentionQuery.toLowerCase())),
+            );
+            if (!avail.length) return null;
+            return (
+              <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-2xl bg-surface border border-line shadow-xl p-1.5 z-30 max-h-48 overflow-y-auto space-y-0.5">
+                {avail.slice(0, 6).map((b, idx) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onMouseDown={(ev) => {
+                      ev.preventDefault();
+                      setDraft((prev) => prev.replace(/@[^\s@]*$/, `@${b.handle} `));
+                      setMentionQuery(null);
+                      inputRef.current?.focus();
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs text-left cursor-pointer ${
+                      idx === mentionIdx ? 'bg-brand-soft text-brand font-semibold' : 'text-ink hover:bg-panel'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <BotRoleAvatar handle={b.handle} name={b.name} color={b.avatar_color} size={22} />
+                      <span className="truncate">{b.name}</span>
+                      <span className="font-mono text-[11px] text-brand">@{b.handle}</span>
+                    </span>
+                    <span className="text-[10px] text-muted shrink-0">{b.role_title || '数字员工'}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
 
         <form
           onSubmit={(e) => {
@@ -939,8 +1032,44 @@ export const ChatPane: React.FC<{
             rows={1}
             value={draft}
             disabled={sending}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setDraft(v);
+              const m = v.match(/(?:^|\s)@([^\s@]*)$/);
+              if (m && channel.kind === 'group') {
+                setMentionQuery(m[1]);
+                setMentionIdx(0);
+              } else {
+                setMentionQuery(null);
+              }
+            }}
             onKeyDown={(e) => {
+              if (mentionQuery !== null && channel.kind === 'group') {
+                const avail = (channelBots.length > 0 ? channelBots : bots).filter(
+                  (b) =>
+                    !(b.scope === 'personal' && b.visibility === 'private') &&
+                    (!mentionQuery || b.handle.toLowerCase().includes(mentionQuery.toLowerCase()) || (b.name || '').toLowerCase().includes(mentionQuery.toLowerCase())),
+                );
+                if (avail.length > 0) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setMentionIdx((i) => (i + 1) % avail.length);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setMentionIdx((i) => (i - 1 + avail.length) % avail.length);
+                    return;
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    const picked = avail[mentionIdx] || avail[0];
+                    setDraft((prev) => prev.replace(/@[^\s@]*$/, `@${picked.handle} `));
+                    setMentionQuery(null);
+                    return;
+                  }
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 sendMessage();
@@ -951,7 +1080,7 @@ export const ChatPane: React.FC<{
                 ? `直接向数字员工「${displayTitle}」发送指令（Enter 发送，Shift+Enter 换行）`
                 : '输入消息，输入 @数字员工 即可并行协作（Enter 发送，Shift+Enter 换行）'
             }
-            className="flex-1 bg-transparent resize-none text-sm text-ink placeholder:text-muted focus:outline-none py-1.5 max-h-32"
+            className="flex-1 bg-transparent resize-none text-sm text-ink placeholder:text-muted focus:outline-none py-1.5 max-h-32 min-w-0"
           />
           <button
             type="submit"
@@ -962,6 +1091,7 @@ export const ChatPane: React.FC<{
             发送
           </button>
         </form>
+        </div>
       </div>
 
       {/* Modal: 转为工作 */}

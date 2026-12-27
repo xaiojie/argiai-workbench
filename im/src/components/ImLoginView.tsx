@@ -27,12 +27,21 @@ export const ImLoginView: React.FC<{
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    const acc = account.trim();
+    if (!acc) {
+      setError('请输入账号或用户名');
+      return;
+    }
+    if (!password) {
+      setError('请输入密码');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      const res = await imApi.login(account.trim() || 'owner', password, remember);
+      const res = await imApi.login(acc, password, remember);
       setToken(res.token, remember);
-      setSavedAccount(remember ? account.trim() : '');
+      setSavedAccount(remember ? acc : '');
       await onAuthenticated();
     } catch (err: any) {
       setError(err?.message || '账号或密码不正确');
@@ -122,7 +131,7 @@ export const ImLoginView: React.FC<{
         )}
 
         {mode === 'login' ? (
-          <form onSubmit={handlePasswordLogin} className="space-y-4">
+          <form onSubmit={handlePasswordLogin} className="space-y-4" noValidate>
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted">账号 / 用户名</label>
               <div className="relative">
@@ -130,7 +139,7 @@ export const ImLoginView: React.FC<{
                 <input
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
-                  placeholder="请输入账号（如 demo_admin）"
+                  placeholder="请输入账号或用户名"
                   required
                   className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-panel border border-line text-sm text-ink focus:outline-none focus:border-brand"
                 />

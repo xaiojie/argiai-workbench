@@ -981,6 +981,25 @@ export const EXACT_DICT: Record<string, [string, string]> = {
   '第二大脑长期记忆': ['Second Brain Memories', '第2の脳・長期メモリ'],
   '租户隔离工作区文件': ['Tenant Workspace Files', 'テナント分離ワークスペース'],
   '社区收藏与报名记录': ['Community Saves & Signups', 'コミュニティ保存・申込履歴'],
+  '待处理': ['Pending', '保留中'],
+  '排队中': ['Queued', '待機中'],
+  '执行成功': ['Succeeded', '実行成功'],
+  '已取消': ['Canceled', 'キャンセル済'],
+  '已中止': ['Stopped', '停止済'],
+  '已批准': ['Approved', '承認済'],
+  '已拒绝': ['Rejected', '拒否済'],
+  '待人工审核': ['Pending Review', '手動確認待ち'],
+  '模拟支付': ['Sandbox Pay', 'テスト決済'],
+  '易支付': ['EPay', 'EPay'],
+  '对公/收款码': ['Bank / QR Transfer', '銀行振込・QR'],
+  '兑换码': ['Redeem Code', '引換コード'],
+  '查看全表行数与系统运维 →': ['View DB Tables & System Ops →', '全テーブルとシステム運用へ →'],
+  '企业级多租户单点登录，严格校验 RBAC 后台权限': [
+    'Enterprise multi-tenant SSO with strict RBAC permission control',
+    'マルチテナント SSO・厳格な RBAC 管理者権限チェック',
+  ],
+  '请输入管理员账号和密码': ['Please enter admin account and password', '管理者アカウントとパスワードを入力してください'],
+  '请输入管理员账号': ['Enter admin account', '管理者アカウントを入力'],
 };
 
 type PatternRule = [RegExp, (m: RegExpExecArray, lang: UiLang) => string];

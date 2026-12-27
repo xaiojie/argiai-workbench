@@ -61,9 +61,10 @@ export function setToken(token: string, remember = true): void {
 
 export function getSavedAccount(): string {
   try {
-    return localStorage.getItem(LAST_ACCOUNT_KEY) || 'owner';
+    const saved = (localStorage.getItem(LAST_ACCOUNT_KEY) || '').trim();
+    return saved === 'owner' ? '' : saved;
   } catch {
-    return 'owner';
+    return '';
   }
 }
 
@@ -376,6 +377,7 @@ export const api = {
       self_register: boolean;
       require_invite_code: boolean;
       phone_sms_login: boolean;
+      demo_login_enabled?: boolean;
       sms_provider: string;
     }>('/api/auth/public-config'),
   login: (account: string, password: string, remember = true) =>
@@ -468,6 +470,7 @@ export const api = {
       runs: RunRecord[];
       artifacts: Artifact[];
       approvals: ApprovalItem[];
+      tool_traces?: Record<string, import('../types/api').ToolTraceItem[]>;
     }>(`/api/sessions/${encodeURIComponent(id)}`),
   updateSession: (id: string, patch: Partial<Pick<Session, 'title' | 'runner' | 'model_key' | 'approval_mode'>>) =>
     request<Session>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
@@ -537,10 +540,10 @@ export const api = {
     request<{ items: ApprovalItem[]; total: number; pending: number }>(
       `/api/approvals${status ? `?status=${encodeURIComponent(status)}` : ''}`,
     ),
-  decideApproval: (id: string, decision: 'approve' | 'reject', note = '') =>
-    request<{ approval: ApprovalItem; hermes_forwarded: boolean }>(
+  decideApproval: (id: string, decision: 'approve' | 'reject', note = '', session_auto_approve = false) =>
+    request<{ approval: ApprovalItem; hermes_forwarded: boolean; session_auto_approve?: boolean }>(
       `/api/approvals/${encodeURIComponent(id)}/decide`,
-      { method: 'POST', body: JSON.stringify({ decision, note }) },
+      { method: 'POST', body: JSON.stringify({ decision, note, session_auto_approve }) },
     ),
 
   // Files

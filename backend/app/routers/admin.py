@@ -220,7 +220,13 @@ class SyncCmsCatalogBody(BaseModel):
 # -------------------- Helpers --------------------
 def _mask_setting_value(group: str, key: str, value: Any) -> Any:
     k_low = key.lower()
-    if any(w in k_low for w in ("password", "secret", "api_key", "token")):
+    # 精确匹配敏感凭证键名，避免误伤 base_credits_per_1k_tokens / max_tokens 等计费与配额参数
+    is_secret_key = (
+        any(w in k_low for w in ("password", "passwd", "secret", "api_key", "apikey", "private_key", "access_key", "auth_token", "access_token", "refresh_token", "bearer_token", "bot_token", "webhook_token"))
+        or k_low == "token"
+        or (k_low.endswith("_token") and not k_low.endswith("_tokens"))
+    )
+    if is_secret_key:
         return "••••••••"
     if group == "mcp" and isinstance(value, list):
         masked = []
@@ -1529,7 +1535,8 @@ def admin_list_audit_logs(
     target_type: str | None = None,
     actor: str | None = None,
     q: str = "",
-    limit: int = 120,
+    limit: int = 50,
+    offset: int = 0,
     principal: Principal = Depends(require_perm("audit.read")),
     ctn: Container = Depends(get_container),
 ):
@@ -1541,8 +1548,16 @@ def admin_list_audit_logs(
         actor=actor,
         q=q,
         limit=limit,
+        offset=offset,
     )
-    return {"items": items, "total": len(items)}
+    total = ctn.store.count_audit_logs(
+        tenant_id=scope_tid,
+        action=action,
+        target_type=target_type,
+        actor=actor,
+        q=q,
+    )
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
 # -------------------- 9. Token 用量与成本趋势统计 --------------------
@@ -1754,6 +1769,7 @@ def admin_create_cms_content(
         author=body.author or principal.display_name or principal.username,
         tenant_id="*" if principal.is_super_admin else principal.tenant_id,
     )
+    ctn.rag.invalidate_cache()
     ctn.record_audit(
         principal,
         action="cms.create",
@@ -1787,6 +1803,7 @@ def admin_update_cms_content(
         if fmt == "html":
             patch["body"] = sanitize_rich_html(str(patch["body"]))
     updated = ctn.store.update_community_content(cid, patch)
+    ctn.rag.invalidate_cache()
     ctn.record_audit(
         principal,
         action="cms.update",
@@ -1810,6 +1827,7 @@ def admin_delete_cms_content(
     if not existing:
         raise err("NOT_FOUND", "内容不存在")
     ctn.store.delete_community_content(cid)
+    ctn.rag.invalidate_cache()
     ctn.record_audit(
         principal,
         action="cms.delete",
@@ -1831,6 +1849,7 @@ def admin_sync_cms_catalog(
     """手动将全站 5 大板块存量文章同步到 MySQL（可选恢复此前删除的存量条目）。"""
     res = sync_community_catalog(ctn.store, restore_deleted=body.restore_deleted)
     ctn.store.set_setting("cms", "catalog_seeded_v1", True)
+    ctn.rag.invalidate_cache()
     ctn.record_audit(
         principal,
         action="cms.sync_catalog",

@@ -25,8 +25,9 @@ const CAP_TOOL_OPTIONS = [
 export const DigitalEmployeesPane: React.FC<{
   me: AuthMe;
   onOpenChannel: (ch: any) => void;
+  onBotsChanged?: () => void;
   onToast: (msg: string, ok?: boolean) => void;
-}> = ({ me, onOpenChannel, onToast }) => {
+}> = ({ me, onOpenChannel, onBotsChanged, onToast }) => {
   const [bots, setBots] = useState<any[]>([]);
   const [quota, setQuota] = useState<any>(null);
   const [kbSpaces, setKbSpaces] = useState<any[]>([]);
@@ -63,6 +64,11 @@ export const DigitalEmployeesPane: React.FC<{
 
   useEffect(() => {
     load();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const openCreate = () => {
@@ -135,6 +141,7 @@ export const DigitalEmployeesPane: React.FC<{
       }
       setModalOpen(false);
       await load();
+      onBotsChanged?.();
     } catch (err: any) {
       onToast(err?.message || '保存数字员工失败', false);
     } finally {
@@ -145,10 +152,10 @@ export const DigitalEmployeesPane: React.FC<{
   return (
     <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
       <header className="h-14 px-5 border-b border-line flex items-center justify-between gap-3 shrink-0">
-        <div>
-          <h2 className="text-sm font-bold text-ink">数字员工设定台（5 段式岗位边界）</h2>
-          <p className="text-[11px] text-muted">
-            每个账号可自助创建专属数字员工，显式配置职责禁区、知识库边界与审批红线（R-05 / R-06 / R-07）
+        <div className="min-w-0">
+          <h2 className="text-sm font-bold text-ink truncate">数字员工设定台</h2>
+          <p className="text-[11px] text-muted truncate">
+            自助创建专属数字员工，按岗位配置职责禁区、知识库边界与审批红线
           </p>
         </div>
         <button
@@ -176,8 +183,16 @@ export const DigitalEmployeesPane: React.FC<{
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {bots.map((b) => {
-            const isMine = b.owner_user_id === me.user_id;
-            const canEdit = isMine && !b.is_system;
+            const isMine = Boolean(b.owner_user_id) && b.owner_user_id === me.user_id;
+            const isAdmin = me.role_id === 'super_admin' || me.role_id === 'tenant_admin';
+            const canEdit = !b.is_system && (isMine || isAdmin);
+            const scopeLabel = b.is_system
+              ? '系统内置'
+              : b.scope === 'personal'
+                ? isMine
+                  ? '我的个人'
+                  : '个人创建'
+                : '企业共享';
             return (
               <div key={b.id} className="p-4 rounded-2xl bg-panel border border-line flex flex-col justify-between gap-3">
                 <div className="space-y-2.5">
@@ -189,11 +204,14 @@ export const DigitalEmployeesPane: React.FC<{
                           <span className="text-sm font-bold text-ink">{b.name}</span>
                           <span className="text-[11px] font-mono text-brand">@{b.handle}</span>
                           <span className="px-1.5 py-0.2 rounded text-[10px] bg-surface border border-line text-muted">
-                            {b.is_system ? '系统内置' : isMine ? '我的个人' : '企业共享'}
+                            {scopeLabel}
                           </span>
                           <span className="px-1.5 py-0.2 rounded text-[10px] bg-brand-soft text-brand">
                             {b.visibility === 'public' ? '公开可体验' : b.visibility === 'tenant' ? '企业内可见' : '仅自己私密'}
                           </span>
+                          {!b.enabled && (
+                            <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 text-amber-600">已停用</span>
+                          )}
                         </div>
                         <div className="text-[11px] text-muted truncate mt-0.5">{b.role_title || '数字员工'}</div>
                       </div>
@@ -240,20 +258,34 @@ export const DigitalEmployeesPane: React.FC<{
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={async () => {
+                          await imApi.updateBot(b.id, { enabled: !b.enabled });
+                          onToast(b.enabled ? `已停用「${b.name}」` : `已启用「${b.name}」`);
+                          await load();
+                          onBotsChanged?.();
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl border border-line bg-surface text-xs text-muted hover:text-ink cursor-pointer"
+                      >
+                        {b.enabled ? '停用' : '启用'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEdit(b)}
                         className="px-2.5 py-1.5 rounded-xl border border-line bg-surface text-xs text-ink hover:border-brand cursor-pointer"
                       >
-                        5 段式设定
+                        编辑
                       </button>
                       <button
                         type="button"
                         onClick={async () => {
-                          if (!window.confirm(`确认删除个人数字员工「${b.name}」？`)) return;
+                          if (!window.confirm(`确认删除数字员工「${b.name}」？删除后将释放对应名额。`)) return;
                           await imApi.deleteBot(b.id);
                           onToast(`已删除数字员工「${b.name}」`);
                           await load();
+                          onBotsChanged?.();
                         }}
                         className="p-1.5 rounded-xl border border-line bg-surface text-muted hover:text-red-500 cursor-pointer"
+                        title="删除数字员工"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -447,7 +479,7 @@ export const DigitalEmployeesPane: React.FC<{
                     className="accent-[var(--brand-purple)]"
                   />
                   <UserCheck className="w-3.5 h-3.5 text-brand" />
-                  允许经我授权后与外部真人/数字员工双确认加好友（R-07）
+                  允许经我授权后与外部真人/数字员工双确认加好友
                 </label>
                 <input
                   value={approvalRedlines}

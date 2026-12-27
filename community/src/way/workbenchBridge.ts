@@ -46,9 +46,9 @@ export function clearAuthToken(): void {
 
 export function getSavedAccount(): string {
   try {
-    return window.localStorage.getItem(LAST_ACCOUNT_KEY) || "owner";
+    return window.localStorage.getItem(LAST_ACCOUNT_KEY) || "";
   } catch {
-    return "owner";
+    return "";
   }
 }
 
@@ -245,7 +245,7 @@ export async function fetchPublicAuthConfig(): Promise<PublicAuthConfig> {
 }
 
 export async function loginBackend(account: string, password: string, remember = true): Promise<AuthState> {
-  const acc = account.trim() || "owner";
+  const acc = account.trim();
   const resp = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -594,12 +594,14 @@ export async function markNotificationsRead(ids?: string[]): Promise<void> {
   });
 }
 
-export async function ensureCommunitySession(): Promise<string> {
+export async function ensureCommunitySession(forceNew = false): Promise<string> {
   let saved = "";
-  try {
-    saved = window.localStorage.getItem(COMMUNITY_SESSION_KEY) || "";
-  } catch {
-    saved = "";
+  if (!forceNew) {
+    try {
+      saved = window.localStorage.getItem(COMMUNITY_SESSION_KEY) || "";
+    } catch {
+      saved = "";
+    }
   }
   if (saved) {
     try {
@@ -607,6 +609,11 @@ export async function ensureCommunitySession(): Promise<string> {
       return saved;
     } catch (err: any) {
       if (err?.status === 401) throw err;
+      try {
+        window.localStorage.removeItem(COMMUNITY_SESSION_KEY);
+      } catch {
+        // ignore
+      }
     }
   }
   const created = await apiJson<{ id: string }>("/api/sessions", {
@@ -619,6 +626,14 @@ export async function ensureCommunitySession(): Promise<string> {
     // ignore
   }
   return created.id;
+}
+
+export function clearCommunitySession(): void {
+  try {
+    window.localStorage.removeItem(COMMUNITY_SESSION_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export interface StreamHandlers {
@@ -635,12 +650,28 @@ export async function startCommunityChat(
   currentPath: string,
   handlers: StreamHandlers,
 ): Promise<{ sessionId: string; runId: string; stop: () => void }> {
-  const sessionId = await ensureCommunitySession();
+  let sessionId = await ensureCommunitySession();
   const contextualPrompt = `[用户在阿吉社区「${ctxLabel}」页面（${currentPath}）提问]\n${question}`;
-  const sent = await apiJson<{ run_id: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
-    method: "POST",
-    body: JSON.stringify({ prompt: contextualPrompt, file_refs: [], kb_scope: "all", ref_route: currentPath }),
-  });
+  let sent: { run_id: string };
+  try {
+    sent = await apiJson<{ run_id: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ prompt: contextualPrompt, file_refs: [], kb_scope: "all", ref_route: currentPath }),
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || "");
+    if (err?.status === 401) throw err;
+    if (msg.includes("404") || msg.includes("不存在")) {
+      clearCommunitySession();
+      sessionId = await ensureCommunitySession(true);
+      sent = await apiJson<{ run_id: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ prompt: contextualPrompt, file_refs: [], kb_scope: "all", ref_route: currentPath }),
+      });
+    } else {
+      throw err;
+    }
+  }
   const runId = sent.run_id;
   const ctrl = new AbortController();
 

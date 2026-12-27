@@ -13,7 +13,7 @@ import {
 import type { V2Module } from "../data/v2PageCatalog";
 import { MODULE_LABEL } from "./wayLang";
 import type { Nav } from "./WayBits";
-import { startCommunityChat, workbenchUrl, type AuthState } from "./workbenchBridge";
+import { clearCommunitySession, startCommunityChat, workbenchUrl, type AuthState } from "./workbenchBridge";
 import { CommunityMarkdown } from "./CommunityMarkdown";
 import { SmoothTypewriter } from "./smoothTypewriter";
 
@@ -91,16 +91,79 @@ export function AssistantDrawer({
   widthRef.current = width;
   const [resizing, setResizing] = React.useState(false);
 
-  const [chat, setChat] = React.useState<ChatItem[]>([
-    {
-      id: "welcome",
-      role: "ai",
-      text: "你好，我是 Argi 智能助理。我与 AI 工作台实时打通，可以结合你当前浏览的页面解答疑问、对比方案，并随时一键转到完整工作台继续处理。",
-    },
-  ]);
+const WELCOME_MSG: ChatItem = {
+  id: "welcome",
+  role: "ai",
+  text: "你好，我是 Argi 智能助理。我与 AI 工作台实时打通，可以结合你当前浏览的页面解答疑问、对比方案，并随时一键转到完整工作台继续处理。",
+};
+
+const DRAWER_CHAT_KEY_PREFIX = "argi_community_drawer_chat_v1_";
+const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
+
+  const storageScope = auth.authenticated && auth.subject ? auth.subject : "anon";
+
+  const [chat, setChat] = React.useState<ChatItem[]>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(DRAWER_CHAT_KEY_PREFIX + storageScope);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [WELCOME_MSG];
+  });
   const [draft, setDraft] = React.useState("");
   const [streaming, setStreaming] = React.useState(false);
-  const [activeSessionId, setActiveSessionId] = React.useState("");
+  const [activeSessionId, setActiveSessionId] = React.useState(() => {
+    try {
+      return window.sessionStorage.getItem(DRAWER_SID_KEY_PREFIX + storageScope) || "";
+    } catch {
+      return "";
+    }
+  });
+
+  React.useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(DRAWER_CHAT_KEY_PREFIX + storageScope);
+      const parsed = raw ? JSON.parse(raw) : null;
+      setChat(Array.isArray(parsed) && parsed.length > 0 ? parsed : [WELCOME_MSG]);
+      setActiveSessionId(window.sessionStorage.getItem(DRAWER_SID_KEY_PREFIX + storageScope) || "");
+    } catch {
+      setChat([WELCOME_MSG]);
+      setActiveSessionId("");
+    }
+  }, [storageScope]);
+
+  React.useEffect(() => {
+    if (streaming) return;
+    try {
+      const serializable = chat.slice(-30).map((m) => ({ ...m, streaming: false }));
+      window.sessionStorage.setItem(DRAWER_CHAT_KEY_PREFIX + storageScope, JSON.stringify(serializable));
+    } catch {
+      // ignore
+    }
+  }, [chat, streaming, storageScope]);
+
+  React.useEffect(() => {
+    try {
+      if (activeSessionId) {
+        window.sessionStorage.setItem(DRAWER_SID_KEY_PREFIX + storageScope, activeSessionId);
+      } else {
+        window.sessionStorage.removeItem(DRAWER_SID_KEY_PREFIX + storageScope);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeSessionId, storageScope]);
+
+  const handleResetChat = () => {
+    stopRef.current?.();
+    clearCommunitySession();
+    setActiveSessionId("");
+    setChat([WELCOME_MSG]);
+  };
   const stopRef = React.useRef<(() => void) | null>(null);
   const writerRef = React.useRef<SmoothTypewriter | null>(null);
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
@@ -290,6 +353,16 @@ export function AssistantDrawer({
             <span className="argi-ctx-pill">{ctxLabel}</span>
           </div>
           <div className="argi-drawer-head-act">
+            {chat.length > 1 && !streaming ? (
+              <button
+                type="button"
+                className="argi-drawer-wb-btn"
+                onClick={handleResetChat}
+                title="清空并开启新对话"
+              >
+                <span>新对话</span>
+              </button>
+            ) : null}
             <a
               href={workbenchUrl(
                 activeSessionId ? { sessionId: activeSessionId } : draft.trim() ? { ask: draft.trim() } : undefined,

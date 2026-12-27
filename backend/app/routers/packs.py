@@ -168,9 +168,57 @@ def revoke(entitlement_id: Identifier, request: Request, p: Platform, ctn: Store
     return {"entitlement": row}
 
 
+class SelfTrialBody(PackModel):
+    pack_id: Identifier
+    version: Version
+    days: int = Field(default=14, ge=1, le=90)
+
+
+class RequestAccessBody(PackModel):
+    pack_id: Identifier
+    note: str = Field(default="", max_length=240)
+
+
 @workbench.get("")
 def catalog(p: Reader, ctn: Store):
     return ctn.store.pack_catalog(p, _can_manage(p))
+
+
+@workbench.post("/self-trial")
+def self_trial(body: SelfTrialBody, request: Request, p: Manager, ctn: Store):
+    """管理员（平台超管或租户管理员）在工作台目录一键为本租户开通短期试用，避免卡死在静态提示文案。"""
+    row = ctn.store.give_pack_entitlement(
+        tenant_id=p.tenant_id,
+        pack_id=body.pack_id,
+        version=body.version,
+        kind="trial",
+        days=body.days,
+        preserve_expiry=False,
+    )
+    _audit(ctn, request, p, "self_trial", row["id"], "一键开通行业包试用", **row)
+    return {"entitlement": row}
+
+
+@workbench.post("/request-access")
+def request_access(body: RequestAccessBody, request: Request, p: Reader, ctn: Store):
+    """普通成员向本租户管理员发起行业包开通申请通知。"""
+    admins = [
+        u for u in ctn.store.list_users(tenant_id=p.tenant_id, status="active")
+        if u.get("role_id") in ("super_admin", "tenant_admin")
+    ]
+    notified = 0
+    for adm in admins[:10]:
+        ctn.store.create_notification(
+            tenant_id=p.tenant_id,
+            user_id=adm["id"],
+            kind="pack_request",
+            title=f"成员 {p.display_name or p.username} 申请开通行业包「{body.pack_id}」",
+            body=body.note.strip() or "请前往管理后台「行业包与授权」或工作台目录为本空间一键开通。",
+            link="/workbench/",
+        )
+        notified += 1
+    _audit(ctn, request, p, "request_access", body.pack_id, "发起行业包授权申请", notified=notified, note=body.note)
+    return {"ok": True, "pack_id": body.pack_id, "notified": notified}
 
 
 @workbench.post("/workspaces")

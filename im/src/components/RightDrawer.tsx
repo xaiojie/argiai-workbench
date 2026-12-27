@@ -121,7 +121,9 @@ export const RightDrawer: React.FC<{
   ];
 
   return (
-    <aside className="w-72 xl:w-80 border-l border-line bg-panel xl:bg-panel/60 flex flex-col h-full shrink-0 fixed xl:static inset-y-0 right-0 z-40 shadow-2xl xl:shadow-none">
+    <>
+      <div className="fixed inset-0 z-30 bg-black/35 lg:hidden" onClick={onClose} />
+      <aside className="w-72 xl:w-80 border-l border-line bg-panel lg:bg-panel/60 flex flex-col h-full shrink-0 fixed lg:static inset-y-0 right-0 z-40 shadow-2xl lg:shadow-none">
       <div className="h-14 px-3.5 border-b border-line flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center bg-surface border border-line rounded-xl p-0.5 text-xs">
           <button
@@ -367,5 +369,6 @@ export const RightDrawer: React.FC<{
         )}
       </div>
     </aside>
+    </>
   );
 };

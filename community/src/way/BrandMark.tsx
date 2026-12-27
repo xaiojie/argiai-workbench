@@ -20,6 +20,7 @@ export function BrandMark({ height = 26 }: { height?: number }) {
         src="/img/brand/argi-wordmark.png"
         alt=""
         aria-hidden="true"
+        className="way-wordmark"
         style={{ height: Math.round(height * 0.5), width: "auto" }}
         draggable={false}
       />

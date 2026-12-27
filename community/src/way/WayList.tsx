@@ -175,13 +175,18 @@ export function WayList({
   }, [pageItems, config.route, isToolsView]);
 
   const tagPool = React.useMemo(() => {
+    // 排除与 typePool 同名的标签，避免同屏出现两个同名但计数冲突的筛选胶囊（P1-14）
+    const typeLabels = new Set(typePool.map((x) => x.t));
+    const dedup = (arr: { t: string; c: number }[]) => arr.filter((x) => !typeLabels.has(x.t));
     /* v8.33：共创分类固定五类，一个项目可选多个标签（tags 多选），筛选默认全部
        v8.34：课程分类固定五类（AI基础/模型与工具/AI开发/内容创作/智能硬件） */
     if (config.route === "/community/co-creation" || config.route === "/learning/courses") {
       const cats = ["AI基础", "模型与工具", "AI开发", "内容创作", "智能硬件"];
-      return cats
-        .map((t) => ({ t, c: pageItems.filter((it) => (it.tags ?? []).includes(t)).length }))
-        .filter((x) => x.c > 0);
+      return dedup(
+        cats
+          .map((t) => ({ t, c: pageItems.filter((it) => (it.tags ?? []).includes(t)).length }))
+          .filter((x) => x.c > 0),
+      );
     }
     /* v8.36：产品/测评/二开/厂商统一按六个硬件方向筛选（产品用 tags，与测评等一致） */
     if (
@@ -191,22 +196,28 @@ export function WayList({
       config.route === "/hardware/vendors"
     ) {
       const dirs = ["机器人", "智能穿戴", "电脑与边缘算力", "开发板与套件", "传感器与配件", "其他"];
-      return dirs
-        .map((t) => ({ t, c: pageItems.filter((it) => (it.tags ?? []).includes(t)).length }))
-        .filter((x) => x.c > 0);
+      return dedup(
+        dirs
+          .map((t) => ({ t, c: pageItems.filter((it) => (it.tags ?? []).includes(t)).length }))
+          .filter((x) => x.c > 0),
+      );
     }
     /* v8.39（口径基线 V1.2「能力分类固定体系」）：模型/工具/Agent 与工作流
        按固定分类集渲染 chips（主分类落在固定集内，数量为 0 的分类不出现）。
        体系定义在 src/data/taxonomy.ts，调整体系不改渲染代码。 */
     const fixed = fixedCategoriesFor(config.route);
     if (fixed) {
-      return fixed
-        .map((t) => ({ t, c: pageItems.filter((it) => (it.tags ?? []).includes(t)).length }))
-        .filter((x) => x.c > 0);
+      return dedup(
+        fixed
+          .map((t) => ({ t, c: pageItems.filter((it) => (it.tags ?? []).includes(t)).length }))
+          .filter((x) => x.c > 0),
+      );
     }
     const set = new Map<string, number>();
     pageItems.forEach((it) => {
-      (it.tags ?? []).forEach((t) => set.set(t, (set.get(t) ?? 0) + 1));
+      (it.tags ?? []).forEach((t) => {
+        if (!typeLabels.has(t)) set.set(t, (set.get(t) ?? 0) + 1);
+      });
     });
     const all = Array.from(set.entries()).sort((a, b) => b[1] - a[1]);
     /* P0-3：筛选只能用于「能把内容分开」的场景。
@@ -215,7 +226,7 @@ export function WayList({
     const useful = all.filter(([, c]) => c >= 2);
     const cap = pageItems.length >= 15 ? 6 : 2;
     return useful.slice(0, cap).map(([t, c]) => ({ t, c }));
-  }, [pageItems, config.route]);
+  }, [pageItems, config.route, typePool]);
 
   const matchesFacet = React.useCallback(
     (it: V2CatalogItem) => {

@@ -210,7 +210,7 @@ class ImV8StoreMixin:
                 conn,
                 "SELECT id, username, tenant_id, role_id, display_name, role_title, department, job_title, "
                 "avatar_color, avatar_url, argi_id, real_name_status, im_status, status "
-                "FROM users WHERE tenant_id=? AND status='active' ORDER BY created_at ASC",
+                "FROM users WHERE tenant_id=? AND (status='active' OR status='' OR status IS NULL) ORDER BY created_at ASC",
                 (tenant_id,),
             )
         out: list[dict[str, Any]] = []
@@ -445,8 +445,14 @@ class ImV8StoreMixin:
                     continue
                 r = self._fetchone(conn, "SELECT * FROM im_channels WHERE id=? AND status<>'dissolved'", (jid,))
                 c = self._decode_channel(r)
-                if c:
-                    by_id[c["id"]] = c
+                if not c:
+                    continue
+                # 严禁将他人的 1v1 私聊混入列表（bot_dm 额外核验归属人）
+                if c.get("kind") == "bot_dm":
+                    owner_uid = str(c.get("owner_user_id") or "")
+                    if owner_uid and owner_uid != user_id:
+                        continue
+                by_id[c["id"]] = c
             # 兜底检查 member_ids JSON 中包含当前用户但尚未写入 member 表的 dm
             dm_rows = self._fetchall(
                 conn,
@@ -457,11 +463,20 @@ class ImV8StoreMixin:
                 c = self._decode_channel(r)
                 if not c or c["id"] in by_id:
                     continue
+                if c.get("kind") == "bot_dm":
+                    owner_uid = str(c.get("owner_user_id") or "")
+                    if owner_uid and owner_uid != user_id:
+                        continue
                 mids = set(c.get("member_ids") or [])
-                if user_id in mids or username in mids:
+                if user_id in mids or (username and username in mids):
                     by_id[c["id"]] = c
 
-        items = list(by_id.values())
+        # 终极隐私保险丝：再次核验任何 dm / bot_dm 会话必须确实包含当前用户
+        items = [
+            c for c in by_id.values()
+            if (c.get("kind") or "group") not in ("dm", "bot_dm")
+            or self.is_channel_member(c["id"], user_id, username)
+        ]
         items.sort(key=lambda x: (1 if x.get("pinned") else 0, str(x.get("updated_at") or "")), reverse=True)
         return items
 

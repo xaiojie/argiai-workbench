@@ -70,6 +70,12 @@ export const CapabilitiesSection: React.FC<{
     setDirtyParams({});
   };
 
+  // 首屏预加载 Skills / MCP 计数，避免标签页未点开前显示 (0)（P1-18）
+  useEffect(() => {
+    void loadSkills().catch(() => {});
+    void loadMcps().catch(() => {});
+  }, []);
+
   useEffect(() => {
     (async () => {
       try {
@@ -142,9 +148,31 @@ export const CapabilitiesSection: React.FC<{
     setHermesLogs('正在拉取 Hermes 运行日志...');
     try {
       const res = await adminApi.hermesLogs(120);
-      setHermesLogs(res.logs || res.detail || JSON.stringify(res, null, 2));
+      if (typeof res?.logs === 'string' && res.logs.trim()) {
+        const raw = res.logs.trim();
+        if (raw.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(raw);
+            setHermesLogs(
+              `[状态提示] ${parsed.detail || parsed.message || parsed.error || raw}\n\n` +
+                '提示：Hermes 运行日志可在容器宿主机通过 `docker compose logs -f hermes` 实时查看。',
+            );
+            return;
+          } catch {
+            // fall through
+          }
+        }
+        setHermesLogs(raw);
+      } else if (res?.detail || res?.error) {
+        setHermesLogs(
+          `[状态提示] ${res.detail || res.error}\n\n` +
+            '提示：当前 Hermes 网关未开放 HTTP 日志拉取接口，可通过服务器 `docker compose logs -f` 查看底层运行日志。',
+        );
+      } else {
+        setHermesLogs('当前暂无最新日志输出。');
+      }
     } catch (err: any) {
-      setHermesLogs(err?.message || '获取日志失败');
+      setHermesLogs(`暂无法拉取远程日志：${err?.message || '网关未开启日志接口'}`);
     }
   };
 

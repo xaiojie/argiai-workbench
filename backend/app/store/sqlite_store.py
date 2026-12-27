@@ -1988,6 +1988,22 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
                         now,
                     ),
                 )
+            # 安全最小权限修复（幂等）：回收存量内置 member 角色中误授的平台/租户管理越权项
+            m_row = self._fetchone(conn, "SELECT permissions_json FROM roles WHERE id='member' AND is_system=1", ())
+            if m_row:
+                try:
+                    cur_perms = json.loads(m_row.get("permissions_json") or "[]")
+                except Exception:
+                    cur_perms = []
+                if isinstance(cur_perms, list) and any(p in cur_perms for p in ("capability.manage", "tenant.manage", "tenant.settings", "admin.access")):
+                    clean_perms = [p for p in cur_perms if p not in ("capability.manage", "tenant.manage", "tenant.settings", "admin.access")]
+                    c_fix = self._exec(
+                        conn,
+                        "UPDATE roles SET permissions_json=?, updated_at=? WHERE id='member' AND is_system=1",
+                        (json.dumps(clean_perms, ensure_ascii=False), now),
+                    )
+                    if self.dialect == "mysql":
+                        c_fix.close()
 
     def _next_seq_no(self) -> int:
         with self._lock:
@@ -2525,6 +2541,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         actor: str | None = None,
         q: str = "",
         limit: int = 100,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         sc = _scope_tenant(tenant_id)
         sql = "SELECT * FROM admin_audit_logs WHERE 1=1"
@@ -2545,8 +2562,9 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
             sql += " AND (summary LIKE ? OR target_id LIKE ? OR actor_username LIKE ? OR action LIKE ?)"
             pat = f"%{q.strip()}%"
             args.extend([pat, pat, pat, pat])
-        sql += " ORDER BY created_at DESC LIMIT ?"
+        sql += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
         args.append(max(1, min(500, limit)))
+        args.append(max(0, int(offset)))
         with self._conn() as conn:
             rows = self._fetchall(conn, sql, args)
         out = []
@@ -2557,6 +2575,38 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
                 d["detail"] = {}
             out.append(d)
         return out
+
+    def count_audit_logs(
+        self,
+        *,
+        tenant_id: str | None = None,
+        action: str | None = None,
+        target_type: str | None = None,
+        actor: str | None = None,
+        q: str = "",
+    ) -> int:
+        sc = _scope_tenant(tenant_id)
+        sql = "SELECT COUNT(*) AS n FROM admin_audit_logs WHERE 1=1"
+        args: list[Any] = []
+        if sc:
+            sql += " AND tenant_id=?"
+            args.append(sc)
+        if action:
+            sql += " AND action=?"
+            args.append(action)
+        if target_type:
+            sql += " AND target_type=?"
+            args.append(target_type)
+        if actor:
+            sql += " AND actor_username=?"
+            args.append(actor)
+        if q.strip():
+            sql += " AND (summary LIKE ? OR target_id LIKE ? OR actor_username LIKE ? OR action LIKE ?)"
+            pat = f"%{q.strip()}%"
+            args.extend([pat, pat, pat, pat])
+        with self._conn() as conn:
+            r = self._fetchone(conn, sql, args)
+        return int((r or {}).get("n") or 0)
 
     # ---------------- Sessions ----------------
     def create_session(

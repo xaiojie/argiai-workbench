@@ -886,6 +886,24 @@ export const EXACT_DICT: Record<string, [string, string]> = {
   '第二大脑长期记忆': ['Second Brain Memories', '第2の脳・長期メモリ'],
   '租户隔离工作区文件': ['Tenant Workspace Files', 'テナント分離ワークスペース'],
   '社区收藏与报名记录': ['Community Saves & Signups', 'コミュニティ保存・申込履歴'],
+  // ==================== Argi IM 四段任务与数字员工补充词条 ====================
+  '执行中': ['Running', '実行中'],
+  '全部任务': ['All Tasks', 'すべてのタスク'],
+  '我的个人': ['Personal', '個人専用'],
+  '企业共享': ['Org Shared', '組織共有'],
+  '搜索消息或联系人...': ['Search messages or contacts...', 'メッセージや連絡先を検索...'],
+  '新建数字员工': ['New Digital Staff', 'デジタル社員を作成'],
+  '编辑数字员工': ['Edit Digital Staff', 'デジタル社員を編集'],
+  '删除数字员工': ['Delete Digital Staff', 'デジタル社員を削除'],
+  '已停用': ['Disabled', '無効'],
+  '待处理': ['Pending', '保留中'],
+  '已取消': ['Canceled', 'キャンセル済'],
+  '失败': ['Failed', '失敗'],
+  '请输入账号和密码': ['Please enter your account and password', 'アカウントとパスワードを入力してください'],
+  '与阿吉社区和 AI 工作台使用同一账号登录': [
+    'Sign in with the same account used across Argi Community and AI Workbench',
+    'Argi コミュニティ・AI ワークベンチと同一アカウントでログインできます',
+  ],
 };
 
 type PatternRule = [RegExp, (m: RegExpExecArray, lang: UiLang) => string];

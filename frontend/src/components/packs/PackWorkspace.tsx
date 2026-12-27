@@ -8,7 +8,7 @@ import { PackBoard } from './PackBoard';
 import { Alert, access, dateTime, errorMessage, primary, secondary } from './ui';
 
 const label = 'relative min-w-0 flex items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-subtle focus-within:ring-2 focus-within:ring-brand/50';
-const select = 'appearance-none cursor-pointer rounded-lg text-sm font-medium bg-transparent outline-none min-w-0 max-w-full truncate pr-4';
+const select = 'appearance-none bg-none cursor-pointer rounded-lg text-sm font-medium bg-transparent outline-none min-w-0 max-w-full truncate pr-5';
 
 export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canRun, canApprove, sidebar, children }: {
   userId: string; tenantId: string; canRead: boolean; canUseKnowledge: boolean; canRun: boolean; canApprove: boolean;
@@ -25,6 +25,8 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
   const [wizard, setWizard] = useState<{ slug: string; open: boolean }>();
   const [catalogOpen, setCatalogOpen] = useState(initial.has('pack_slug') && !instanceId);
   const [loading, setLoading] = useState(false);
+  const [actionBusy, setActionBusy] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
   const generation = useRef(0);
 
   const load = useCallback(async (switching = false) => {
@@ -118,7 +120,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
         </button>}
         <label className={label + ' max-w-[36%]'}>
           <Layers3 size={15} className="hidden sm:block shrink-0 text-brand"/>
-          <select aria-label="工作空间" className={select} value={currentSpace} disabled={!catalog}
+          <select aria-label="工作空间" className={select} style={{ WebkitAppearance: 'none', backgroundImage: 'none' }} value={currentSpace} disabled={!catalog}
             onChange={e => {
               const id = e.target.value;
               const matches = catalog?.instances.filter(i => i.workspace_id === id);
@@ -133,7 +135,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
         <span className="text-line">/</span>
         <label className={label + ' max-w-[40%]'}>
           <Box className="hidden sm:block text-muted shrink-0" size={15}/>
-          <select aria-label="当前行业包" className={select} value={instanceId || (catalogOpen ? 'catalog' : '')}
+          <select aria-label="当前行业包" className={select} style={{ WebkitAppearance: 'none', backgroundImage: 'none' }} value={instanceId || (catalogOpen ? 'catalog' : '')}
             onChange={e => e.target.value === 'catalog' ? change('', currentSpace, true) : change(e.target.value, e.target.value ? currentSpace : '')}>
             <option value="">通用工作台</option>
             <option value="catalog">行业包目录</option>
@@ -153,6 +155,12 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
         </div>
       </header>
       {error && <div className="px-3 py-2"><Alert>{error}</Alert></div>}
+      {actionNotice && (
+        <div className="px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+          <span>{actionNotice}</span>
+          <button type="button" onClick={() => setActionNotice('')} className="underline cursor-pointer">关闭</button>
+        </div>
+      )}
       {!scoped ? children : catalogOpen && catalog ?
         <main className="overflow-y-auto flex-1 p-5 sm:p-8">
           <div className="mx-auto max-w-4xl space-y-4">
@@ -175,10 +183,55 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                   </div>)}
                 </details>}
                 <div className="flex flex-wrap gap-2 items-center">
-                  <span className="text-xs text-brand mr-auto">{g ? access[g.status] + ' · ' + g.version : '请联系管理员申请授权'}</span>
-                  {installed ? <button className={secondary} onClick={() => change(installed.id, currentSpace)}>进入行业包</button> :
-                    g?.status === 'active' && canInstall ? <button className={primary} onClick={() => openWizard(p.slug)}>开通行业包</button> :
-                    g?.status === 'active' && <span className="text-xs text-muted">请联系管理员创建实例</span>}
+                  <span className="text-xs text-brand mr-auto">
+                    {g ? `${access[g.status]} · ${g.version}` : (canInstall ? '本空间尚未开通，管理员可一键开启 14 天试用' : '本空间尚未开通，可发起申请通知管理员')}
+                  </span>
+                  {installed ? (
+                    <button className={secondary} onClick={() => change(installed.id, currentSpace)}>进入行业包</button>
+                  ) : g?.status === 'active' && canInstall ? (
+                    <button className={primary} onClick={() => openWizard(p.slug)}>开通行业包</button>
+                  ) : !g && canInstall ? (
+                    <button
+                      className={primary}
+                      disabled={actionBusy === p.id}
+                      onClick={async () => {
+                        setActionBusy(p.id);
+                        setError('');
+                        try {
+                          await packs.selfTrial(p.id, p.active_version, 14);
+                          await load(false);
+                          setActionNotice(`已为当前空间一键开通「${p.name}」14 天试用授权，可立即配置工作区实例。`);
+                          setWizard({ slug: p.slug, open: true });
+                        } catch (e) {
+                          setError(errorMessage(e));
+                        } finally {
+                          setActionBusy('');
+                        }
+                      }}
+                    >
+                      {actionBusy === p.id ? '正在开通…' : '一键开通 14 天试用'}
+                    </button>
+                  ) : !g ? (
+                    <button
+                      className={secondary}
+                      disabled={actionBusy === p.id}
+                      onClick={async () => {
+                        setActionBusy(p.id);
+                        try {
+                          await packs.requestAccess(p.id);
+                          setActionNotice(`已向本空间管理员发送「${p.name}」开通申请通知。`);
+                        } catch (e) {
+                          setError(errorMessage(e));
+                        } finally {
+                          setActionBusy('');
+                        }
+                      }}
+                    >
+                      {actionBusy === p.id ? '正在发送…' : '申请管理员开通'}
+                    </button>
+                  ) : (
+                    g?.status === 'active' && <span className="text-xs text-muted">请联系管理员创建实例</span>
+                  )}
                 </div>
               </article>;
             })}

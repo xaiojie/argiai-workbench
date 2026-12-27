@@ -1,41 +1,25 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Bell,
-  Bot,
   CheckCheck,
   Clock,
-  Hash,
-  ListTodo,
   Loader2,
   Play,
   Plus,
-  Send,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { api, streamImMessage } from '../lib/api';
-import { SmoothTypewriter } from '../lib/smoothTypewriter';
+import { api } from '../lib/api';
 import { MarkdownContent } from './MarkdownContent';
 import { ImConnectorsPanel } from './ImConnectorsPanel';
 import { ImProviderIcon } from './ImProviderIcon';
 import { BotRoleAvatar } from './EcosystemIcons';
 
-interface LiveBotBubble {
-  tempId: string;
-  botId: string;
-  handle: string;
-  name: string;
-  avatarColor: string;
-  roleTitle: string;
-  content: string;
-}
-
 interface ImWorkspaceViewProps {
   initialChannelId?: string;
   scheduledPushEnabled?: boolean;
-  onPromotedToTask: (taskId: string) => void;
+  onPromotedToTask?: (taskId: string) => void;
   onNotificationsChanged?: () => void;
 }
 
@@ -49,23 +33,14 @@ const CRON_PRESETS = [
 export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
   initialChannelId = '',
   scheduledPushEnabled = true,
-  onPromotedToTask,
   onNotificationsChanged,
 }) => {
-  const [subTab, setSubTab] = useState<'chat' | 'connectors' | 'cron' | 'inbox'>('chat');
+  // Decision 2A：收敛工作台侧栏为「外部渠道与推送」（外部 IM 渠道 / 定时推送 / 消息中心），人机群聊统一收口至独立 /im/
+  const [subTab, setSubTab] = useState<'connectors' | 'cron' | 'inbox'>('connectors');
   const [bots, setBots] = useState<any[]>([]);
   const [channels, setChannels] = useState<any[]>([]);
   const [connectors, setConnectors] = useState<any[]>([]);
   const [activeChannelId, setActiveChannelId] = useState(initialChannelId);
-  const [messages, setMessages] = useState<any[]>([]);
-  const [liveBots, setLiveBots] = useState<LiveBotBubble[]>([]);
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-
-  // Create channel inline
-  const [showNewChannel, setShowNewChannel] = useState(false);
-  const [newChName, setNewChName] = useState('');
-  const [newChDesc, setNewChDesc] = useState('');
 
   // Cron jobs
   const [jobs, setJobs] = useState<any[]>([]);
@@ -83,32 +58,6 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
   const [unreadCount, setUnreadCount] = useState(0);
 
   const [notice, setNotice] = useState('');
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const isNearBottomRef = useRef<boolean>(true);
-  const endRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const stopStreamRef = useRef<(() => void) | null>(null);
-  const writersRef = useRef<Map<string, SmoothTypewriter>>(new Map());
-  const pendingBotDoneRef = useRef<Map<string, any>>(new Map());
-  const activeChannelRef = useRef<string>(activeChannelId);
-  activeChannelRef.current = activeChannelId;
-
-  const scrollToBottom = (instant = true) => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    if (instant) el.scrollTop = el.scrollHeight;
-    else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  };
-
-  const cleanupImStream = () => {
-    stopStreamRef.current?.();
-    stopStreamRef.current = null;
-    writersRef.current.forEach((w) => w.cancel());
-    writersRef.current.clear();
-    pendingBotDoneRef.current.clear();
-    setLiveBots([]);
-    setSending(false);
-  };
 
   const loadBase = async () => {
     try {
@@ -133,20 +82,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
         setJobChannel(chs[0].id);
       }
     } catch (err: any) {
-      setNotice(err?.message || '加载群聊协作数据失败');
-    }
-  };
-
-  const loadMessages = async (cid: string) => {
-    if (!cid) return;
-    try {
-      const res = await api.listImMessages(cid);
-      if (activeChannelRef.current !== cid) return;
-      setMessages(res.items || []);
-      isNearBottomRef.current = true;
-      window.requestAnimationFrame(() => scrollToBottom(true));
-    } catch (err: any) {
-      setNotice(err?.message || '加载群消息失败');
+      setNotice(err?.message || '加载外部渠道与推送数据失败');
     }
   };
 
@@ -173,180 +109,12 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
 
   useEffect(() => {
     loadBase();
-    return () => {
-      cleanupImStream();
-    };
   }, []);
-
-  useEffect(() => {
-    cleanupImStream();
-    if (activeChannelId) loadMessages(activeChannelId);
-  }, [activeChannelId]);
 
   useEffect(() => {
     if (subTab === 'cron') loadJobs();
     if (subTab === 'inbox') loadNotifications();
   }, [subTab]);
-
-  const handleSend = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const text = draft.trim();
-    if (!text || !activeChannelId || sending) return;
-    const targetCid = activeChannelId;
-    const optimisticKey = `im-user-${Date.now()}`;
-    const optimisticUser = {
-      id: optimisticKey,
-      _clientKey: optimisticKey,
-      sender_type: 'user',
-      sender_name: '我',
-      content: text,
-      created_at: new Date().toISOString(),
-    };
-
-    setSending(true);
-    setDraft('');
-    isNearBottomRef.current = true;
-    setMessages((prev) => [...prev, optimisticUser]);
-    window.requestAnimationFrame(() => scrollToBottom(true));
-
-    let pendingFinishCount = 0;
-    let streamEnded = false;
-
-    const tryReleaseSending = () => {
-      if (streamEnded && pendingFinishCount <= 0) {
-        stopStreamRef.current = null;
-        setSending(false);
-        loadNotifications();
-      }
-    };
-
-    const commitBotBubble = (tempId: string, persistedMsg?: any) => {
-      writersRef.current.get(tempId)?.cancel();
-      writersRef.current.delete(tempId);
-      pendingBotDoneRef.current.delete(tempId);
-      setLiveBots((prev) => prev.filter((b) => b.tempId !== tempId));
-      if (persistedMsg) {
-        setMessages((prev) => {
-          if (prev.some((m) => m.id === persistedMsg.id)) return prev;
-          return [...prev, { ...persistedMsg, _clientKey: tempId }];
-        });
-      }
-      pendingFinishCount = Math.max(0, pendingFinishCount - 1);
-      if (isNearBottomRef.current) {
-        window.requestAnimationFrame(() => scrollToBottom(true));
-      }
-      tryReleaseSending();
-    };
-
-    stopStreamRef.current = streamImMessage(targetCid, text, {
-      onUserMessage: (persistedUser) => {
-        if (activeChannelRef.current !== targetCid || !persistedUser) return;
-        setMessages((prev) =>
-          prev.map((m) => (m.id === optimisticKey ? { ...persistedUser, _clientKey: optimisticKey } : m)),
-        );
-      },
-      onBotStart: (info) => {
-        if (activeChannelRef.current !== targetCid) return;
-        pendingFinishCount += 1;
-        const bubble: LiveBotBubble = {
-          tempId: info.temp_id,
-          botId: info.bot_id,
-          handle: info.handle,
-          name: info.name,
-          avatarColor: info.avatar_color || '#7C3AED',
-          roleTitle: info.role_title || '协作机器人',
-          content: '',
-        };
-        setLiveBots((prev) => (prev.some((b) => b.tempId === info.temp_id) ? prev : [...prev, bubble]));
-        const writer = new SmoothTypewriter({
-          onUpdate: (visible) => {
-            if (activeChannelRef.current !== targetCid) return;
-            setLiveBots((prev) =>
-              prev.map((b) => (b.tempId === info.temp_id ? { ...b, content: visible } : b)),
-            );
-            if (isNearBottomRef.current) {
-              window.requestAnimationFrame(() => scrollToBottom(true));
-            }
-          },
-          onDone: () => {
-            const msg = pendingBotDoneRef.current.get(info.temp_id);
-            commitBotBubble(info.temp_id, msg);
-          },
-        });
-        writersRef.current.set(info.temp_id, writer);
-        if (isNearBottomRef.current) {
-          window.requestAnimationFrame(() => scrollToBottom(true));
-        }
-      },
-      onBotDelta: (info) => {
-        if (activeChannelRef.current !== targetCid) return;
-        writersRef.current.get(info.temp_id)?.push(info.text);
-      },
-      onBotDone: (info) => {
-        if (activeChannelRef.current !== targetCid) return;
-        pendingBotDoneRef.current.set(info.temp_id, info.message);
-        const writer = writersRef.current.get(info.temp_id);
-        if (writer) {
-          if (!writer.fullText && info.message?.content) {
-            writer.push(String(info.message.content));
-          }
-          writer.finish();
-        } else {
-          commitBotBubble(info.temp_id, info.message);
-        }
-      },
-      onEnd: () => {
-        if (activeChannelRef.current !== targetCid) return;
-        streamEnded = true;
-        tryReleaseSending();
-      },
-      onError: (err) => {
-        if (activeChannelRef.current !== targetCid) return;
-        setNotice(err?.message || '发送失败');
-        cleanupImStream();
-        loadMessages(targetCid);
-      },
-    });
-  };
-
-  const insertMention = (handle: string) => {
-    setDraft((prev) => {
-      const token = `@${handle} `;
-      if (prev.includes(`@${handle}`)) return prev;
-      return prev ? `${prev.trimEnd()} ${token}` : token;
-    });
-    inputRef.current?.focus();
-  };
-
-  const handleCreateChannel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newChName.trim()) return;
-    try {
-      const res = await api.createImChannel({
-        name: newChName.trim(),
-        description: newChDesc.trim(),
-        bot_ids: bots.map((b) => b.id),
-      });
-      setNewChName('');
-      setNewChDesc('');
-      setShowNewChannel(false);
-      await loadBase();
-      if (res.item?.id) setActiveChannelId(res.item.id);
-    } catch (err: any) {
-      setNotice(err?.message || '新建频道失败');
-    }
-  };
-
-  const handlePromoteToTask = async (msg: any) => {
-    try {
-      const suggested = String(msg.content || '').replace(/\s+/g, ' ').slice(0, 36);
-      const res = await api.promoteImMessageToTask(msg.id, `群聊转任务：${suggested}`, false);
-      setNotice(`已转化为正式任务「${res.task.title}」`);
-      onPromotedToTask(res.task.id);
-    } catch (err: any) {
-      setNotice(err?.message || '转为正式任务失败');
-    }
-  };
 
   const handleCreateJob = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -378,7 +146,7 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
     try {
       await api.runScheduledJobNow(jid);
       setNotice('定时推送试跑完成，结果已推送至目标群聊与消息中心');
-      await Promise.all([loadJobs(), loadNotifications(), activeChannelId ? loadMessages(activeChannelId) : Promise.resolve()]);
+      await Promise.all([loadJobs(), loadNotifications()]);
     } catch (err: any) {
       setNotice(err?.message || '试跑失败');
     } finally {
@@ -386,31 +154,21 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
     }
   };
 
-  const activeChannel = channels.find((c) => c.id === activeChannelId);
-
   return (
     <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
       {/* Header */}
       <header className="h-14 px-4 md:px-6 border-b border-line flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="w-1 h-4 rounded-full bg-brand shrink-0" />
-          <h2 className="text-sm font-semibold text-ink shrink-0">Argi IM 协作</h2>
+          <h2 className="text-sm font-semibold text-ink shrink-0">外部渠道与推送</h2>
           <div className="flex items-center bg-panel border border-line rounded-full p-0.5 text-xs overflow-x-auto">
-            <button
-              onClick={() => setSubTab('chat')}
-              className={`px-3 py-1 rounded-full transition cursor-pointer shrink-0 ${
-                subTab === 'chat' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
-              }`}
-            >
-              数字员工群聊
-            </button>
             <button
               onClick={() => setSubTab('connectors')}
               className={`px-3 py-1 rounded-full transition cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
                 subTab === 'connectors' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
               }`}
             >
-              <span>我的 IM 渠道</span>
+              <span>外部 IM 渠道</span>
               {connectors.length > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-surface border border-line text-brand">
                   {connectors.length}
@@ -443,9 +201,9 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
         <a
           href={activeChannelId ? `/im/?channel=${encodeURIComponent(activeChannelId)}` : '/im/'}
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-brand text-white hover:opacity-90 transition shrink-0"
-          title="在独立的 Argi IM 端进行同事单聊、好友管理、数字员工设定与任务流转"
+          title="进入独立的 Argi IM 端进行同事单聊、数字员工群聊与任务流转"
         >
-          <span>打开 Argi IM 独立端</span>
+          <span>进入 Argi IM</span>
           <ArrowUpRight className="w-3.5 h-3.5" />
         </a>
       </header>
@@ -456,278 +214,6 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
           <button onClick={() => setNotice('')} className="text-muted hover:text-ink cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
-        </div>
-      )}
-
-      {subTab === 'chat' && (
-        <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Left Channels & Bots Sidebar */}
-          <aside className="w-60 lg:w-64 border-r border-line bg-panel/40 flex flex-col shrink-0">
-            <div className="p-3 border-b border-line flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">协作频道</span>
-              <button
-                onClick={() => setShowNewChannel((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs text-brand hover:bg-brand-soft px-2 py-0.5 rounded-full cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                新建
-              </button>
-            </div>
-
-            {showNewChannel && (
-              <form onSubmit={handleCreateChannel} className="p-3 border-b border-line space-y-2 bg-surface">
-                <input
-                  value={newChName}
-                  onChange={(e) => setNewChName(e.target.value)}
-                  placeholder="频道名称（如 项目冲刺群）"
-                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink focus:outline-none focus:border-brand"
-                  required
-                />
-                <input
-                  value={newChDesc}
-                  onChange={(e) => setNewChDesc(e.target.value)}
-                  placeholder="频道说明（可选）"
-                  className="w-full px-2.5 py-1.5 text-xs bg-panel border border-line rounded-lg text-ink focus:outline-none focus:border-brand"
-                />
-                <div className="flex justify-end gap-1.5">
-                  <button type="button" onClick={() => setShowNewChannel(false)} className="px-2 py-1 text-xs text-muted cursor-pointer">
-                    取消
-                  </button>
-                  <button type="submit" className="px-3 py-1 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer">
-                    创建
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {channels.map((ch) => (
-                <button
-                  key={ch.id}
-                  onClick={() => setActiveChannelId(ch.id)}
-                  className={`w-full flex items-start gap-2 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                    activeChannelId === ch.id
-                      ? 'bg-brand-soft text-brand border border-brand/20'
-                      : 'text-ink hover:bg-subtle/70 border border-transparent'
-                  }`}
-                >
-                  <Hash className="w-3.5 h-3.5 mt-0.5 shrink-0 opacity-75" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium truncate">{ch.name}</div>
-                    {ch.description && <div className="text-[10px] text-muted truncate mt-0.5">{ch.description}</div>}
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            {/* Online Bots Roster */}
-            <div className="p-3 border-t border-line bg-panel/60 space-y-2">
-              <div className="text-[11px] font-semibold text-muted flex items-center gap-1.5">
-                <Bot className="w-3.5 h-3.5 text-brand" />
-                群内数字员工（点击 @ 唤醒）
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {bots
-                  .filter((b) => b.enabled !== false)
-                  .map((b) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => insertMention(b.handle)}
-                        title={b.role_title || b.system_prompt}
-                        className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink transition cursor-pointer"
-                      >
-                        <BotRoleAvatar handle={b.handle} name={b.name} color={b.avatar_color} size={16} />
-                        <span className="font-mono text-brand">@{b.handle}</span>
-                      </button>
-                  ))}
-              </div>
-            </div>
-          </aside>
-
-          {/* Main Group Chat Stream */}
-          <section className="flex-1 flex flex-col min-w-0">
-            <div className="h-12 px-4 border-b border-line bg-panel/30 flex items-center justify-between shrink-0">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-ink truncate"># {activeChannel?.name || '协作频道'}</div>
-                <div className="text-[11px] text-muted truncate">
-                  {activeChannel?.description || '在消息中 @argi / @analyst / @coder / @writer 可同时唤醒多个专家机器人协作'}
-                </div>
-              </div>
-            </div>
-
-            <div
-              ref={scrollContainerRef}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-              }}
-              className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4"
-            >
-              {messages.length === 0 && liveBots.length === 0 ? (
-                <div className="max-w-lg mx-auto my-12 p-6 rounded-3xl bg-panel border border-line text-center space-y-3">
-                  <Sparkles className="w-7 h-7 text-brand mx-auto" />
-                  <div className="text-sm font-semibold text-ink">欢迎来到多机器人协作群</div>
-                  <p className="text-xs text-muted leading-relaxed">
-                    试试输入 <code className="px-1.5 py-0.5 rounded bg-surface border border-line">@analyst @writer 帮我梳理本周产品上线亮点与风险清单</code>，
-                    多个机器人将按专长依次协作回复；任意消息均可一键转为正式任务。
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {messages.filter(Boolean).map((m) => {
-                    const senderType = m.sender_type || 'user';
-                    const isBot = senderType === 'bot' || senderType === 'cron' || senderType === 'system';
-                    const avatarColor =
-                      typeof m.sender_avatar === 'string' && m.sender_avatar.startsWith('#') ? m.sender_avatar : '';
-                    const botHandle = m.meta?.bot_handle || '';
-                    return (
-                      <div
-                        key={m._clientKey || m.id}
-                        className={`group flex gap-3 ${isBot ? '' : 'flex-row-reverse'}`}
-                      >
-                        {isBot ? (
-                          <BotRoleAvatar
-                            handle={botHandle || m.sender_id || m.sender_name}
-                            name={m.sender_name}
-                            senderType={senderType}
-                            color={avatarColor}
-                            size={32}
-                          />
-                        ) : (
-                          <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 border bg-user-bubble text-user-bubble-ink border-user-bubble-line">
-                            {String(m.sender_name || '我').slice(0, 1).toUpperCase()}
-                          </div>
-                        )}
-                        <div className={`max-w-[80%] space-y-1 ${isBot ? '' : 'items-end flex flex-col'}`}>
-                          <div className="flex items-center gap-2 text-[11px] text-muted">
-                            <span className="font-semibold text-ink">{m.sender_name || '成员'}</span>
-                            {senderType === 'cron' && (
-                              <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px]">
-                                定时推送
-                              </span>
-                            )}
-                            {senderType === 'bot' && botHandle && (
-                              <span className="font-mono text-brand text-[10px]">@{botHandle}</span>
-                            )}
-                            <span>{String(m.created_at || '').slice(5, 16).replace('T', ' ')}</span>
-                          </div>
-                          {isBot ? (
-                            <div className="rounded-2xl px-4 py-3 border bg-panel border-line text-ink">
-                              <MarkdownContent content={String(m.content || '')} highlightMentions />
-                            </div>
-                          ) : (
-                            <div className="rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed border bg-user-bubble text-user-bubble-ink border-user-bubble-line">
-                              {m.content}
-                            </div>
-                          )}
-                          <div className="flex items-center gap-2 opacity-80 group-hover:opacity-100">
-                            {senderType !== 'system' && !String(m.id || '').startsWith('im-user-') && (
-                              <button
-                                type="button"
-                                onClick={() => handlePromoteToTask(m)}
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] border border-line bg-surface text-muted hover:text-brand hover:border-brand/40 transition cursor-pointer"
-                              >
-                                <ListTodo className="w-3 h-3" />
-                                转为工作
-                              </button>
-                            )}
-                            {m.task_id && (
-                              <button
-                                type="button"
-                                onClick={() => onPromotedToTask(m.task_id)}
-                                className="text-[11px] text-brand hover:underline cursor-pointer"
-                              >
-                                查看已转任务 {m.task_id} →
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {/* Live Streaming Bot Bubbles (60fps typewriter + breathing caret, zero-flicker atomic commit) */}
-                  {liveBots.map((lb) => (
-                    <div key={lb.tempId} className="group flex gap-3">
-                      <BotRoleAvatar handle={lb.handle} name={lb.name} color={lb.avatarColor} size={32} />
-                      <div className="max-w-[80%] space-y-1">
-                        <div className="flex items-center gap-2 text-[11px] text-muted">
-                          <span className="font-semibold text-ink">{lb.name}</span>
-                          <span className="font-mono text-brand text-[10px]">@{lb.handle}</span>
-                          <span className="inline-flex items-center gap-1 text-[10px] text-brand">
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            实时生成中
-                          </span>
-                        </div>
-                        <div className="rounded-2xl px-4 py-3 border bg-panel border-brand/30 text-ink">
-                          {lb.content ? (
-                            <MarkdownContent content={lb.content} streaming highlightMentions />
-                          ) : (
-                            <span className="text-xs text-muted inline-flex items-center gap-1.5">
-                              <span>正在结合群聊上下文与三层知识库思考</span>
-                              <span className="argi-stream-caret" aria-hidden="true" />
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-              {sending && liveBots.length === 0 && (
-                <div className="flex items-center gap-2 text-xs text-brand px-2">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>正在连接被 @ 的协作机器人...</span>
-                </div>
-              )}
-              <div ref={endRef} />
-            </div>
-
-            {/* Composer */}
-            <form onSubmit={handleSend} className="p-3 md:p-4 border-t border-line bg-panel/40 space-y-2 shrink-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-muted">快捷 @：</span>
-                {bots
-                  .filter((b) => b.enabled !== false)
-                  .map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => insertMention(b.handle)}
-                      className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full text-[11px] bg-surface border border-line hover:border-brand/50 text-ink cursor-pointer"
-                    >
-                      <BotRoleAvatar handle={b.handle} name={b.name} color={b.avatar_color} size={16} />
-                      @{b.handle} · {b.name}
-                    </button>
-                  ))}
-              </div>
-              <div className="flex items-end gap-2">
-                <textarea
-                  ref={inputRef}
-                  rows={2}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSend();
-                    }
-                  }}
-                  placeholder="输入群聊消息，@argi / @analyst / @coder / @writer 唤醒机器人..."
-                  className="flex-1 px-3.5 py-2 text-xs leading-relaxed bg-surface border border-line rounded-2xl text-ink focus:outline-none focus:border-brand resize-none"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || !draft.trim()}
-                  className="h-10 px-4 rounded-full bg-accent text-surface dark:bg-brand dark:text-white text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  发送
-                </button>
-              </div>
-            </form>
-          </section>
         </div>
       )}
 

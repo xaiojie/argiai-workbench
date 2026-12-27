@@ -22,15 +22,32 @@ import { HermesIcon, McpSkillIcon } from './EcosystemIcons';
 import type { HermesParamItem, HermesStatus, McpServerItem, ModelConfig, ModelPreset, SkillItem } from '../types/api';
 
 interface SettingsViewProps {
+  canManageCapabilities?: boolean;
   onConfigChanged: () => void;
 }
 
 type SettingsTab = 'skills' | 'mcp' | 'models' | 'hermes';
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) => {
-  // 默认面向普通用户仅展示「技能库」与「工具连接」；「模型通道」与「底层运行参数」收起在高级配置中
+// 识别仅适用于 macOS 桌面或底层 CLI 开发的 Hermes 内置技能，默认不对普通业务用户暴露（Decision 3A）
+const DEV_LOCAL_SKILL_PATTERNS = [
+  'apple', 'imessage', 'findmy', 'macos', 'xcode', 'homebrew', 'raycast', '1password',
+  'tmux', 'ssh', 'docker', 'kubectl', 'k8s', 'terraform', 'sonos', 'spotify', 'things',
+  'bear', 'obsidian', 'reminders', 'calendar-cli', 'bird', 'clawhub', 'coding-agent',
+  'github', 'git-', 'pty', 'vim', 'neovim', 'shell', 'terminal', 'cron-cli', 'mcporter',
+  'sag', 'sherpa', 'whisper-cli', 'summarize-cli', 'gog', 'himalaya', 'wacli', 'blucli',
+];
+
+function isDevOrLocalOnlySkill(s: SkillItem): boolean {
+  if (s.source === '已导入') return false;
+  const hay = `${s.name} ${s.display_name} ${s.description || ''}`.toLowerCase();
+  return DEV_LOCAL_SKILL_PATTERNS.some((p) => hay.includes(p));
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilities = false, onConfigChanged }) => {
+  // 默认面向普通用户仅展示可用业务技能与工具连接；底层模型通道与 Hermes YAML 仅向具备管理权限者按需展开
   const [tab, setTab] = useState<SettingsTab>('skills');
   const [showAdmin, setShowAdmin] = useState(false);
+  const [showAllBuiltinSkills, setShowAllBuiltinSkills] = useState(false);
   const [skillQuery, setSkillQuery] = useState('');
   const [showImportSkill, setShowImportSkill] = useState(false);
   const [notice, setNotice] = useState('');
@@ -208,7 +225,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
   };
 
   const paramGroups = Array.from(new Set(hermesParams.map((p) => p.group)));
-  const filteredSkills = skills.filter((s) => {
+  const visibleBaseSkills = canManageCapabilities && showAllBuiltinSkills
+    ? skills
+    : skills.filter((s) => !isDevOrLocalOnlySkill(s));
+  const hiddenDevCount = skills.length - skills.filter((s) => !isDevOrLocalOnlySkill(s)).length;
+  const filteredSkills = visibleBaseSkills.filter((s) => {
     const q = skillQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -219,9 +240,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
   });
 
   const visibleTabs = [
-    { id: 'skills', label: '技能库', icon: BookOpen },
+    { id: 'skills', label: '业务技能', icon: BookOpen },
     { id: 'mcp', label: '工具连接', icon: Plug },
-    ...(showAdmin
+    ...(canManageCapabilities && showAdmin
       ? [
           { id: 'models', label: '模型通道', icon: Cpu },
           { id: 'hermes', label: '运行参数', icon: Sliders },
@@ -261,19 +282,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
             })}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={toggleAdmin}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs transition shrink-0 cursor-pointer ${
-            showAdmin
-              ? 'border-brand/30 bg-brand-soft text-brand font-medium'
-              : 'border-line text-muted hover:text-ink hover:border-brand/30'
-          }`}
-          title="展开或收起底层模型通道与引擎参数（管理员使用）"
-        >
-          <Shield className="w-3.5 h-3.5" />
-          <span>{showAdmin ? '收起高级配置' : '高级配置'}</span>
-        </button>
+        {canManageCapabilities && (
+          <button
+            type="button"
+            onClick={toggleAdmin}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs transition shrink-0 cursor-pointer ${
+              showAdmin
+                ? 'border-brand/30 bg-brand-soft text-brand font-medium'
+                : 'border-line text-muted hover:text-ink hover:border-brand/30'
+            }`}
+            title="展开或收起底层模型通道与引擎参数（管理员使用）"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            <span>{showAdmin ? '收起高级配置' : '高级配置'}</span>
+          </button>
+        )}
       </header>
 
       {notice && (
@@ -406,24 +429,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onConfigChanged }) =
           {/* 2. Skills */}
           {tab === 'skills' && (
             <div className="space-y-5">
+              {/* 面向业务用户的核心内建能力卡片总览（Decision 3A） */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {[
+                  { title: '文档解析与编写', desc: '读写 Markdown / CSV / 方案计划并沉淀到工作区', badge: '已就绪' },
+                  { title: '三层知识库召回', desc: '整站社区 + 团队空间 + 个人私有库智能检索', badge: '已就绪' },
+                  { title: '沙箱数据分析', desc: '隔离沙箱内处理表格、验证脚本与生成报告', badge: '已就绪' },
+                  { title: '多渠道与任务流', desc: '一键转异步任务、对接邮箱与外部 IM 推送', badge: '已就绪' },
+                ].map((cap) => (
+                  <div key={cap.title} className="p-3.5 rounded-2xl bg-panel border border-line space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-ink">{cap.title}</span>
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium shrink-0">
+                        {cap.badge}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted leading-snug">{cap.desc}</p>
+                  </div>
+                ))}
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative flex-1 min-w-[220px] max-w-md">
+                <div className="relative flex-1 min-w-[200px] max-w-md">
                   <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     value={skillQuery}
                     onChange={(e) => setSkillQuery(e.target.value)}
-                    placeholder={`搜索全部 ${skills.length} 项已安装技能...`}
+                    placeholder={`搜索 ${visibleBaseSkills.length} 项可用扩展技能...`}
                     className="w-full pl-8 pr-3 py-2 text-xs bg-panel border border-line rounded-full text-ink focus:outline-none focus:border-brand"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowImportSkill((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{showImportSkill ? '收起导入面板' : '导入新技能'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {canManageCapabilities && hiddenDevCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllBuiltinSkills((v) => !v)}
+                      className="px-3 py-2 rounded-full border border-line text-xs text-muted hover:text-ink cursor-pointer"
+                    >
+                      {showAllBuiltinSkills ? '隐藏底层开发技能' : `显示全部内置 (${skills.length})`}
+                    </button>
+                  )}
+                  {canManageCapabilities && (
+                    <button
+                      type="button"
+                      onClick={() => setShowImportSkill((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{showImportSkill ? '收起导入面板' : '导入新技能'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {showImportSkill && (

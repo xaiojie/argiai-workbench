@@ -158,7 +158,24 @@ export const App: React.FC = () => {
       setMe(null);
       setSessionExpired(true);
     });
-    return () => setUnauthorizedHandler(null);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'argiai_auth_token' || e.key === 'argiai_token' || e.key === null) {
+        const hasTok = Boolean(localStorage.getItem('argiai_auth_token') || sessionStorage.getItem('argiai_auth_token'));
+        if (!hasTok) {
+          setMe(null);
+          setSessionExpired(false);
+        } else {
+          adminApi.me().then((cur) => {
+            if (cur?.authenticated) initSession(cur);
+          }).catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      setUnauthorizedHandler(null);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const showToast = (text: string, ok = true) => {
@@ -405,9 +422,9 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium border border-emerald-500/20">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium border border-emerald-500/20 whitespace-nowrap shrink-0">
               <InfraIcon kind="mysql" size={14} />
-              {dbBadge}
+              <span>{dbBadge}</span>
             </span>
           </div>
 
@@ -455,6 +472,7 @@ export const App: React.FC = () => {
                 scopeTenant={scopeTenant}
                 onJump={(t) => setActiveNav(t as NavKey)}
                 onToast={showToast}
+                onPendingCountChange={setPendingApprovals}
               />
             )}
             {activeNav === 'tenants' && (
@@ -501,7 +519,12 @@ export const App: React.FC = () => {
               <RecordsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
             )}
             {activeNav === 'approvals' && (
-              <ApprovalsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+              <ApprovalsSection
+                me={me}
+                scopeTenant={scopeTenant}
+                onToast={showToast}
+                onPendingCountChange={setPendingApprovals}
+              />
             )}
             {activeNav === 'data' && (
               <DataAssetsSection me={me} scopeTenant={scopeTenant} tenants={tenants} onToast={showToast} />

@@ -400,16 +400,28 @@ def test_security_hardening_keyless_proxy_approval_ownership_and_sandbox(client,
     hdr_a = {"Authorization": f"Bearer {tok_a}"}
 
     me_a = client.get("/api/auth/me", headers=hdr_a).json()
-    assert me_a["can_auto_approve"] is False
+    # Decision 1A: 普通成员默认开放「全自动放行（风险自担）」，但仍隔离在无 Shell 沙箱且不持有租户管理/代审权限
+    assert me_a["can_auto_approve"] is True
+    assert me_a["can_use_host_hermes"] is False
+    assert "capability.manage" not in me_a["permissions"]
+    assert "admin.access" not in me_a["permissions"]
 
-    # Creating session with 'auto' as member forces downgrade to 'high_risk'
+    # Normal member can opt into 'auto' when tenant hasn't locked it
     sa = client.post("/api/sessions", headers=hdr_a, json={"title": "C端测试", "approval_mode": "auto"})
-    assert sa.status_code == 200 and sa.json()["approval_mode"] == "high_risk"
-    # Explicitly patching to 'auto' as member returns 403
-    pa = client.patch(f"/api/sessions/{sa.json()['id']}", headers=hdr_a, json={"approval_mode": "auto"})
-    assert pa.status_code == 403
+    assert sa.status_code == 200 and sa.json()["approval_mode"] == "auto"
 
-    # Approval-click ownership enforcement
+    # When tenant admin explicitly locks auto-approve, member is downgraded/blocked (403)
+    lock_r = client.patch("/api/admin/tenants/default", headers=auth_headers, json={"config": {"lock_auto_approve": True}})
+    assert lock_r.status_code == 200
+    assert client.get("/api/auth/me", headers=hdr_a).json()["can_auto_approve"] is False
+    sa_locked = client.post("/api/sessions", headers=hdr_a, json={"title": "锁定测试", "approval_mode": "auto"})
+    assert sa_locked.status_code == 200 and sa_locked.json()["approval_mode"] == "high_risk"
+    pa = client.patch(f"/api/sessions/{sa_locked.json()['id']}", headers=hdr_a, json={"approval_mode": "auto"})
+    assert pa.status_code == 403
+    # Unlock back so default tenant keeps standard behavior
+    client.patch("/api/admin/tenants/default", headers=auth_headers, json={"config": {"lock_auto_approve": False}})
+
+    # Approval-click ownership enforcement (even though member lacks global approval.decide)
     store = client.app.state.container.store
     owner_conf = store.create_confirmation({
         "tenant_id": "default",
@@ -422,19 +434,41 @@ def test_security_hardening_keyless_proxy_approval_ownership_and_sandbox(client,
     hijack = client.post(f"/api/approvals/{owner_conf['id']}/decide", headers=hdr_a, json={"decision": "approve"})
     assert hijack.status_code == 403
 
-    # c_user_a CAN approve their OWN pending confirmation!
+    # c_user_a CAN approve their OWN pending confirmation & upgrade session to auto!
     own_conf = store.create_confirmation({
         "tenant_id": "default",
+        "session_id": sa_locked.json()["id"],
         "subject": "c_user_a",
         "action": "fs.delete",
         "tool_name": "delete_file",
         "title": "删除自己的草稿",
     })
-    ok_self = client.post(f"/api/approvals/{own_conf['id']}/decide", headers=hdr_a, json={"decision": "approve"})
+    ok_self = client.post(
+        f"/api/approvals/{own_conf['id']}/decide",
+        headers=hdr_a,
+        json={"decision": "approve", "session_auto_approve": True},
+    )
     assert ok_self.status_code == 200 and ok_self.json()["approval"]["status"] == "APPROVED"
+    assert ok_self.json()["session_auto_approve"] is True
 
-    # 5. Sandbox routing: non-admin & non-default-tenant forced to shell-free DirectAgentRunner
+    # 5. Workspace internal dirs hidden & tenants/ blocked from default workspace API (P0-04)
     ctn = client.app.state.container
+    (ctn.files.root / "hermes_qa").mkdir(exist_ok=True)
+    (ctn.files.root / "tenants" / "leak_test").mkdir(parents=True, exist_ok=True)
+    listed_names = {it["name"] for it in client.get("/api/files", headers=auth_headers).json()["items"]}
+    assert not (listed_names & {"tenants", "skills", "mcp", "runs", "hermes_qa"})
+    assert client.get("/api/files", headers=auth_headers, params={"path": "tenants"}).status_code == 403
+
+    # 6. Admin system settings does not over-mask base_credits_per_1k_tokens (P1-17)
+    store.set_setting("billing_config", "base_credits_per_1k_tokens", 2.5)
+    store.set_setting("billing_config", "webhook_secret", "super-secret-value")
+    sys_rows = client.get("/api/admin/system/settings", headers=auth_headers).json()["settings"]
+    tok_row = next(r for r in sys_rows if r["group"] == "billing_config" and r["key"] == "base_credits_per_1k_tokens")
+    sec_row = next(r for r in sys_rows if r["group"] == "billing_config" and r["key"] == "webhook_secret")
+    assert tok_row["value"] == 2.5
+    assert sec_row["value"] == "••••••••"
+
+    # 7. Sandbox routing: non-admin & non-default-tenant forced to shell-free DirectAgentRunner
     assert ctn.make_runner("hermes", tenant_id="default", subject_is_admin=False).name == "direct"
     assert ctn.make_runner("hermes", tenant_id="tenant_ext", subject_is_admin=True).name == "direct"
     assert ctn.make_runner("hermes", tenant_id="default", subject_is_admin=True).name == "hermes"

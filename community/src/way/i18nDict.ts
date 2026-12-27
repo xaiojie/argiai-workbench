@@ -891,6 +891,36 @@ export const EXACT_DICT: Record<string, [string, string]> = {
   '第二大脑长期记忆': ['Second Brain Memories', '第2の脳・長期メモリ'],
   '租户隔离工作区文件': ['Tenant Workspace Files', 'テナント分離ワークスペース'],
   '社区收藏与报名记录': ['Community Saves & Signups', 'コミュニティ保存・申込履歴'],
+  '与 AI 工作台和 Argi IM 共享同一账号登录态': [
+    'Shared SSO session with AI Workbench and Argi IM',
+    'AI ワークベンチ・Argi IM と共通アカウントでログインできます',
+  ],
+  '请输入账号和密码': ['Please enter your account and password', 'アカウントとパスワードを入力してください'],
+  '请输入账号': ['Enter account', 'アカウントを入力'],
+  '分享': ['Share', '共有'],
+  '已复制链接': ['Link copied', 'リンクをコピー済'],
+  '完整工作台': ['Full Workbench', 'ワークベンチで開く'],
+  '陪你把想法理清楚': ['Clarify your ideas together', 'アイデアを一緒に整理'],
+  '当方向还不明确时，先聊一聊，再找到适合自己的路径。': [
+    'When the direction is still unclear, chat first to find the path that fits you.',
+    '方向性がまだ定まらないときは、まず話しながら自分に合った道を見つけましょう。',
+  ],
+  '推荐本周值得看的内容': ['Top picks this week', '今週のおすすめを見る'],
+  '怎么开始用 AI 工作台': ['How to start using Workbench', 'AI ワークベンチの始め方'],
+  '帮我规划 AI 学习路径': ['Plan my AI learning path', 'AI 学習プランを相談'],
+  '去工作台审批 →': ['Approve in Workbench →', 'ワークベンチで承認 →'],
+  '已实时同步工作台会话 · 在完整工作台展开 →': [
+    'Synced with Workbench · Open full view →',
+    'ワークベンチと同期済み · フル画面で開く →',
+  ],
+  '排队中': ['Queued', '待機中'],
+  '待处理': ['Pending', '保留中'],
+  '执行中': ['Running', '実行中'],
+  '待审批': ['Pending approval', '承認待ち'],
+  '已完成': ['Completed', '完了'],
+  '执行失败': ['Failed', '実行失敗'],
+  '已取消': ['Canceled', 'キャンセル済'],
+  '已中止': ['Stopped', '停止済'],
 };
 
 type PatternRule = [RegExp, (m: RegExpExecArray, lang: UiLang) => string];

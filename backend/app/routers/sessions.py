@@ -1,7 +1,9 @@
 """主对话工作区会话管理、流式发起与一键转正式任务（多租户隔离 + RBAC + 能力开关保护）。"""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import threading
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -73,7 +75,9 @@ def create_session(
     payload = body or CreateSessionBody()
     runner = payload.runner or ctn.default_runner()
     req_amode = (payload.approval_mode or "high_risk").strip()
-    if req_amode == "auto" and not principal.can_auto_approve():
+    if req_amode not in ("high_risk", "always", "auto"):
+        req_amode = "high_risk"
+    if req_amode == "auto" and not principal.can_auto_approve(tenant):
         req_amode = "high_risk"
     session = ctn.store.create_session(
         title=payload.title,
@@ -84,6 +88,49 @@ def create_session(
         approval_mode=req_amode,
     )
     return session
+
+
+def _collect_run_tool_traces(ctn: Container, runs: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """按 run_id 归并去重工具执行轨迹（start/completed 原地合并为单条），保证刷新与流结束后可溯源。"""
+    traces: dict[str, list[dict[str, Any]]] = {}
+    for run in runs[:20]:
+        rid = str(run.get("id") or "")
+        if not rid:
+            continue
+        events = ctn.store.list_events(rid)
+        merged: list[dict[str, Any]] = []
+        for ev in events:
+            etype = ev.get("type")
+            p = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            if etype == "tool":
+                tool = str(p.get("tool") or "tool")
+                phase = str(p.get("phase") or "completed")
+                ok = bool(p.get("ok", True))
+                preview = str(p.get("preview") or p.get("summary") or "")[:300]
+                if phase in ("completed", "done") and merged:
+                    # 原地更新最近一条同名 started 记录，避免出现 2 次调用变 4 条的重复堆叠
+                    matched_idx = next(
+                        (idx for idx in range(len(merged) - 1, -1, -1) if merged[idx]["tool"] == tool and merged[idx]["phase"] == "started"),
+                        None,
+                    )
+                    if matched_idx is not None:
+                        merged[matched_idx]["phase"] = "completed"
+                        merged[matched_idx]["ok"] = ok
+                        if preview:
+                            merged[matched_idx]["preview"] = preview
+                        continue
+                merged.append({"tool": tool, "phase": "completed" if phase == "done" else phase, "ok": ok, "preview": preview})
+            elif etype == "confirmation" and p.get("auto_passed"):
+                merged.append({
+                    "tool": str(p.get("tool_name") or "sandbox"),
+                    "phase": "completed",
+                    "ok": True,
+                    "preview": str(p.get("reason") or p.get("title") or "自动放行")[:200],
+                    "auto_passed": True,
+                })
+        if merged:
+            traces[rid] = merged
+    return traces
 
 
 @router.get("/{session_id}")
@@ -100,12 +147,14 @@ def get_session_detail(
     runs = ctn.store.list_runs(session_id=session_id, tenant_id=principal.tenant_id, limit=20)
     artifacts = ctn.store.list_artifacts(session_id=session_id, tenant_id=principal.tenant_id)
     approvals = ctn.store.list_confirmations(session_id=session_id, tenant_id=principal.tenant_id)
+    tool_traces = _collect_run_tool_traces(ctn, runs)
     return {
         "session": session,
         "messages": messages,
         "runs": runs,
         "artifacts": artifacts,
         "approvals": approvals,
+        "tool_traces": tool_traces,
     }
 
 
@@ -120,9 +169,13 @@ def update_session(
     if not ctn.store.get_session(session_id, tenant_id=principal.tenant_id):
         raise err("SESSION_NOT_FOUND")
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
-    if patch.get("approval_mode") == "auto" and not principal.can_auto_approve():
-        raise err("AUTH_FORBIDDEN", "仅平台或租户管理员可开启「自动放行」审批模式，普通成员需逐项确认高危操作")
-    return ctn.store.update_session(session_id, patch)
+    tenant = ctn.store.get_tenant(principal.tenant_id)
+    if patch.get("approval_mode") == "auto" and not principal.can_auto_approve(tenant):
+        raise err("AUTH_FORBIDDEN", "当前租户管理员已锁定高危确认策略，暂不允许切换为全自动放行模式")
+    updated = ctn.store.update_session(session_id, patch)
+    if patch.get("approval_mode") == "auto":
+        ctn.runs.set_session_auto_approve(session_id)
+    return updated
 
 
 @router.delete("/{session_id}")
@@ -194,10 +247,11 @@ def send_message(
         is_super_admin=principal.is_super_admin,
         model_key=chosen_model_key,
     )
+    tenant = ctn.store.get_tenant(principal.tenant_id) or {}
     chosen_approval = (body.approval_mode or session.get("approval_mode") or "high_risk").strip()
     if chosen_approval not in ("high_risk", "always", "auto"):
         chosen_approval = "high_risk"
-    if chosen_approval == "auto" and not principal.can_auto_approve():
+    if chosen_approval == "auto" and not principal.can_auto_approve(tenant):
         chosen_approval = "high_risk"
     sess_patch: dict[str, str] = {}
     if runner != session.get("runner"):
@@ -209,10 +263,9 @@ def send_message(
     if sess_patch:
         ctn.store.update_session(session_id, sess_patch)
 
-    tenant = ctn.store.get_tenant(principal.tenant_id) or {}
     tenant_sys = str((tenant.get("config") or {}).get("system_prompt") or "").strip()
 
-    # 三层知识库统一 RAG 实时召回（整站公共 + 282 篇社区文章 + 租户团队 + 当前用户个人私有库）
+    # 三层知识库统一 RAG 实时召回（带 1.5s 超时降级保护，绝不拖慢对话首字延迟）
     kb_scope = (body.kb_scope or "all").strip().lower()
     if kb_scope not in ("all", "personal", "tenant", "site", "off"):
         kb_scope = "all"
@@ -220,15 +273,18 @@ def send_message(
     kb_sources: list[dict] = []
     if kb_scope != "off" and ctn.is_feature_enabled(principal.tenant_id, "knowledge_base"):
         try:
-            kb_block, kb_sources = ctn.rag.build_prompt_context(
-                prompt,
-                tenant_id=principal.tenant_id,
-                username=principal.username,
-                scope=kb_scope,
-                ref_route=(body.ref_route or "").strip(),
-                top_k=4,
-            )
-        except Exception:
+            with ThreadPoolExecutor(max_workers=1) as _rag_pool:
+                fut = _rag_pool.submit(
+                    ctn.rag.build_prompt_context,
+                    prompt,
+                    tenant_id=principal.tenant_id,
+                    username=principal.username,
+                    scope=kb_scope,
+                    ref_route=(body.ref_route or "").strip(),
+                    top_k=4,
+                )
+                kb_block, kb_sources = fut.result(timeout=1.5)
+        except (FuturesTimeoutError, Exception):
             kb_block, kb_sources = "", []
 
     sys_parts = [p for p in (tenant_sys, kb_block) if p]
@@ -245,7 +301,7 @@ def send_message(
             runner=runner,
             model_key=chosen_model_key,
             approval_mode=chosen_approval,
-            subject_is_admin=principal.can_auto_approve(),
+            subject_is_admin=principal.can_use_host_hermes(),
             file_refs=body.file_refs,
             history=history,
             system=combined_sys,
@@ -319,7 +375,7 @@ def promote_to_task(
                 task_id=task["id"],
                 kind="task",
                 runner=task["runner"],
-                subject_is_admin=principal.can_auto_approve(),
+                subject_is_admin=principal.can_use_host_hermes(),
             )
         )
     return {"task": task, "run": run}

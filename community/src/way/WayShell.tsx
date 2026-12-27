@@ -21,9 +21,25 @@ import { useUiLang, useUiTheme } from "./i18n";
 import { CommunityLangSwitcher } from "./LangSwitcher";
 import type { AuthState } from "./workbenchBridge";
 
+const SHORT_MTAB_LABEL: Record<string, string> = {
+  阿吉社区: "社区",
+  "AI 学习": "学习",
+  "AI 能力": "能力",
+  "AI 硬件": "硬件",
+  阿吉创作: "创作",
+};
+
+const COMPACT_DESKTOP_NAV: Record<string, Record<"zh" | "ja" | "en", string>> = {
+  阿吉社区: { zh: "阿吉社区", ja: "コミュニティ", en: "Community" },
+  "AI 学习": { zh: "AI 学习", ja: "AI 学習", en: "Learning" },
+  "AI 能力": { zh: "AI 能力", ja: "AI 能力", en: "Tools" },
+  "AI 硬件": { zh: "AI 硬件", ja: "AI ハード", en: "Hardware" },
+  阿吉创作: { zh: "阿吉创作", ja: "Argi 創作", en: "Creation" },
+};
+
 const MTAB: { label: string; route: string; module?: V2Module; icon: React.ReactNode }[] =
   NAV_ITEMS.map((n) => ({
-    label: n.label.replace("AI ", ""),
+    label: SHORT_MTAB_LABEL[n.label] || n.label.replace("AI ", ""),
     route: n.route,
     module: n.module,
     icon: React.cloneElement(n.icon as React.ReactElement, { size: 19 }),
@@ -50,7 +66,7 @@ export function WayShell({
   onLogout: () => void;
   onOpenAssistant: () => void;
 }) {
-  const { t } = useUiLang();
+  const { lang, t } = useUiLang();
   const { theme, toggle: toggleTheme } = useUiTheme();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -105,7 +121,7 @@ export function WayShell({
                   onNavigate(n.route);
                 }}
               >
-                {t(n.label)}
+                {COMPACT_DESKTOP_NAV[n.label]?.[lang] ?? t(n.label)}
               </a>
             ))}
           </nav>
@@ -212,10 +228,15 @@ export function WayShell({
                     </a>
                     <div
                       className="argi-ud-item"
-                      style={{ justifyContent: "space-between", cursor: "default" }}
+                      style={{
+                        flexDirection: "column",
+                        alignItems: "stretch",
+                        gap: 6,
+                        cursor: "default",
+                      }}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
                         <Languages size={14} />
                         <span>{t("语言")}</span>
                       </span>
@@ -231,7 +252,7 @@ export function WayShell({
                       }}
                     >
                       <LogOut size={14} />
-                      <span>退出登录</span>
+                      <span>{t("退出登录")}</span>
                     </button>
                   </div>
                 ) : null}
@@ -327,7 +348,7 @@ export function WayShell({
           }}
         >
           <UserRound size={19} />
-          <span>我的</span>
+          <span>{t("我的")}</span>
         </a>
       </nav>
 

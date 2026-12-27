@@ -19,7 +19,7 @@ type Block =
   | { type: "heading"; level: number; text: string }
   | { type: "quote"; lines: string[] }
   | { type: "ul"; items: ListItemNode[] }
-  | { type: "ol"; items: ListItemNode[] }
+  | { type: "ol"; start: number; items: ListItemNode[] }
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "hr" }
   | { type: "paragraph"; text: string };
@@ -56,7 +56,10 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
 function sanitizeStreamingInline(text: string): string {
   let out = text;
   const boldCount = (out.match(/\*\*/g) || []).length;
-  if (boldCount % 2 === 1 && out.endsWith("**")) out = out.slice(0, -2);
+  if (boldCount % 2 === 1) {
+    const idx = out.lastIndexOf("**");
+    if (idx >= 0) out = out.slice(0, idx) + out.slice(idx + 2);
+  }
   const tickCount = (out.match(/`/g) || []).length;
   if (tickCount % 2 === 1 && out.endsWith("`")) out = out.slice(0, -1);
   return out;
@@ -226,12 +229,14 @@ function parseBlocks(raw: string): Block[] {
     }
 
     if (/^\s*\d+[.)]\s+/.test(line)) {
+      const firstNum = line.match(/^\s*(\d+)[.)]\s+/);
+      const start = firstNum ? Math.max(1, parseInt(firstNum[1], 10)) : 1;
       const items: ListItemNode[] = [];
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
         items.push(parseListItem(lines[i], "ol"));
         i += 1;
       }
-      blocks.push({ type: "ol", items });
+      blocks.push({ type: "ol", start, items });
       continue;
     }
 
@@ -326,7 +331,7 @@ export const CommunityMarkdown: React.FC<CommunityMarkdownProps> = React.memo(
           }
           if (b.type === "ol") {
             return (
-              <ol key={idx}>
+              <ol key={idx} start={b.start}>
                 {b.items.map((it, i) => (
                   <li key={i} style={{ marginLeft: it.indent * 14 }}>
                     {renderInline(it.text, inlineOpts)}

@@ -129,7 +129,8 @@ def _issue_auth_response(ctn: Container, user: dict[str, Any], *, remember: bool
         "permissions": sorted(principal.permissions) if principal else ["*"],
         "is_super_admin": principal.is_super_admin if principal else False,
         "can_access_admin": principal.can_access_admin() if principal else False,
-        "can_auto_approve": principal.can_auto_approve() if principal else False,
+        "can_auto_approve": principal.can_auto_approve(tenant) if principal else False,
+        "can_use_host_hermes": principal.can_use_host_hermes() if principal else False,
         "display_name": prof["display_name"],
         "avatar_color": prof["avatar_color"],
         "avatar_url": prof.get("avatar_url") or "",
@@ -161,6 +162,7 @@ def public_auth_config(ctn: Container = Depends(get_container)):
         "require_invite_code": bool(cfg.get("require_invite_code")),
         "allow_phone_login": allow_phone,
         "phone_sms_login": allow_phone,
+        "demo_login_enabled": bool(cfg.get("demo_login_enabled", False)),
         "sms_provider": str(cfg.get("sms_provider") or "debug"),
         "sms_debug_mode": (cfg.get("sms_provider") == "debug"),
     }
@@ -205,7 +207,8 @@ def login(body: LoginBody, request: Request, ctn: Container = Depends(get_contai
         "permissions": sorted(principal.permissions) if principal else ["*"],
         "is_super_admin": principal.is_super_admin if principal else True,
         "can_access_admin": principal.can_access_admin() if principal else True,
-        "can_auto_approve": principal.can_auto_approve() if principal else True,
+        "can_auto_approve": principal.can_auto_approve(tenant) if principal else True,
+        "can_use_host_hermes": principal.can_use_host_hermes() if principal else True,
         "display_name": prof["display_name"],
         "avatar_color": prof["avatar_color"],
         "avatar_url": prof.get("avatar_url") or "",
@@ -414,6 +417,7 @@ def logout(request: Request, ctn: Container = Depends(get_container)):
 def me(request: Request, ctn: Container = Depends(get_container)):
     if is_auth_disabled(ctn.config.get("auth.enabled", True)):
         principal = ctn.auth.bootstrap_principal()
+        tenant = ctn.store.get_tenant(principal.tenant_id)
         prof = ctn.user_profile(principal.username)
         return {
             "authenticated": True,
@@ -426,7 +430,8 @@ def me(request: Request, ctn: Container = Depends(get_container)):
             "permissions": sorted(principal.permissions),
             "is_super_admin": principal.is_super_admin,
             "can_access_admin": principal.can_access_admin(),
-            "can_auto_approve": principal.can_auto_approve(),
+            "can_auto_approve": principal.can_auto_approve(tenant),
+            "can_use_host_hermes": principal.can_use_host_hermes(),
             "display_name": prof["display_name"],
             "avatar_color": prof["avatar_color"],
             "avatar_url": prof.get("avatar_url") or "",
@@ -448,6 +453,7 @@ def me(request: Request, ctn: Container = Depends(get_container)):
     if not principal:
         raise err(err_code or "AUTH_REQUIRED")
     prof = ctn.user_profile(principal.username)
+    tenant = ctn.store.get_tenant(principal.tenant_id)
     return {
         "authenticated": True,
         "user_id": principal.user_id,
@@ -459,7 +465,8 @@ def me(request: Request, ctn: Container = Depends(get_container)):
         "permissions": sorted(principal.permissions),
         "is_super_admin": principal.is_super_admin,
         "can_access_admin": principal.can_access_admin(),
-        "can_auto_approve": principal.can_auto_approve(),
+        "can_auto_approve": principal.can_auto_approve(tenant),
+        "can_use_host_hermes": principal.can_use_host_hermes(),
         "display_name": prof["display_name"],
         "avatar_color": prof["avatar_color"],
         "avatar_url": prof.get("avatar_url") or "",

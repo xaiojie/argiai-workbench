@@ -82,9 +82,14 @@ export function AuthModal({
   const submitPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    const acc = account.trim();
+    if (!acc || !password) {
+      setError("请输入账号和密码");
+      return;
+    }
     setLoading(true);
     try {
-      const state = await loginBackend(account.trim() || "owner", password, remember);
+      const state = await loginBackend(acc, password, remember);
       setPassword("");
       onSuccess(state);
     } catch (err: any) {
@@ -157,7 +162,18 @@ export function AuthModal({
         </button>
 
         <div className="argi-modal-brand">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              width: "100%",
+              paddingRight: 40,
+              boxSizing: "border-box",
+              flexWrap: "wrap",
+            }}
+          >
             <BrandMark />
             <CommunityLangSwitcher variant="inline" />
           </div>
@@ -245,7 +261,7 @@ export function AuthModal({
         ) : null}
 
         {mode === "password" ? (
-          <form onSubmit={submitPassword} className="argi-modal-form" autoComplete="on">
+          <form onSubmit={submitPassword} className="argi-modal-form" autoComplete="on" noValidate>
             <label className="argi-field">
               <span>账号</span>
               <div className="argi-input-wrap">
@@ -256,9 +272,8 @@ export function AuthModal({
                   type="text"
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
-                  placeholder="owner"
+                  placeholder="请输入账号"
                   autoComplete="username"
-                  required
                 />
               </div>
             </label>
@@ -276,7 +291,6 @@ export function AuthModal({
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="请输入访问密码"
                   autoComplete="current-password"
-                  required
                 />
               </div>
             </label>
@@ -440,7 +454,7 @@ export function AuthModal({
 
         <div className="argi-modal-foot">
           <ShieldCheck size={14} />
-          <span>标准 HS256 JWT 鉴权，阿吉社区与工作台同源共享登录态</span>
+          <span>与 AI 工作台和 Argi IM 共享同一账号登录态</span>
         </div>
       </div>
     </div>

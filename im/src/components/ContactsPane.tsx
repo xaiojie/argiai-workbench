@@ -53,6 +53,11 @@ export const ContactsPane: React.FC<{
 
   useEffect(() => {
     load();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGroupModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const handleOpenDm = async (targetType: 'user' | 'bot', targetId: string) => {
@@ -151,7 +156,7 @@ export const ContactsPane: React.FC<{
             <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <div className="text-xs font-bold text-ink flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-brand" /> {tenantName} · 同企同事（R-01 免验证直达私聊）
+                  <Building2 className="w-4 h-4 text-brand" /> {tenantName} · 同企同事（免验证直达私聊）
                 </div>
                 <span className="text-[11px] text-muted font-mono">我的 Argi ID：{me.argi_id}</span>
               </div>
@@ -218,7 +223,7 @@ export const ContactsPane: React.FC<{
           <div className="space-y-4">
             <div className="p-3.5 rounded-2xl bg-panel border border-line text-xs text-muted flex items-center justify-between">
               <span>
-                遵循 <b className="text-ink">R-02 / R-07 双确认边界</b>：跨企加好友及数字员工互联必须由本人或数字员工归属主人明确确认。
+                <b className="text-ink">安全双确认边界</b>：跨企加好友及数字员工互联必须由本人或数字员工归属主人明确确认。
               </span>
               <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${allowCross ? 'bg-emerald-500/15 text-emerald-600' : 'bg-surface border border-line text-muted'}`}>
                 跨企社交：{allowCross ? '已开放' : '默认关闭'}
@@ -252,7 +257,7 @@ export const ContactsPane: React.FC<{
                                     : 'bg-surface text-muted'
                               }`}
                             >
-                              {f.status === 'accepted' ? '已建立好友/互联' : f.status === 'pending' ? '待双确认' : f.status}
+                              {f.status === 'accepted' ? '已建立好友/互联' : f.status === 'pending' ? '待双确认' : f.status === 'rejected' ? '已拒绝' : f.status === 'blocked' ? '已拉黑' : '已撤销'}
                             </span>
                           </div>
                           <div className="text-[11px] text-muted mt-0.5">

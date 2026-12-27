@@ -171,6 +171,16 @@ PHRASE_I18N: dict[str, tuple[str, str]] = {
         "Simulated payment (test sandbox) is turned off; enable it in Admin or choose another payment method",
         "シミュレーション決済（テストサンドボックス）はオフになっています。管理画面で有効化するか別の決済方法を選択してください",
     ),
+    "请输入有效的兑换码": ("Please enter a valid redemption code", "有効な引換コードを入力してください"),
+    "兑换码不存在，请核对后重试": ("Redemption code does not exist; please check and retry", "引換コードが存在しません。ご確認のうえ再試行してください"),
+    "该兑换码已停用或已核销完毕": ("This redemption code has been disabled or fully redeemed", "この引換コードは無効化されているか使用済みです"),
+    "该兑换码已过期": ("This redemption code has expired", "この引換コードは有効期限が切れています"),
+    "该兑换码已达到使用次数上限": ("This redemption code has reached its maximum redemptions", "この引換コードは使用回数上限に達しています"),
+    "您已核销过该兑换码，不能重复兑换": ("You have already redeemed this code", "この引換コードは既に利用済みです"),
+    "当前租户管理员已锁定高危确认策略，暂不允许切换为全自动放行模式": (
+        "Your tenant administrator has locked approval protection; auto-approve is disabled",
+        "テナント管理者により承認保護がロックされているため、全自動承認には切り替えられません",
+    ),
 }
 
 

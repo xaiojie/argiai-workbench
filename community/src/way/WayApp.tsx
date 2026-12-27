@@ -136,22 +136,27 @@ export default function WayApp() {
   const [opsOpen, setOpsOpen] = React.useState(() => isOpsUnlocked());
   const [cms, setCms] = React.useState<CmsSnapshot>(EMPTY_CMS_SNAPSHOT);
 
-  const refreshCms = React.useCallback(async () => {
+  const lastCmsFetchRef = React.useRef<number>(0);
+
+  const refreshCms = React.useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && lastCmsFetchRef.current && now - lastCmsFetchRef.current < 30_000) return;
+    lastCmsFetchRef.current = now;
     const snap = await fetchCmsCatalogSnapshot();
     setCms(buildCmsSnapshot(snap.items, snap.hidden_routes));
   }, []);
 
   React.useEffect(() => {
-    refreshCms();
+    refreshCms(true);
     const onFocus = () => {
       if (document.visibilityState === "visible") {
-        refreshCms();
+        refreshCms(false);
       }
     };
-    window.addEventListener("focus", refreshCms);
+    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
-      window.removeEventListener("focus", refreshCms);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
   }, [refreshCms]);
@@ -173,6 +178,14 @@ export default function WayApp() {
 
   React.useEffect(() => {
     refreshAuth();
+    // 跨标签页登录态同步（P3-05）
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "argiai_auth_token" || e.key === "argiai_token" || e.key === null) {
+        refreshAuth();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [refreshAuth]);
 
   React.useEffect(() => {
@@ -241,6 +254,37 @@ export default function WayApp() {
     [cms],
   );
 
+  // 动态按当前路由更新浏览器标签标题（P3-02）
+  React.useEffect(() => {
+    const cmsMatch = path.match(/^\/article\/([^/]+)$/);
+    if (cmsMatch) {
+      const hit = cms.byId.get(decodeURIComponent(cmsMatch[1]));
+      document.title = hit?.title ? `${hit.title} · Argi 阿吉社区` : "文章阅读 · Argi 阿吉社区";
+      return;
+    }
+    if (path === "/" || path === "") {
+      document.title = "Argi · 阿吉社区";
+      return;
+    }
+    if (path === "/search") {
+      document.title = "站内搜索 · Argi 阿吉社区";
+      return;
+    }
+    if (path.startsWith("/profile")) {
+      document.title = "个人中心 · Argi 阿吉社区";
+      return;
+    }
+    if (config?.item?.title) {
+      document.title = `${config.item.title} · Argi 阿吉社区`;
+      return;
+    }
+    if (config?.eyebrow || config?.title) {
+      document.title = `${config.eyebrow || config.title} · Argi 阿吉社区`;
+      return;
+    }
+    document.title = "Argi · 阿吉社区";
+  }, [path, config, cms]);
+
   const shell = (children: React.ReactNode, m?: V2Module) => {
     const content = <div key={path} className="way-page-in">{children}</div>;
     const overlays = (
@@ -301,6 +345,7 @@ export default function WayApp() {
         onOpenLogin={openLogin}
         onLogout={handleLogout}
         onProfileUpdated={refreshAuth}
+        cms={cms}
       />,
       "profile",
     );

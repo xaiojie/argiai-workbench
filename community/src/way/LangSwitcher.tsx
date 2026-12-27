@@ -97,7 +97,9 @@ export function CommunityI18nBridge() {
   React.useEffect(() => {
     const opt = LANG_OPTIONS.find((o) => o.id === lang) || LANG_OPTIONS[0];
     document.documentElement.lang = opt.htmlLang;
-    document.title = PORTAL_TITLES[lang];
+    if (!document.title || document.title === PORTAL_TITLES.zh || document.title === PORTAL_TITLES.en || document.title === PORTAL_TITLES.ja) {
+      document.title = PORTAL_TITLES[lang];
+    }
 
     const rootEl = document.getElementById("root") || document.body;
     let applying = false;
@@ -175,11 +177,13 @@ export function CommunityLangSwitcher({
         style={{
           display: "inline-flex",
           alignItems: "center",
-          gap: 4,
+          gap: 3,
           padding: 3,
           borderRadius: 10,
           border: "1px solid var(--w-line, rgba(148,163,184,0.28))",
           background: "var(--w-bg-soft, rgba(148,163,184,0.08))",
+          flexShrink: 0,
+          whiteSpace: "nowrap",
         }}
       >
         {LANG_OPTIONS.map((opt) => {
@@ -192,10 +196,12 @@ export function CommunityLangSwitcher({
               style={{
                 border: "none",
                 borderRadius: 7,
-                padding: "4px 9px",
-                fontSize: 12,
+                padding: "4px 8px",
+                fontSize: 11.5,
                 fontWeight: active ? 600 : 500,
                 cursor: "pointer",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 background: active ? "var(--w-brand, #7c3aed)" : "transparent",
                 color: active ? "#fff" : "var(--w-txt-2, #64748b)",
                 transition: "all .15s",
@@ -240,11 +246,11 @@ export function CommunityLangSwitcher({
             position: "absolute",
             top: "calc(100% + 6px)",
             right: 0,
-            minWidth: 132,
+            minWidth: 148,
             padding: 5,
             borderRadius: 12,
             border: "1px solid var(--w-line, rgba(148,163,184,0.28))",
-            background: "var(--w-card, #ffffff)",
+            background: "var(--w-surface, var(--w-card, #ffffff))",
             boxShadow: "0 12px 32px rgba(15,23,42,0.16)",
             zIndex: 90,
             display: "flex",
@@ -276,6 +282,7 @@ export function CommunityLangSwitcher({
                   fontWeight: active ? 600 : 500,
                   cursor: "pointer",
                   textAlign: "left",
+                  whiteSpace: "nowrap",
                   background: active ? "rgba(124,58,237,0.12)" : "transparent",
                   color: active ? "var(--w-brand, #7c3aed)" : "var(--w-txt, #0f172a)",
                 }}

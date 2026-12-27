@@ -100,6 +100,10 @@ const post = <T,>(url: string, body: object) => request<T>(url, { method: 'POST'
 
 export const packs = {
   catalog: () => request<Catalog>('/api/packs'),
+  selfTrial: (pack_id: string, version: string, days = 14) =>
+    post<{ entitlement: Catalog['entitlements'][number] }>('/api/packs/self-trial', { pack_id, version, days }),
+  requestAccess: (pack_id: string, note = '') =>
+    post<{ ok: boolean; notified: number }>('/api/packs/request-access', { pack_id, note }),
   createSpace: (name: string, member_ids: string[]) =>
     post<{ workspace: Catalog['workspaces'][number] }>('/api/packs/workspaces', { name, member_ids }),
   install: (body: Installation) => post<{ instance: Instance }>(instances, body),

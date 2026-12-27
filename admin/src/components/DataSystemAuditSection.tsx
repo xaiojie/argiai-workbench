@@ -439,15 +439,20 @@ export const SystemSection: React.FC<{
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({ me, onToast }) => {
   const [data, setData] = useState<any>(null);
+  const [tableCounts, setTableCounts] = useState<Record<string, number>>({});
   const [maxParallel, setMaxParallel] = useState(4);
   const [loading, setLoading] = useState(true);
 
   const load = async () => {
     setLoading(true);
     try {
-      const res = await adminApi.systemSettings();
+      const [res, ov] = await Promise.all([
+        adminApi.systemSettings(),
+        me.is_super_admin ? adminApi.overview().catch(() => null) : Promise.resolve(null),
+      ]);
       setData(res);
       setMaxParallel(res.max_parallel || 4);
+      if (ov?.table_counts) setTableCounts(ov.table_counts);
     } catch (err: any) {
       onToast(err?.message || '加载系统配置失败', false);
     } finally {
@@ -492,7 +497,9 @@ export const SystemSection: React.FC<{
             </div>
             <div className="p-3 rounded-xl bg-panel border border-line">
               <div className="text-[11px] text-muted">Schema 版本 / 当前活跃 Run</div>
-              <div className="font-bold text-ink mt-0.5 font-mono">v{db.schema_version || '2'} · {data?.active_runs ?? 0} 运行中</div>
+              <div className="font-bold text-ink mt-0.5 font-mono">
+                {db.schema_version ? `v${db.schema_version}` : '—'} · {data?.active_runs ?? 0} 运行中
+              </div>
             </div>
           </div>
         </Card>
@@ -576,6 +583,22 @@ export const SystemSection: React.FC<{
         )}
       </Card>
 
+      {me.is_super_admin && Object.keys(tableCounts).length > 0 && (
+        <Card
+          title={`数据库全表实时行数监控（共 ${Object.keys(tableCounts).length} 张表）`}
+          subtitle={`${db.engine || 'MySQL'} · 库名 ${db.database || 'argiai'} · 主机 ${db.host || ''}`}
+        >
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-2.5 max-h-96 overflow-y-auto pr-1">
+            {Object.entries(tableCounts).map(([tbl, cnt]) => (
+              <div key={tbl} className="p-2.5 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] font-mono text-muted truncate" title={tbl}>{tbl}</div>
+                <div className="text-base font-bold text-ink mt-0.5 font-mono">{cnt}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       {me.is_super_admin && (data?.settings?.length || 0) > 0 && (
         <Card title="系统配置表键值总览（敏感密钥已自动脱敏）">
           <div className="overflow-x-auto max-h-96 overflow-y-auto">
@@ -612,21 +635,26 @@ export const AuditLogsSection: React.FC<{
   scopeTenant: string;
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({ scopeTenant, onToast }) => {
+  const PAGE_SIZE = 30;
   const [items, setItems] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [targetType, setTargetType] = useState('');
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const load = async () => {
+  const load = async (targetPage = page) => {
     setLoading(true);
     try {
       const res = await adminApi.listAuditLogs({
         tenant_id: scopeTenant === '*' ? undefined : scopeTenant,
         target_type: targetType || undefined,
         q,
-        limit: 200,
+        limit: PAGE_SIZE,
+        offset: (targetPage - 1) * PAGE_SIZE,
       });
-      setItems(res.items);
+      setItems(res.items || []);
+      setTotal(Number(res.total ?? (res.items || []).length));
     } catch (err: any) {
       onToast(err?.message || '加载审计日志失败', false);
     } finally {
@@ -635,8 +663,11 @@ export const AuditLogsSection: React.FC<{
   };
 
   useEffect(() => {
-    load();
+    setPage(1);
+    void load(1);
   }, [scopeTenant, targetType]);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(items, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -646,21 +677,21 @@ export const AuditLogsSection: React.FC<{
     a.download = `argiai-audit-logs-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    onToast(`已导出 ${items.length} 条操作审计日志`);
+    onToast(`已导出当前页 ${items.length} 条操作审计日志`);
   };
 
   return (
     <div className="space-y-5">
       <SectionHeader
         title="全量后台操作审计日志"
-        subtitle="完整追踪登录、多租户变更、用户权限授权、能力开关切换、安全策略调整、模型/技能变更与数据清理记录"
+        subtitle={`完整追踪登录、多租户变更、用户权限授权、能力开关切换、安全策略调整与数据治理记录（共 ${total} 条）`}
         actions={
           <>
             <button type="button" onClick={exportJson} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer">
               <Download className="w-3.5 h-3.5" />
               导出 JSON
             </button>
-            <button type="button" onClick={load} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer">
+            <button type="button" onClick={() => load(page)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer">
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               刷新
             </button>
@@ -675,7 +706,12 @@ export const AuditLogsSection: React.FC<{
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && load()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setPage(1);
+                  void load(1);
+                }
+              }}
               placeholder="搜索摘要、操作人、动作码或目标 ID..."
               className="w-full pl-9 pr-3 py-1.5 text-xs bg-panel border border-line rounded-xl text-ink"
             />
@@ -697,45 +733,91 @@ export const AuditLogsSection: React.FC<{
             <option value="file">文件 (file)</option>
             <option value="system">系统配置 (system)</option>
           </select>
-          <button type="button" onClick={load} className="px-3 py-1.5 rounded-xl text-xs bg-subtle text-ink cursor-pointer">查询</button>
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              void load(1);
+            }}
+            className="px-3 py-1.5 rounded-xl text-xs bg-subtle text-ink cursor-pointer"
+          >
+            查询
+          </button>
         </div>
 
-        {items.length === 0 ? (
+        {loading && items.length === 0 ? (
+          <div className="py-10 text-center text-xs text-muted">正在加载操作审计日志…</div>
+        ) : items.length === 0 ? (
           <EmptyState text="暂无审计日志记录" />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-[11px] text-muted border-b border-line">
-                  <th className="pb-2.5 font-medium">时间</th>
-                  <th className="pb-2.5 font-medium">操作人 / IP</th>
-                  <th className="pb-2.5 font-medium">动作 / 租户</th>
-                  <th className="pb-2.5 font-medium">操作摘要与目标</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {items.map((a) => (
-                  <tr key={a.id} className="hover:bg-panel/60">
-                    <td className="py-2.5 text-muted whitespace-nowrap font-mono text-[11px]">{formatTime(a.created_at)}</td>
-                    <td className="py-2.5 whitespace-nowrap">
-                      <div className="font-semibold text-ink">@{a.actor_username}</div>
-                      <div className="text-[10px] text-muted font-mono">{a.actor_role} · {a.ip || 'local'}</div>
-                    </td>
-                    <td className="py-2.5 whitespace-nowrap">
-                      <Badge tone="brand">{a.action}</Badge>
-                      <div className="text-[10px] text-muted font-mono mt-0.5">{a.tenant_id}</div>
-                    </td>
-                    <td className="py-2.5">
-                      <div className="text-ink">{a.summary}</div>
-                      <div className="text-[10px] text-muted font-mono mt-0.5">
-                        {a.target_type}{a.target_id ? `:${a.target_id}` : ''}
-                      </div>
-                    </td>
+          <>
+            <div className="overflow-x-auto -mx-1">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-[11px] text-muted border-b border-line bg-panel/60">
+                    <th className="px-4 py-2.5 font-medium whitespace-nowrap">时间</th>
+                    <th className="px-4 py-2.5 font-medium whitespace-nowrap">操作人 / IP</th>
+                    <th className="px-4 py-2.5 font-medium whitespace-nowrap">动作 / 租户</th>
+                    <th className="px-4 py-2.5 font-medium">操作摘要与目标</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {items.map((a) => (
+                    <tr key={a.id} className="hover:bg-panel/60">
+                      <td className="px-4 py-3 text-muted whitespace-nowrap font-mono text-[11px]">{formatTime(a.created_at)}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="font-semibold text-ink">@{a.actor_username}</div>
+                        <div className="text-[10px] text-muted font-mono">{a.actor_role} · {a.ip || 'local'}</div>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <Badge tone="brand">{a.action}</Badge>
+                        <div className="text-[10px] text-muted font-mono mt-0.5">{a.tenant_id}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="text-ink leading-relaxed">{a.summary}</div>
+                        <div className="text-[10px] text-muted font-mono mt-0.5">
+                          {a.target_type}{a.target_id ? `:${a.target_id}` : ''}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {totalPages > 1 && (
+              <div className="mt-4 pt-3 border-t border-line flex items-center justify-between gap-2 text-xs text-muted">
+                <span>
+                  第 {page} / {totalPages} 页 · 共 {total} 条
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={page <= 1 || loading}
+                    onClick={() => {
+                      const next = Math.max(1, page - 1);
+                      setPage(next);
+                      void load(next);
+                    }}
+                    className="px-3 py-1 rounded-lg border border-line bg-surface text-ink hover:bg-subtle disabled:opacity-40 cursor-pointer"
+                  >
+                    上一页
+                  </button>
+                  <button
+                    type="button"
+                    disabled={page >= totalPages || loading}
+                    onClick={() => {
+                      const next = Math.min(totalPages, page + 1);
+                      setPage(next);
+                      void load(next);
+                    }}
+                    className="px-3 py-1 rounded-lg border border-line bg-surface text-ink hover:bg-subtle disabled:opacity-40 cursor-pointer"
+                  >
+                    下一页
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </Card>
     </div>

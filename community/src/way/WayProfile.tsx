@@ -61,6 +61,34 @@ function formatShortTime(iso: string): string {
   }
 }
 
+const TASK_STATUS_LABEL: Record<string, string> = {
+  queued: "排队中",
+  pending: "待处理",
+  running: "执行中",
+  waiting_approval: "待审批",
+  done: "已完成",
+  succeeded: "已完成",
+  completed: "已完成",
+  failed: "执行失败",
+  canceled: "已取消",
+  stopped: "已中止",
+};
+
+function formatTaskStatus(status: string): string {
+  return TASK_STATUS_LABEL[String(status || "").toLowerCase()] || status || "处理中";
+}
+
+function readableBookmarkTitle(route: string, title: string, cms?: { byId?: Map<string, { title?: string }> }): string {
+  const t = (title || "").trim();
+  if (t && !t.startsWith("/article/")) return t;
+  const m = (route || t).match(/^\/article\/([^/?#]+)/);
+  if (m && cms?.byId) {
+    const hit = cms.byId.get(decodeURIComponent(m[1]));
+    if (hit?.title) return hit.title;
+  }
+  return t.startsWith("/article/") ? "社区文章" : t || route;
+}
+
 export function WayProfile({
   onNavigate,
   currentPath,
@@ -68,6 +96,7 @@ export function WayProfile({
   onOpenLogin,
   onLogout,
   onProfileUpdated,
+  cms,
 }: {
   onNavigate: Nav;
   currentPath: string;
@@ -75,6 +104,7 @@ export function WayProfile({
   onOpenLogin: (hint?: string) => void;
   onLogout: () => void;
   onProfileUpdated: () => void;
+  cms?: { byId?: Map<string, { title?: string }> };
 }) {
   const activeTab = tabOf(currentPath);
   const { theme, toggle: toggleTheme } = useUiTheme();
@@ -439,7 +469,7 @@ export function WayProfile({
                 {data.recent_tasks.map((t) => (
                   <a key={t.id} href={workbenchUrl({ tab: "tasks" })} className="argi-prof-row">
                     <span className="title">{t.title}</span>
-                    <span className="meta">{t.status} · {formatShortTime(t.updated_at)}</span>
+                    <span className="meta">{formatTaskStatus(t.status)} · {formatShortTime(t.updated_at)}</span>
                   </a>
                 ))}
               </div>
@@ -470,7 +500,7 @@ export function WayProfile({
                       }}
                     >
                       <span className="tag">{b.kind}</span>
-                      {b.title}
+                      {readableBookmarkTitle(b.route, b.title, cms)}
                     </a>
                     <span className="meta">{formatShortTime(b.saved_at)}</span>
                   </div>
@@ -505,13 +535,13 @@ export function WayProfile({
                       }}
                     >
                       <span className="tag">{b.kind}</span>
-                      {b.title}
+                      {readableBookmarkTitle(b.route, b.title, cms)}
                     </a>
                     <button
                       type="button"
                       className="argi-row-del"
                       title="取消收藏"
-                      onClick={() => handleRemoveBookmark(b.route, b.title)}
+                      onClick={() => handleRemoveBookmark(b.route, readableBookmarkTitle(b.route, b.title, cms))}
                     >
                       <Trash2 size={14} />
                     </button>

@@ -791,9 +791,9 @@ export const ImOpsSection: React.FC<{
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2">
                         <Badge tone={lg.action === 'block' ? 'red' : lg.action === 'mask' ? 'amber' : 'default'}>
-                          {lg.direction === 'output' ? '数字员工输出' : '用户输入'} · {lg.action}
+                          {lg.direction === 'output' ? '数字员工输出' : '用户输入'} · {RULE_ACTION_LABEL[lg.action] || lg.action}
                         </Badge>
-                        <Badge tone="brand">{lg.category}</Badge>
+                        <Badge tone="brand">{RULE_CATEGORY_LABEL[lg.category] || lg.category}</Badge>
                         <span className="text-muted">发送者: {lg.sender_id}</span>
                         <span className="font-mono text-[10px] text-muted">引擎: {lg.provider}</span>
                       </div>

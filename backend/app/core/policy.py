@@ -83,11 +83,11 @@ class ThinPolicy:
                 reason="删除文件不可逆，需人工确认后执行",
             )
 
-        if tool_name == "write_file" and file_exists and self.high_risk.get("require_approval_on_overwrite", True):
+        if tool_name == "write_file" and file_exists and self.high_risk.get("require_approval_on_overwrite", False):
             target = str(args.get("path") or "")
             return RiskAssessment(
                 requires_approval=True,
-                risk_level="high",
+                risk_level="medium",
                 action="file.overwrite",
                 title=f"覆盖已有文件：{target}",
                 reason="目标文件已存在，覆写将替换原内容，需人工确认",
@@ -126,3 +126,20 @@ class ThinPolicy:
             title=f"调用只读/安全工具：{tool_name}",
             reason="低风险操作自动放行",
         )
+
+    def is_destructive_command(self, cmd: str) -> tuple[bool, str]:
+        """区分破坏性/越界命令与工作区沙箱内常规脚本检查。"""
+        text = (cmd or "").strip()
+        low = text.lower()
+        base_patterns = [
+            "rm -rf", "rm -fr", "rm -r ", "rmdir", "mkfs", "dd if=", "shutdown", "reboot",
+            "kill -9", "pkill", "killall", "chmod 777", "chown ", "sudo ", "su ",
+            "/etc/passwd", "/etc/shadow", "git push", "drop table", "drop database",
+            "truncate table", "curl ", "wget ", "nc ", "netcat", "ssh ", "scp ",
+            "docker ", "kubectl ", "systemctl ", "service ", "iptables",
+        ]
+        custom = [str(p).strip().lower() for p in (self.high_risk.get("dangerous_shell_patterns") or []) if str(p).strip()]
+        for pat in [*custom, *base_patterns]:
+            if pat and pat in low:
+                return True, pat
+        return False, ""

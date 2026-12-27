@@ -539,6 +539,13 @@ def list_channel_messages(
             }
         enriched_msgs.append(em)
     bots = ctn.store.list_im_bots(tenant_id=ch["tenant_id"], enabled_only=True, viewer_user_id=principal.user_id)
+    if (ch.get("kind") or "group") == "group":
+        # 公共群聊的快捷 @ 列表不暴露个人私密数字员工（仅展示企业/公开及显式拉入本群的数字员工）
+        ch_bot_ids = set(ch.get("bot_ids") or [])
+        bots = [
+            b for b in bots
+            if not (b.get("scope") == "personal" and b.get("visibility") == "private" and b["id"] not in ch_bot_ids)
+        ]
 
     # 若为跨租户未加好友单聊，返回招呼剩余次数提示
     greeting_info = _inspect_dm_greeting_state(ctn, principal, ch)
@@ -879,6 +886,7 @@ def send_channel_message(
             )
             bot_replies.append(bmsg)
             history.append(bmsg)
+            ctn.store.mark_channel_read(cid, principal.user_id, bmsg["id"])
             ctn.store.create_notification(
                 tenant_id=ch["tenant_id"],
                 user_id=principal.user_id,
@@ -1111,6 +1119,7 @@ async def send_channel_message_stream(
             )
             history.append(bmsg)
             bot_count += 1
+            await asyncio.to_thread(ctn.store.mark_channel_read, cid, principal.user_id, bmsg["id"])
             await asyncio.to_thread(
                 ctn.store.create_notification,
                 tenant_id=ch["tenant_id"],
@@ -1226,7 +1235,7 @@ def promote_im_message_to_task(
                 task_id=task["id"],
                 kind="task",
                 runner=runner,
-                subject_is_admin=principal.can_auto_approve(),
+                subject_is_admin=principal.can_use_host_hermes(),
             )
         )
         run_id = run_obj["id"]

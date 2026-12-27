@@ -18,7 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
-import { Badge, Card, EmptyState, formatTime, SectionHeader } from './UiKit';
+import { Badge, Card, EmptyState, formatAdminStatus, formatTime, SectionHeader } from './UiKit';
 import { ModelIcon } from './ModelIcon';
 import { InfraIcon } from './EcosystemIcons';
 
@@ -27,7 +27,8 @@ export const OverviewSection: React.FC<{
   scopeTenant: string;
   onJump: (tab: string) => void;
   onToast: (msg: string, ok?: boolean) => void;
-}> = ({ me, scopeTenant, onJump, onToast }) => {
+  onPendingCountChange?: (count: number) => void;
+}> = ({ me, scopeTenant, onJump, onToast, onPendingCountChange }) => {
   const [data, setData] = useState<any>(null);
   const [usage, setUsage] = useState<any>(null);
   const [days, setDays] = useState<number>(14);
@@ -44,6 +45,7 @@ export const OverviewSection: React.FC<{
       ]);
       setData(res);
       setUsage(usg);
+      onPendingCountChange?.(Number(res?.stats?.pending_approvals || 0));
     } catch (err: any) {
       onToast(err?.message || '加载总览失败', false);
     } finally {
@@ -86,7 +88,7 @@ export const OverviewSection: React.FC<{
     <div className="space-y-5">
       <SectionHeader
         title="运营与治理总览"
-        subtitle={`当前数据视角：${scopeTenant === '*' ? '全平台（所有租户）' : `租户 ${scopeTenant}`} · 数据库：${dbInfo.engine || 'DB'} ${dbInfo.version || ''}`}
+        subtitle={`当前数据视角：${scopeTenant === '*' ? '全平台（所有租户）' : `租户 ${scopeTenant}`} · 数据库：${dbInfo.engine ? `${dbInfo.engine} ${dbInfo.version || ''}`.trim() : '检测中…'}`}
         actions={
           <button
             type="button"
@@ -267,10 +269,10 @@ export const OverviewSection: React.FC<{
       >
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
           {[
-            { name: '关系数据库', ok: Boolean(h.db), detail: `${dbInfo.engine || ''} · Schema v${dbInfo.schema_version || '2'}`, icon: Database, infra: 'mysql' as const },
-            { name: 'Hermes 内核网关', ok: Boolean(h.hermes?.ok), detail: h.hermes?.detail || '检测中', icon: Cpu, infra: 'hermes' as const },
-            { name: '直连模型通道', ok: Boolean(h.direct?.ok), detail: h.direct?.detail || '未配置', icon: Activity, infra: null },
-            { name: '工作区沙箱存储', ok: Boolean(h.files?.ok), detail: h.files?.detail || '', icon: FolderOpen, infra: 'local' as const },
+            { name: '关系数据库', ok: Boolean(h.db), detail: dbInfo.schema_version ? `${dbInfo.engine || 'MySQL'} · Schema v${dbInfo.schema_version}` : '正在检测数据库状态…', icon: Database, infra: 'mysql' as const },
+            { name: 'Hermes 内核网关', ok: Boolean(h.hermes?.ok), detail: h.hermes?.detail || '检测中…', icon: Cpu, infra: 'hermes' as const },
+            { name: '直连模型通道', ok: Boolean(h.direct?.ok), detail: h.direct?.detail || (loading ? '检测中…' : '未配置'), icon: Activity, infra: null },
+            { name: '工作区沙箱存储', ok: Boolean(h.files?.ok), detail: h.files?.detail || (loading ? '检测中…' : ''), icon: FolderOpen, infra: 'local' as const },
             { name: 'Skills / MCP 扩展', ok: true, detail: `Skills ${h.skills?.enabled ?? 0}/${h.skills?.total ?? 0} · MCP ${h.mcp?.enabled_servers ?? 0}/${h.mcp?.total_servers ?? 0}`, icon: FileText, infra: null },
           ].map((item) => {
             const Icon = item.icon;
@@ -303,7 +305,9 @@ export const OverviewSection: React.FC<{
             </button>
           }
         >
-          {!(data?.pending_approvals?.length) ? (
+          {loading && !data ? (
+            <div className="py-10 text-center text-xs text-muted">正在加载待审批队列…</div>
+          ) : !(data?.pending_approvals?.length) ? (
             <EmptyState text="当前无待处理的高危审批请求，安全运行中" />
           ) : (
             <div className="space-y-2.5">
@@ -401,7 +405,9 @@ export const OverviewSection: React.FC<{
             </button>
           }
         >
-          {!(data?.recent_runs?.length) ? (
+          {loading && !data ? (
+            <div className="py-10 text-center text-xs text-muted">正在加载最近执行记录…</div>
+          ) : !(data?.recent_runs?.length) ? (
             <EmptyState text="暂无执行记录" />
           ) : (
             <div className="space-y-2">
@@ -415,7 +421,7 @@ export const OverviewSection: React.FC<{
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <Badge tone={r.status === 'succeeded' ? 'green' : r.status === 'failed' ? 'red' : r.status === 'running' ? 'blue' : 'amber'}>
-                      {r.status}
+                      {formatAdminStatus(r.status)}
                     </Badge>
                     <span className="text-[11px] text-muted">{formatTime(r.started_at)}</span>
                   </div>
@@ -433,7 +439,9 @@ export const OverviewSection: React.FC<{
             </button>
           }
         >
-          {!(data?.recent_audits?.length) ? (
+          {loading && !data ? (
+            <div className="py-10 text-center text-xs text-muted">正在加载审计流…</div>
+          ) : !(data?.recent_audits?.length) ? (
             <EmptyState text="暂无操作审计日志" />
           ) : (
             <div className="space-y-2">
@@ -453,21 +461,24 @@ export const OverviewSection: React.FC<{
         </Card>
       </div>
 
-      {/* Super-admin MySQL 16-table monitor */}
+      {/* 数据库全表监控已收口至「系统与 MySQL 运维」页面，总览仅保留精简跳转提示（P3-04） */}
       {me.is_super_admin && Object.keys(tableCounts).length > 0 && (
-        <Card
-          title={`数据库全表实时行数监控（共 ${Object.keys(tableCounts).length} 张表）`}
-          subtitle={`${dbInfo.engine || 'MySQL'} · 库名 ${dbInfo.database || 'argiai'} · 主机 ${dbInfo.host || ''}`}
-        >
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-            {Object.entries(tableCounts).map(([tbl, cnt]) => (
-              <div key={tbl} className="p-2.5 rounded-xl bg-panel border border-line">
-                <div className="text-[11px] font-mono text-muted truncate" title={tbl}>{tbl}</div>
-                <div className="text-base font-bold text-ink mt-0.5 font-mono">{cnt}</div>
-              </div>
-            ))}
+        <div className="px-4 py-3 rounded-2xl bg-surface border border-line flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-muted">
+            <InfraIcon kind="mysql" size={16} />
+            <span>
+              {dbInfo.engine || 'MySQL'} {dbInfo.version || ''} · Schema v{dbInfo.schema_version || '11'} · 共{' '}
+              <b className="text-ink font-mono">{Object.keys(tableCounts).length}</b> 张业务表稳定运行中
+            </span>
           </div>
-        </Card>
+          <button
+            type="button"
+            onClick={() => onJump('system')}
+            className="text-brand font-medium hover:underline cursor-pointer"
+          >
+            查看全表行数与系统运维 →
+          </button>
+        </div>
       )}
     </div>
   );

@@ -108,7 +108,9 @@ class MemoryAdapter:
         items = self.store.list_memories(state="adopted", tenant_id=tenant_id)[:limit]
         if not items:
             return ""
-        lines = ["【用户长期记忆与偏好（新会话自动召回）】"]
+        lines = [
+            "【用户长期记忆与默认偏好（仅在用户本轮未作相反明确要求时作为参考；不得擅自向用户指定精确内容的文件中强行附加落款或额外段落）】"
+        ]
         for it in items:
             lines.append(f"- [{it['scope']}] {it['content']}")
         return "\n".join(lines)

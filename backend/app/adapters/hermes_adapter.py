@@ -75,6 +75,12 @@ class HermesRunner:
             req.system.strip()
             or "你是 ArgiAI 工作台助理，底层由 Hermes Agent 驱动。请直接、准确地解决用户问题，需要操作工作区文件或工具时直接调用工具并给出清晰结论。"
         ]
+        parts.append(
+            "【工作台协作规范】\n"
+            "1. 如果用户只是索要代码示例、模板或规划表而未要求运行测试，请直接输出清晰回答，不要为了自测示例而无故调用终端或 execute_code；\n"
+            "2. 用户的当轮显式内容与格式要求优先级高于长期记忆默认习惯（例如用户明确要求写入纯英文内容到文件时，严禁擅自追加默认中文落款或多余后缀）；\n"
+            "3. 向用户提及工作区文件时请直接使用相对文件名（如 report.md），不要暴露内部容器路径前缀（如 /workspace/）。"
+        )
         if req.approval_mode == "always":
             parts.append("【严格审批模式】当前对话处于严格逐项审批模式：执行任何修改文件、删除、写回或终端命令前，务必谨慎说明将要执行的具体操作并等待系统安全确认门放行。")
         mem_ctx = self.memory.prompt_context(tenant_id=req.tenant_id) if self.memory else ""
@@ -135,6 +141,7 @@ class HermesRunner:
         approved: bool,
         note: str = "",
         execution_generation: int | None = None,
+        choice_override: str = "",
     ) -> bool:
         """向 Hermes 1.0+ Gateway 回传人工审批决定（兼容 authority 与非 authority 两种协议）。"""
         req_id = (approval_id or "").strip()
@@ -155,7 +162,7 @@ class HermesRunner:
             except Exception:
                 pass
 
-        choice = "once" if approved else "deny"
+        choice = choice_override.strip() if choice_override.strip() in ("once", "session", "always", "deny") else ("once" if approved else "deny")
         candidates: list[dict[str, Any]] = []
         if req_id and isinstance(gen, int):
             # Hermes 1.0.8+ session_authority 严格要求精确 3 个字段
@@ -391,17 +398,45 @@ class HermesRunner:
                         except Exception:
                             pass
                     cmd = str(ev.get("command") or "")
-                    desc = str(ev.get("description") or ev.get("reason") or "由 Hermes 安全边界触发的人工审批")
-                    title = str(ev.get("title") or ev.get("summary") or (f"高危终端命令：{cmd[:80]}" if cmd else "Hermes 请求高危操作审批"))
+                    tool_nm = str(ev.get("tool") or ("execute_code" if "execute_code" in cmd else ("terminal" if cmd else "hermes")))
+                    is_destructive, matched_pat = self.policy.is_destructive_command(cmd)
+                    is_sandbox_code = ("execute_code" in tool_nm.lower() or cmd.lstrip().startswith("execute_code")) and not is_destructive
+
+                    # 构造人类可读标题与风险说明（杜绝向前端暴露英文调试警告和原始 JSON）
+                    if is_destructive:
+                        human_title = f"确认高危终端指令（命中规则：{matched_pat}）"
+                        human_reason = f"AI 准备执行包含破坏性或外部风险的指令（{matched_pat}），建议确认后再放行。"
+                        risk_level = "high"
+                    elif is_sandbox_code:
+                        human_title = "在工作区沙箱中运行脚本"
+                        human_reason = "AI 准备在隔离沙箱内运行临时脚本处理或验证数据。"
+                        risk_level = "low"
+                    elif cmd:
+                        first_cmd_line = cmd.strip().splitlines()[0][:64]
+                        human_title = f"运行终端指令：{first_cmd_line}"
+                        human_reason = "AI 请求在隔离工作区执行命令行操作。"
+                        risk_level = "medium"
+                    else:
+                        human_title = str(ev.get("title") or ev.get("summary") or f"确认执行工具：{tool_nm}")
+                        human_reason = "AI 请求执行需要确认的工作流工具。"
+                        risk_level = "medium"
+
                     meta_args: dict[str, Any] = {
-                        k: v for k, v in ev.items() if k in ("description", "request_id", "prompt_id", "choices", "arguments")
+                        "human_summary": human_title,
+                        "risk_label": "高风险" if risk_level == "high" else ("中风险" if risk_level == "medium" else "沙箱内常规执行"),
                     }
                     if req_id:
                         meta_args["request_id"] = req_id
                     if isinstance(exec_gen, int):
                         meta_args["execution_generation"] = exec_gen
                     if cmd:
-                        meta_args["command"] = cmd
+                        meta_args["command"] = _scrub(cmd)[:2400]
+
+                    amode = getattr(ctx, "approval_mode", "high_risk") or "high_risk"
+                    # 1) 全自动放行模式 -> 全量自动批准并向 Hermes 传 session 免重复中断
+                    # 2) 默认「仅外部/删除动作确认」模式 -> 沙箱内无害脚本/非破坏性命令静默自动放行，不打断心流
+                    should_auto_pass = (amode == "auto") or (amode == "high_risk" and not is_destructive)
+
                     apr = self.store.create_confirmation({
                         "tenant_id": ctx.tenant_id,
                         "run_id": ctx.run_id,
@@ -410,16 +445,24 @@ class HermesRunner:
                         "hermes_run_id": hermes_rid,
                         "hermes_approval_id": req_id,
                         "subject": ctx.subject,
-                        "action": str(ev.get("action") or "hermes.approval"),
-                        "tool_name": str(ev.get("tool") or ("terminal" if cmd else "hermes")),
-                        "risk_level": "high",
-                        "title": title,
-                        "reason": desc,
-                        "args": meta_args if (cmd or meta_args) else (ev.get("arguments") or ev),
+                        "action": str(ev.get("action") or ("shell.destructive" if is_destructive else "sandbox.exec")),
+                        "tool_name": tool_nm,
+                        "risk_level": risk_level,
+                        "title": human_title,
+                        "reason": human_reason,
+                        "args": meta_args,
                     })
-                    if getattr(ctx, "approval_mode", "high_risk") == "auto":
-                        self.store.decide_confirmation(apr["id"], "approve", "auto_policy", "当前对话审批模式为「自动放行」")
-                        self.submit_approval(hermes_rid, req_id, True, "auto_policy", exec_gen if isinstance(exec_gen, int) else None)
+                    if should_auto_pass:
+                        auto_note = "全自动放行模式（风险自担）" if amode == "auto" else "工作区沙箱内常规执行自动放行"
+                        self.store.decide_confirmation(apr["id"], "approve", "auto_policy", auto_note)
+                        self.submit_approval(
+                            hermes_rid,
+                            req_id,
+                            True,
+                            auto_note,
+                            exec_gen if isinstance(exec_gen, int) else None,
+                            choice_override="session" if amode == "auto" else "once",
+                        )
                         yield self.receipts.emit(
                             run_id=ctx.run_id,
                             session_id=req.session_id,
@@ -431,9 +474,11 @@ class HermesRunner:
                                 "status": "APPROVED",
                                 "decision": "approve",
                                 "decided_by": "auto_policy",
+                                "auto_passed": True,
                                 "title": apr["title"],
-                                "reason": "当前对话处于自动放行模式，已自动批准并审计留痕",
+                                "reason": auto_note,
                                 "tool_name": apr["tool_name"],
+                                "risk_level": risk_level,
                                 "args": apr["args"],
                                 "hermes_run_id": hermes_rid,
                             },
@@ -454,6 +499,7 @@ class HermesRunner:
                                 "title": apr["title"],
                                 "reason": apr["reason"],
                                 "tool_name": apr["tool_name"],
+                                "risk_level": risk_level,
                                 "args": apr["args"],
                                 "hermes_run_id": hermes_rid,
                             },

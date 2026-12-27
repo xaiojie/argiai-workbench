@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+import threading
+import time
 from typing import Any
 
 _BOOK_TITLE_RE = re.compile(r"[《「『\"“]([^》」』\"”]{2,60})[》」』\"”]")
@@ -176,11 +178,57 @@ def _score_candidate(
     return round(score, 2)
 
 
+_MODULE_INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "learning": ("课程", "学习", "训练营", "共学", "教程", "入门", "实战课", "学什么", "course", "learning", "bootcamp"),
+    "hardware": ("硬件", "机器人", "宇树", "unitree", "g1", "设备", "算力盒", "眼镜", "开发板", "边缘计算", "hardware", "robot"),
+    "capabilities": ("能力", "工具", "模型", "工作流", "解决方案", "方案", "数据集", "评测", "mcp", "workflow", "solution"),
+    "creation": ("创作", "短剧", "作品", "作者", "ip", "剧本", "素材", "视频", "creation", "drama"),
+    "community": ("圈子", "活动", "社区", "共创", "空间", "opc", "圈友", "circle", "event"),
+}
+
+
 class KnowledgeRetriever:
-    """三层知识库统一检索引擎（整站公共 + 租户团队 + 用户个人）。"""
+    """三层知识库统一检索引擎（整站公共 + 租户团队 + 用户个人），内置社区全站索引内存缓存以消除慢查询。"""
 
     def __init__(self, store: Any):
         self.store = store
+        self._cms_cache_lock = threading.Lock()
+        self._cms_cache_at: float = 0.0
+        self._cms_cache_items: list[dict[str, Any]] = []
+        self._cms_cache_ttl: float = 30.0
+
+    def invalidate_cache(self) -> None:
+        with self._cms_cache_lock:
+            self._cms_cache_at = 0.0
+            self._cms_cache_items = []
+
+    def _get_cached_cms_index(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        with self._cms_cache_lock:
+            if self._cms_cache_items and (now - self._cms_cache_at) < self._cms_cache_ttl:
+                return self._cms_cache_items
+        raw = self.store.list_community_contents(status="published", limit=500, include_body=True)
+        indexed: list[dict[str, Any]] = []
+        for c in raw:
+            route = (c.get("source_route") or "").strip() or f"/article/{c['id']}"
+            body_text = html_to_readable_text(c.get("body") or "", max_len=2400)
+            indexed.append(
+                {
+                    "id": c["id"],
+                    "title": c.get("title") or "",
+                    "summary": c.get("summary") or "",
+                    "body_text": body_text,
+                    "tags": c.get("tags") or [],
+                    "module": c.get("module") or "community",
+                    "section_route": c.get("section_route") or "",
+                    "kind": c.get("kind") or "",
+                    "route": route,
+                }
+            )
+        with self._cms_cache_lock:
+            self._cms_cache_items = indexed
+            self._cms_cache_at = time.monotonic()
+        return indexed
 
     def retrieve(
         self,
@@ -257,17 +305,21 @@ class KnowledgeRetriever:
                         }
                     )
 
-        # 2) 检索整站已发布 282 篇社区文章（community_contents -> 归属 L1 整站公共知识库）
+        # 2) 检索整站已发布社区文章（走 30s 预清洗内存索引，毫秒级响应；并按课程/硬件等板块意图加权）
         if sc in ("all", "site"):
-            cms_items = self.store.list_community_contents(status="published", limit=500, include_body=True)
+            q_low = q.lower()
+            matched_modules = {
+                mod for mod, kws in _MODULE_INTENT_KEYWORDS.items() if any(kw in q_low for kw in kws)
+            }
+            cms_items = self._get_cached_cms_index()
             for c in cms_items:
-                route = (c.get("source_route") or "").strip() or f"/article/{c['id']}"
-                body_text = html_to_readable_text(c.get("body") or "", max_len=2400)
+                route = c["route"]
+                body_text = c["body_text"]
                 score = _score_candidate(
-                    title=c.get("title") or "",
-                    summary=c.get("summary") or "",
+                    title=c["title"],
+                    summary=c["summary"],
                     body_text=body_text,
-                    tags=c.get("tags") or [],
+                    tags=c["tags"],
                     route=route,
                     exact_titles=exact_titles,
                     alnum_tokens=alnum_tokens,
@@ -275,8 +327,12 @@ class KnowledgeRetriever:
                     ref_route=ref_route,
                     raw_query=q,
                 )
+                mod = c["module"]
+                if mod in matched_modules:
+                    score += 10.0
+                    if c.get("section_route") in ("/learning/courses", "/hardware") or c.get("kind") in ("课程", "硬件产品", "AI 硬件"):
+                        score += 6.0
                 if score >= min_score:
-                    mod = c.get("module") or "community"
                     candidates.append(
                         {
                             "id": c["id"],
@@ -284,13 +340,13 @@ class KnowledgeRetriever:
                             "scope": "site",
                             "scope_label": f"整站知识库 · {_MODULE_LABELS.get(mod, '阿吉社区')}",
                             "space_id": "KB-site-articles",
-                            "title": c.get("title") or "",
+                            "title": c["title"],
                             "module": mod,
                             "route": route,
-                            "summary": c.get("summary") or body_text[:180],
+                            "summary": c["summary"] or body_text[:180],
                             "content": body_text,
-                            "tags": c.get("tags") or [],
-                            "score": score,
+                            "tags": c["tags"],
+                            "score": round(score, 2),
                         }
                     )
 

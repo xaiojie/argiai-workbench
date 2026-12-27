@@ -198,6 +198,7 @@ class RunManager:
         self._lock = threading.Lock()
         self._futures: dict[str, Future] = {}
         self._cancels: dict[str, threading.Event] = {}
+        self._contexts: dict[str, RunContext] = {}
         self._closed = False
 
     def _ensure_pool(self) -> None:
@@ -247,8 +248,18 @@ class RunManager:
         fut = self.pool.submit(self._drive, rid, runner_obj, req, ctx)
         with self._lock:
             self._cancels[rid] = cancel_ev
+            self._contexts[rid] = ctx
             self._futures[rid] = fut
         return run
+
+    def set_session_auto_approve(self, session_id: str) -> None:
+        """实时将同一会话中正在运行的执行上下文升级为 auto 自动放行模式。"""
+        if not session_id:
+            return
+        with self._lock:
+            for c in self._contexts.values():
+                if c.session_id == session_id:
+                    c.approval_mode = "auto"
 
     def _drive(self, rid: str, runner_obj, req: RunRequest, ctx: RunContext) -> None:
         try:
@@ -307,6 +318,7 @@ class RunManager:
             with self._lock:
                 self._futures.pop(rid, None)
                 self._cancels.pop(rid, None)
+                self._contexts.pop(rid, None)
 
     def stop(self, rid: str) -> bool:
         with self._lock:

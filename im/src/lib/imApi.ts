@@ -38,9 +38,10 @@ export function setToken(token: string, remember = true): void {
 
 export function getSavedAccount(): string {
   try {
-    return localStorage.getItem(LAST_ACCOUNT_KEY) || 'owner';
+    const saved = (localStorage.getItem(LAST_ACCOUNT_KEY) || '').trim();
+    return saved === 'owner' ? '' : saved;
   } catch {
-    return 'owner';
+    return '';
   }
 }
 
@@ -184,7 +185,7 @@ export const imApi = {
   updateBot: (bid: string, body: any) => req<{ item: any }>(`/api/im/bots/${encodeURIComponent(bid)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteBot: (bid: string) => req<any>(`/api/im/bots/${encodeURIComponent(bid)}`, { method: 'DELETE' }),
   listKbSpaces: () => req<{ items: any[] }>('/api/kb/spaces').catch(() => ({ items: [] })),
-  listWorkspaceFiles: () => req<{ items: any[] }>('/api/files').catch(() => ({ items: [] })),
+  listWorkspaceFiles: () => req<{ items: any[] }>('/api/files/tree').catch(() => ({ items: [] })),
 
   // Contacts & Friends
   orgContacts: () => req<{ tenant_name: string; allow_cross_tenant_social: boolean; users: any[]; bots: any[] }>('/api/im/contacts/org'),
@@ -227,7 +228,10 @@ export function streamChannelMessage(
 ): () => void {
   const controller = new AbortController();
   const token = getToken();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Argi-Lang': readUiLang(),
+  };
   if (token) headers.Authorization = `Bearer ${token}`;
 
   (async () => {

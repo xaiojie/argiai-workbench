@@ -1,9 +1,10 @@
 """阿吉社区公开动态内容接口与 CMS 媒体静态分发（免登录可读，由 /admin 后台实时管理）。"""
 from __future__ import annotations
 
+import hashlib
 import re
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
 
 from app.core.container import Container
@@ -29,6 +30,8 @@ def public_pack_samples(ctn: Container = Depends(get_container)):
 
 @router.get("/contents")
 def list_public_contents(
+    request: Request,
+    response: Response,
     module: str | None = None,
     section_route: str | None = None,
     kind: str | None = None,
@@ -49,9 +52,50 @@ def list_public_contents(
         offset=max(0, offset),
         include_body=not lite,
     )
+    hidden_routes: list[str] = (
+        ctn.store.list_hidden_community_source_routes() if include_hidden else []
+    )
+    if lite:
+        # 精简列表字段，避免首页首屏传输冗余空字段与完整正文
+        compact: list[dict] = []
+        for it in items:
+            compact.append(
+                {
+                    "id": it.get("id", ""),
+                    "module": it.get("module", ""),
+                    "section_route": it.get("section_route", ""),
+                    "source_route": it.get("source_route", ""),
+                    "kind": it.get("kind", ""),
+                    "title": it.get("title", ""),
+                    "summary": str(it.get("summary") or "")[:180],
+                    "cover_url": it.get("cover_url", ""),
+                    "link_url": it.get("link_url", ""),
+                    "tags": it.get("tags") or [],
+                    "status_label": it.get("status_label", ""),
+                    "pinned": bool(it.get("pinned")),
+                    "sort_order": int(it.get("sort_order") or 0),
+                    "author": it.get("author", ""),
+                    "created_at": it.get("created_at", ""),
+                    "updated_at": it.get("updated_at", ""),
+                    "cms_edited": bool(it.get("cms_edited")),
+                    "has_body": bool(it.get("has_body")),
+                }
+            )
+        items = compact
+    sig_parts = [
+        str(len(items)),
+        str(len(hidden_routes)),
+        max((str(it.get("updated_at") or "") for it in items), default=""),
+        items[0].get("id", "") if items else "",
+    ]
+    etag = f'W/"{hashlib.md5("|".join(sig_parts).encode("utf-8")).hexdigest()}"'
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "public, max-age=15"
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "public, max-age=15"})
     res: dict = {"items": items, "total": len(items)}
     if include_hidden:
-        res["hidden_routes"] = ctn.store.list_hidden_community_source_routes()
+        res["hidden_routes"] = hidden_routes
     return res
 
 

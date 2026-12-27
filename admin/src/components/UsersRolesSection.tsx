@@ -594,7 +594,13 @@ export const RolesSection: React.FC<{
         <div className="lg:col-span-8">
           <Card
             title={creating ? '新建自定义角色' : `权限配置：${selected?.name || ''}`}
-            subtitle={creating ? '勾选该角色允许调用的 API 与后台功能权限' : `角色标识：${selected?.id || ''} · 作用域：${selected?.tenant_id === '*' ? '全局通用' : `租户 ${selected?.tenant_id}`}`}
+            subtitle={
+              creating
+                ? '勾选该角色允许调用的 API 与后台功能权限'
+                : selected
+                  ? `角色标识：${selected.id} · 作用域：${selected.tenant_id === '*' ? '全局通用' : `租户 ${selected.tenant_id}`}`
+                  : '正在加载角色详情…'
+            }
             right={
               <div className="flex items-center gap-2">
                 {!creating && selected && !selected.is_system && editableCurrent && (

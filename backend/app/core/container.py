@@ -64,6 +64,8 @@ class Container:
             root=self.config.path("workspace", "workspace"),
             max_read_bytes=self._max_read_bytes,
             max_upload_bytes=self._max_upload_bytes,
+            hidden_top_dirs={"tenants", "skills", "mcp", "runs", "hermes_qa", "__pycache__"},
+            blocked_top_dirs={"tenants", "hermes_qa"},
         )
         self.memory = MemoryAdapter(
             store=self.store,

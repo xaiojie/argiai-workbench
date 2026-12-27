@@ -123,9 +123,27 @@ export const App: React.FC = () => {
     setUnauthorizedHandler(() => {
       setSubject('');
       setPackUser({ id: '', tenant: '' });
+      setSessions([]);
+      setActiveSessionId('');
       setSessionExpired(true);
     });
-    return () => setUnauthorizedHandler(null);
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== 'argiai_auth_token' && ev.key !== 'argiai_token') return;
+      if (!ev.newValue) {
+        setSubject('');
+        setPackUser({ id: '', tenant: '' });
+        setSessions([]);
+        setActiveSessionId('');
+        return;
+      }
+      // 另一标签页切换了账号登录态 -> 重新同步身份与会话列表，杜绝跨账号头像/会话串台
+      window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      setUnauthorizedHandler(null);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const refreshProfileIdentity = async () => {
@@ -159,20 +177,38 @@ export const App: React.FC = () => {
     }
   };
 
-  const refreshSessions = async (ensureOne = false, preferredSessionId = '') => {
+  const lastSessionStorageKey = (uid: string) => (uid ? `argiai_last_session_${uid}` : '');
+
+  const selectSessionAndRemember = (id: string, uidOverride?: string) => {
+    setActiveSessionId(id);
+    const key = lastSessionStorageKey(uidOverride || packUser.id || subject);
+    if (key && id) {
+      try {
+        localStorage.setItem(key, id);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const refreshSessions = async (ensureOne = false, preferredSessionId = '', uidOverride = '') => {
     try {
       const res = await api.listSessions();
       if (res.items.length === 0 && ensureOne) {
         const created = await api.createSession('新对话');
         setSessions([created]);
-        setActiveSessionId(created.id);
+        selectSessionAndRemember(created.id, uidOverride);
         return;
       }
       setSessions(res.items);
+      const savedKey = lastSessionStorageKey(uidOverride || packUser.id || subject);
+      const rememberedSid = savedKey ? localStorage.getItem(savedKey) || '' : '';
       if (preferredSessionId && res.items.some((s) => s.id === preferredSessionId)) {
-        setActiveSessionId(preferredSessionId);
-      } else if (!activeSessionId && res.items.length > 0) {
-        setActiveSessionId(res.items[0].id);
+        selectSessionAndRemember(preferredSessionId, uidOverride);
+      } else if (!activeSessionId && rememberedSid && res.items.some((s) => s.id === rememberedSid)) {
+        selectSessionAndRemember(rememberedSid, uidOverride);
+      } else if ((!activeSessionId || !res.items.some((s) => s.id === activeSessionId)) && res.items.length > 0) {
+        selectSessionAndRemember(res.items[0].id, uidOverride);
       }
     } catch {
       // ignore
@@ -222,7 +258,7 @@ export const App: React.FC = () => {
     await Promise.all([
       refreshProfileIdentity(),
       refreshHealth(),
-      refreshSessions(true, preferredSid),
+      refreshSessions(true, preferredSid, sub),
       refreshApprovalsCount(),
       refreshUnreadNotifications(),
     ]);
@@ -276,9 +312,26 @@ export const App: React.FC = () => {
 
   const handleCreateSession = async () => {
     const created = await api.createSession('新对话', health?.default_runner || 'hermes');
-    await refreshSessions();
-    setActiveSessionId(created.id);
+    // 立即同步把新会话置顶并设为当前会话，消除点击「新建」后立刻发送落到旧会话的竞态
+    setSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+    selectSessionAndRemember(created.id);
     setActiveTab('chat');
+    void refreshSessions(false, created.id);
+  };
+
+  const handleInvalidSession = async (badId: string) => {
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== badId);
+      if (activeSessionId === badId) {
+        if (remaining.length > 0) {
+          selectSessionAndRemember(remaining[0].id);
+        } else {
+          setActiveSessionId('');
+        }
+      }
+      return remaining;
+    });
+    await refreshSessions(true);
   };
 
   const handleRenameSession = async (id: string, title: string) => {
@@ -379,7 +432,7 @@ export const App: React.FC = () => {
           }}
           sessions={sessions}
           activeSessionId={activeSessionId}
-          onSelectSession={setActiveSessionId}
+          onSelectSession={(sid) => selectSessionAndRemember(sid)}
           onCreateSession={handleCreateSession}
           onRenameSession={handleRenameSession}
           onDeleteSession={handleDeleteSession}
@@ -421,32 +474,39 @@ export const App: React.FC = () => {
         </div>
 
         <main className="flex-1 flex min-h-0 overflow-hidden">
-          <ModuleErrorBoundary resetKey={activeTab}>
-          {activeTab === 'chat' && isFeatOn('chat') && (
-            <WorkspaceChat
-              sessionId={activeSessionId}
-              sessions={sessions}
-              health={health}
-              readOnly={readOnlyChat}
-              canAutoApprove={canAutoApprove}
-              initialPrompt={initialAsk}
-              initialRefRoute={initialRefRoute}
-              onConsumeInitialPrompt={() => setInitialAsk('')}
-              onConsumeInitialRefRoute={() => setInitialRefRoute('')}
-              onSessionMutated={() => refreshSessions()}
-              onApprovalsChanged={refreshApprovalsCount}
-              onPromotedToTask={(tid) => {
-                setFocusedTaskId(tid);
-                setActiveTab('tasks');
-              }}
-              onOpenSettings={() => setActiveTab('settings')}
-              onOpenRecharge={(hint) => {
-                setRechargeHint(hint || '');
-                setRechargeOpen(true);
-              }}
-              onCreditsChanged={refreshProfileIdentity}
-            />
+          {/* 保持对话组件常驻挂载，切换第二大脑/任务/个人中心后切回不重置、不丢流、不丢选定模型 */}
+          {isFeatOn('chat') && (
+            <div className={activeTab === 'chat' ? 'flex-1 flex min-w-0 h-full overflow-hidden' : 'hidden'}>
+              <ModuleErrorBoundary resetKey={`chat-${subject}`}>
+                <WorkspaceChat
+                  sessionId={activeSessionId}
+                  sessions={sessions}
+                  health={health}
+                  readOnly={readOnlyChat}
+                  canAutoApprove={canAutoApprove}
+                  initialPrompt={initialAsk}
+                  initialRefRoute={initialRefRoute}
+                  onConsumeInitialPrompt={() => setInitialAsk('')}
+                  onConsumeInitialRefRoute={() => setInitialRefRoute('')}
+                  onSessionMutated={() => refreshSessions()}
+                  onInvalidSession={handleInvalidSession}
+                  onApprovalsChanged={refreshApprovalsCount}
+                  onPromotedToTask={(tid) => {
+                    setFocusedTaskId(tid);
+                    setActiveTab('tasks');
+                  }}
+                  onOpenSettings={() => setActiveTab('settings')}
+                  onOpenRecharge={(hint) => {
+                    setRechargeHint(hint || '');
+                    setRechargeOpen(true);
+                  }}
+                  onCreditsChanged={refreshProfileIdentity}
+                />
+              </ModuleErrorBoundary>
+            </div>
           )}
+          {activeTab !== 'chat' && (
+          <ModuleErrorBoundary resetKey={activeTab}>
           {activeTab === 'im' && isFeatOn('im_group_chat') && (
             <ImWorkspaceView
               initialChannelId={initialChannelId}
@@ -471,7 +531,9 @@ export const App: React.FC = () => {
               onApprovalsChanged={refreshApprovalsCount}
             />
           )}
-          {activeTab === 'settings' && <SettingsView onConfigChanged={refreshHealth} />}
+          {activeTab === 'settings' && (
+            <SettingsView canManageCapabilities={hasPerm('capability.manage')} onConfigChanged={refreshHealth} />
+          )}
           {activeTab === 'profile' && (
             <ProfileView
               initialSubTab={profileSubTab}
@@ -480,7 +542,7 @@ export const App: React.FC = () => {
               onProfileUpdated={refreshProfileIdentity}
               onCreditsChanged={refreshProfileIdentity}
               onOpenSession={(sid) => {
-                if (sid) setActiveSessionId(sid);
+                if (sid) selectSessionAndRemember(sid);
                 setActiveTab('chat');
               }}
               onOpenTasks={(tid) => {
@@ -500,6 +562,7 @@ export const App: React.FC = () => {
             </div>
           )}
           </ModuleErrorBoundary>
+          )}
         </main>
       </PackWorkspace>
       <RechargeModal

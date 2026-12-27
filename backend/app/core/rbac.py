@@ -271,7 +271,7 @@ SYSTEM_ROLES: list[dict[str, Any]] = [
         "id": "member",
         "tenant_id": "*",
         "name": "标准工作台成员",
-        "description": "可使用所属租户的阿吉社区与智能工作台（对话、任务、记忆、文件），无管理后台入口",
+        "description": "可使用所属租户的阿吉社区与智能工作台（对话、任务、记忆、文件），无管理后台与租户治理入口",
         "permissions": [
             "session.read",
             "session.write",
@@ -338,9 +338,19 @@ class Principal:
     def can_access_admin(self) -> bool:
         return self.has_perm("admin.access")
 
-    def can_auto_approve(self) -> bool:
-        """仅平台超级管理员、租户管理员或具备能力治理权限者可使用「自动放行」模式与 Hermes 宿主机终端。"""
+    def can_use_host_hermes(self) -> bool:
+        """是否允许直连宿主机级共享 Hermes 终端（普通 C 端成员始终隔离在无 Shell 租户沙箱内）。"""
         return self.is_super_admin or self.role_id == "tenant_admin" or self.has_perm("capability.manage")
+
+    def can_auto_approve(self, tenant: dict[str, Any] | None = None) -> bool:
+        """面向所有非只读工作台成员开放「全自动放行（风险自担）」；仅当租户管理员显式锁定 lock_auto_approve 时限制普通成员。"""
+        if self.can_use_host_hermes():
+            return True
+        if not self.has_perm("session.write"):
+            return False
+        if tenant and isinstance(tenant.get("config"), dict) and tenant["config"].get("lock_auto_approve"):
+            return False
+        return True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -356,4 +366,5 @@ class Principal:
             "is_super_admin": self.is_super_admin,
             "can_access_admin": self.can_access_admin(),
             "can_auto_approve": self.can_auto_approve(),
+            "can_use_host_hermes": self.can_use_host_hermes(),
         }

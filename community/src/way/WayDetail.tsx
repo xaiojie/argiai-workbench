@@ -13,6 +13,7 @@ import {
   MessageSquare,
   PenLine,
   Play,
+  Share2,
   ShieldCheck,
   ThumbsUp,
   Trophy,
@@ -94,7 +95,10 @@ export function readFav(): string[] {
     return [];
   }
 }
-export function toggleFav(key: string): boolean {
+export function toggleFav(
+  key: string,
+  meta?: { title?: string; kind?: string; module?: string },
+): boolean {
   const cur = new Set(readFav());
   const next = !cur.has(key);
   if (next) cur.add(key);
@@ -104,14 +108,14 @@ export function toggleFav(key: string): boolean {
   } catch {
     /* ignore */
   }
-  // 若已登录，实时同步收藏状态到后端 SQLite，全站与个人中心互通
+  // 若已登录，实时同步收藏状态到后端，全站与个人中心互通
   if (getAuthToken()) {
     const resolved = resolveV2Page(key);
     toggleBackendBookmark({
       route: key,
-      title: resolved?.title || key,
-      kind: resolved?.item?.type || "社区内容",
-      module: resolved?.module || "community",
+      title: meta?.title || resolved?.item?.title || resolved?.title || key,
+      kind: meta?.kind || resolved?.item?.type || "社区内容",
+      module: meta?.module || resolved?.module || "community",
     }).catch(() => {});
   }
   return next;
@@ -1650,7 +1654,18 @@ export function WayDetail({
   const [fav, setFav] = React.useState(() => readFav().includes(config.route));
   /* v8.39：点赞与收藏分开——点赞只记本机状态，不显示计数 */
   const [liked, setLiked] = React.useState(() => hasLiked(config.route));
+  const [sharedCopied, setSharedCopied] = React.useState(false);
   const [cmsOverride, setCmsOverride] = React.useState<PublicCmsItem | null>(null);
+
+  const handleShareLink = React.useCallback(() => {
+    try {
+      void navigator.clipboard?.writeText(window.location.href);
+    } catch {
+      /* ignore */
+    }
+    setSharedCopied(true);
+    window.setTimeout(() => setSharedCopied(false), 2000);
+  }, []);
 
   React.useEffect(() => {
     let alive = true;
@@ -1896,6 +1911,13 @@ export function WayDetail({
               </button>
               <button
                 className="way-btn way-btn-ghost way-btn-lg"
+                onClick={handleShareLink}
+              >
+                <Share2 size={15} />
+                {sharedCopied ? "已复制链接" : "分享"}
+              </button>
+              <button
+                className="way-btn way-btn-ghost way-btn-lg"
                 onClick={() =>
                   onNavigate(`/community/knowledge/studio?edit=${encodeURIComponent(config.route)}`)
                 }
@@ -1955,6 +1977,13 @@ export function WayDetail({
             >
               <ThumbsUp size={15} fill={liked ? "currentColor" : "none"} />
               {liked ? "已点赞" : "点赞"}
+            </button>
+            <button
+              className="way-btn way-btn-ghost way-btn-lg"
+              onClick={handleShareLink}
+            >
+              <Share2 size={15} />
+              {sharedCopied ? "已复制链接" : "分享"}
             </button>
             {/* 讲师的邀约已是主行动（邀约表单），不重复放联系入口；
                 v8.40：点将台的「联系发布方」已升为主按钮直接打开面板，不再重复放灰按钮 */}

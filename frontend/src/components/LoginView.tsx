@@ -59,9 +59,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const acc = account.trim();
+    if (!acc) {
+      setError('请输入登录账号');
+      return;
+    }
+    if (!password) {
+      setError('请输入访问密码');
+      return;
+    }
     setLoading(true);
     try {
-      const acc = account.trim() || 'owner';
       const res = await api.login(acc, password, remember);
       setToken(res.token, remember);
       setSavedAccount(remember ? acc : '');
@@ -197,7 +205,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
         )}
 
         {mode === 'password' && (
-          <form onSubmit={handlePasswordSubmit} className="space-y-4" autoComplete="on">
+          <form onSubmit={handlePasswordSubmit} className="space-y-4" autoComplete="on" noValidate>
             <div>
               <label htmlFor="argi-wb-username" className="block text-xs font-medium text-muted mb-1.5">
                 登录账号
@@ -211,7 +219,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
                   className="w-full pl-10 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 transition"
-                  placeholder="owner"
+                  placeholder="请输入账号或用户名"
                   autoComplete="username"
                   required
                 />
@@ -424,7 +432,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
         <div className="mt-6 pt-4 border-t border-line space-y-2.5">
           <div className="flex items-center gap-2 text-[11px] text-muted">
             <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-            <span>标准 HS256 JWT 鉴权保护，与阿吉社区同源共享登录态</span>
+            <span>与阿吉社区及 Argi IM 同源统一账号体系，登录态安全加密</span>
           </div>
           <a href="/" className="block text-center text-xs text-brand hover:underline font-medium pt-0.5">
             ← 返回阿吉社区浏览

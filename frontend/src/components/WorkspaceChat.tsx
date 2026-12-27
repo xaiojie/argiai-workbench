@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   AtSign,
   BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Cpu,
   Download,
   FileText,
@@ -14,7 +16,9 @@ import {
   Loader2,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldAlert,
@@ -38,6 +42,7 @@ import type {
   HealthSummary,
   RunEvent,
   Session,
+  ToolTraceItem,
 } from '../types/api';
 import { MarkdownContent } from './MarkdownContent';
 import { ModelIcon } from './ModelIcon';
@@ -54,6 +59,7 @@ interface WorkspaceChatProps {
   onConsumeInitialPrompt?: () => void;
   onConsumeInitialRefRoute?: () => void;
   onSessionMutated: () => void;
+  onInvalidSession?: (badId: string) => void;
   onApprovalsChanged: () => void;
   onPromotedToTask: (taskId: string) => void;
   onOpenSettings: () => void;
@@ -92,26 +98,63 @@ const APPROVAL_MODES: Array<{
 }> = [
   {
     id: 'high_risk',
-    label: '高危确认（默认）',
-    shortLabel: '高危确认',
-    desc: '只读自动执行，覆盖/删除文件、危险命令与外部写入需人工确认',
+    label: '仅外部/删除确认（默认）',
+    shortLabel: '关键确认',
+    desc: '工作区读写与沙箱内脚本自动流畅执行；仅删除文件、破坏性指令或外部写回/发信时确认',
     badgeClass: 'text-brand border-brand/30 bg-brand-soft/60',
   },
   {
-    id: 'always',
-    label: '严格逐项审批',
-    shortLabel: '严格审批',
-    desc: '每次工具调用与写操作均挂起等待人工放行，适合敏感生产环境',
-    badgeClass: 'text-amber-700 dark:text-amber-300 border-amber-500/35 bg-amber-500/12',
-  },
-  {
     id: 'auto',
-    label: '自动放行（免审批）',
-    shortLabel: '自动放行',
-    desc: '权限范围内自动批准工具执行并审计留痕，适合高频批处理',
+    label: '全自动放行（风险自担）',
+    shortLabel: '全自动放行',
+    desc: 'Agent 自主执行全部规划与工具动作，全程零打断，风险由本人自行判断承担',
     badgeClass: 'text-emerald-700 dark:text-emerald-300 border-emerald-500/35 bg-emerald-500/12',
   },
+  {
+    id: 'always',
+    label: '每步确认（谨慎模式）',
+    shortLabel: '每步确认',
+    desc: '每次工具调用与写操作均挂起等待人工放行，适合高度敏感操作',
+    badgeClass: 'text-amber-700 dark:text-amber-300 border-amber-500/35 bg-amber-500/12',
+  },
 ];
+
+const KB_SCOPE_OPTIONS: Array<{
+  id: 'all' | 'personal' | 'tenant' | 'site' | 'off';
+  label: string;
+  shortLabel: string;
+  desc: string;
+}> = [
+  { id: 'all', label: '全库智能召回', shortLabel: '全库召回', desc: '整站社区 + 团队知识库 + 个人私有库' },
+  { id: 'personal', label: '仅个人私有库', shortLabel: '个人库', desc: '仅检索你个人上传和收藏的私有资料' },
+  { id: 'tenant', label: '仅团队知识库', shortLabel: '团队库', desc: '仅检索所属企业/空间共享知识文档' },
+  { id: 'site', label: '仅整站公共库', shortLabel: '整站库', desc: '仅检索阿吉社区全站课程、硬件与方案文章' },
+  { id: 'off', label: '关闭知识库召回', shortLabel: '知识库关', desc: '纯模型对话，不额外检索知识库' },
+];
+
+function extractApprovalSummary(args: any): { targetPreview: string; riskLabel: string; techDetail: string } {
+  if (!args || typeof args !== 'object') {
+    return { targetPreview: '', riskLabel: '高风险', techDetail: '' };
+  }
+  const cmd = typeof args.command === 'string' ? args.command.trim() : '';
+  const path = typeof args.path === 'string' ? args.path.trim() : '';
+  const riskLabel = typeof args.risk_label === 'string' ? args.risk_label : '高风险';
+  const targetPreview = path
+    ? `目标路径：${path}`
+    : cmd
+      ? cmd.split('\n').slice(0, 4).join('\n').slice(0, 260)
+      : '';
+  // 剔除底层协议追踪字段，仅保留折叠技术细节供排查
+  const cleaned: Record<string, any> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (k === 'prompt_id' || k === 'request_id' || k === 'execution_generation' || k === 'choices' || k === 'human_summary' || k === 'risk_label') {
+      continue;
+    }
+    cleaned[k] = v;
+  }
+  const techDetail = Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned, null, 2) : '';
+  return { targetPreview, riskLabel, techDetail };
+}
 
 function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`;
@@ -130,6 +173,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   onConsumeInitialPrompt,
   onConsumeInitialRefRoute,
   onSessionMutated,
+  onInvalidSession,
   onApprovalsChanged,
   onPromotedToTask,
   onOpenSettings,
@@ -139,6 +183,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [session, setSession] = useState<Session | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [toolTraces, setToolTraces] = useState<Record<string, ToolTraceItem[]>>({});
+  const [copiedMsgId, setCopiedMsgId] = useState('');
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
   const [input, setInput] = useState('');
   const [fileRefs, setFileRefs] = useState<string[]>([]);
@@ -180,19 +227,22 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [modelSearch, setModelSearch] = useState('');
   const modelPickerRef = useRef<HTMLDivElement | null>(null);
 
-  // Per-session approval mode selector
+  // Per-session approval mode selector + one-time risk self-assessment modal
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>(() => {
     const saved = localStorage.getItem('argiai_approval_mode');
     return saved === 'always' || saved === 'auto' || saved === 'high_risk' ? saved : 'high_risk';
   });
   const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
+  const [riskModalOpen, setRiskModalOpen] = useState(false);
   const approvalPickerRef = useRef<HTMLDivElement | null>(null);
 
-  // 3-tier Knowledge Base RAG retrieval scope (all | personal | tenant | site | off)
+  // 3-tier Knowledge Base RAG retrieval scope Popover (all | personal | tenant | site | off)
   const [kbScope, setKbScope] = useState<'all' | 'personal' | 'tenant' | 'site' | 'off'>(() => {
     const saved = localStorage.getItem('argiai_kb_scope');
     return saved === 'personal' || saved === 'tenant' || saved === 'site' || saved === 'off' ? saved : 'all';
   });
+  const [kbMenuOpen, setKbMenuOpen] = useState(false);
+  const kbPickerRef = useRef<HTMLDivElement | null>(null);
   const [pendingRefRoute, setPendingRefRoute] = useState('');
 
   const stopStreamRef = useRef<(() => void) | null>(null);
@@ -214,7 +264,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     lastTs: number;
     ended: boolean;
     rafId: number | null;
-    prefetchedDetail: { session: Session; messages: ChatMessage[]; approvals: ApprovalItem[] } | null;
+    prefetchedDetail: { session: Session; messages: ChatMessage[]; approvals: ApprovalItem[]; tool_traces?: Record<string, ToolTraceItem[]> } | null;
     finalizing: boolean;
   }>({
     runId: '',
@@ -276,7 +326,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!modelMenuOpen && !approvalMenuOpen) return;
+    if (!modelMenuOpen && !approvalMenuOpen && !kbMenuOpen && !showFilePicker && !riskModalOpen) return;
     const onOutside = (ev: MouseEvent) => {
       if (modelMenuOpen && modelPickerRef.current && !modelPickerRef.current.contains(ev.target as Node)) {
         setModelMenuOpen(false);
@@ -284,31 +334,66 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       if (approvalMenuOpen && approvalPickerRef.current && !approvalPickerRef.current.contains(ev.target as Node)) {
         setApprovalMenuOpen(false);
       }
+      if (kbMenuOpen && kbPickerRef.current && !kbPickerRef.current.contains(ev.target as Node)) {
+        setKbMenuOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setModelMenuOpen(false);
+        setApprovalMenuOpen(false);
+        setKbMenuOpen(false);
+        setShowFilePicker(false);
+        setRiskModalOpen(false);
+      }
     };
     window.addEventListener('mousedown', onOutside);
-    return () => window.removeEventListener('mousedown', onOutside);
-  }, [modelMenuOpen, approvalMenuOpen]);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [modelMenuOpen, approvalMenuOpen, kbMenuOpen, showFilePicker, riskModalOpen]);
 
   const activeApprovalDef = useMemo(() => {
     const effMode = approvalMode === 'auto' && !canAutoApprove ? 'high_risk' : approvalMode;
     return APPROVAL_MODES.find((m) => m.id === effMode) || APPROVAL_MODES[0];
   }, [approvalMode, canAutoApprove]);
 
+  const activeKbDef = useMemo(
+    () => KB_SCOPE_OPTIONS.find((k) => k.id === kbScope) || KB_SCOPE_OPTIONS[0],
+    [kbScope],
+  );
+
   const effectiveApprovalMode: ApprovalMode = approvalMode === 'auto' && !canAutoApprove ? 'high_risk' : approvalMode;
 
-  const handleSelectApprovalMode = async (mode: ApprovalMode) => {
-    if (mode === 'auto' && !canAutoApprove) return;
+  const commitApprovalMode = async (mode: ApprovalMode) => {
     setApprovalMode(mode);
     localStorage.setItem('argiai_approval_mode', mode);
     setApprovalMenuOpen(false);
-    if (sessionId && !readOnly) {
+    setRiskModalOpen(false);
+    const sid = latestSessionIdRef.current;
+    if (sid && !readOnly) {
       try {
-        await api.updateSession(sessionId, { approval_mode: mode });
+        await api.updateSession(sid, { approval_mode: mode });
         setSession((prev) => (prev ? { ...prev, approval_mode: mode } : prev));
-      } catch {
-        // ignore
+      } catch (err: any) {
+        setToast(err?.message || '切换审批模式失败');
       }
     }
+  };
+
+  const handleSelectApprovalMode = async (mode: ApprovalMode) => {
+    if (mode === 'auto' && !canAutoApprove) {
+      setToast('当前空间管理员已锁定审批保护，暂不可切换全自动放行');
+      return;
+    }
+    if (mode === 'auto' && localStorage.getItem('argiai_auto_risk_ack') !== '1') {
+      setApprovalMenuOpen(false);
+      setRiskModalOpen(true);
+      return;
+    }
+    await commitApprovalMode(mode);
   };
 
   const activeModel: AvailableModelItem | null = useMemo(() => {
@@ -400,6 +485,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       setSession(null);
       setMessages([]);
       setApprovals([]);
+      setToolTraces({});
       return;
     }
     try {
@@ -408,6 +494,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       setSession(detail.session);
       setMessages(detail.messages);
       setApprovals(detail.approvals);
+      setToolTraces(detail.tool_traces || {});
       if (detail.session?.model_key) {
         setSelectedModelKey(detail.session.model_key);
       }
@@ -418,8 +505,12 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       ) {
         setApprovalMode(detail.session.approval_mode);
       }
-    } catch {
-      // ignore if deleted
+    } catch (err: any) {
+      if (latestSessionIdRef.current !== sid) return;
+      if (err?.status === 404 || err?.code === 'SESSION_NOT_FOUND') {
+        setToast('');
+        onInvalidSession?.(sid);
+      }
     }
   };
 
@@ -441,6 +532,8 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     setPreviewFile(null);
     setMessages([]);
     setApprovals([]);
+    setToolTraces({});
+    setShowScrollDown(false);
     isNearBottomRef.current = true;
     const matched = sessions.find((s) => s.id === sessionId) || null;
     setSession(matched);
@@ -563,20 +656,31 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     }
   };
 
-  const handleSend = async () => {
-    const prompt = input.trim();
-    if (!prompt || !sessionId || live) return;
+  const handleCopyText = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => setCopiedMsgId((cur) => (cur === msgId ? '' : cur)), 1600);
+    } catch {
+      setToast('复制失败，请手动选中复制');
+    }
+  };
+
+  const handleSend = async (overridePrompt?: string) => {
+    const prompt = (overridePrompt !== undefined ? overridePrompt : input).trim();
+    const targetSid = latestSessionIdRef.current;
+    if (!prompt || !targetSid || live) return;
     const isFirstTurn = messages.length === 0;
-    setInput('');
+    if (overridePrompt === undefined) setInput('');
     setMentionQuery(null);
-    const refsToSend = [...fileRefs];
-    setFileRefs([]);
+    const refsToSend = overridePrompt === undefined ? [...fileRefs] : [];
+    if (overridePrompt === undefined) setFileRefs([]);
     setShowFilePicker(false);
 
     const tempId = `temp-${Date.now()}`;
     const tempUser: ChatMessage = {
       id: tempId,
-      session_id: sessionId,
+      session_id: targetSid,
       task_id: '',
       run_id: '',
       role: 'user',
@@ -585,15 +689,16 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       created_at: new Date().toISOString(),
     };
     isNearBottomRef.current = true;
+    setShowScrollDown(false);
     setMessages((prev) => [...prev, tempUser]);
     window.requestAnimationFrame(() => scrollToBottom(true));
 
     try {
       const refRouteToSend = pendingRefRoute;
       if (pendingRefRoute) setPendingRefRoute('');
-      // 发送用户所选模型 + 三层知识库 RAG 召回范围（整站 + 团队 + 个人私有库）
+      // 发送用户所选模型 + 三层知识库 RAG 召回范围（严格绑定当前 targetSid，杜绝新建→发送串话竞态）
       const started = await api.sendMessage(
-        sessionId,
+        targetSid,
         prompt,
         refsToSend,
         undefined,
@@ -602,6 +707,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         kbScope,
         refRouteToSend,
       );
+      if (latestSessionIdRef.current !== targetSid) return;
       // 给刚发送的用户气泡绑定 run_id，后续同步后端消息时复用同一 React key，彻底消除刷新闪烁
       setMessages((prev) =>
         prev.map((m) => (m.id === tempId ? { ...m, run_id: started.run_id } : m)),
@@ -612,7 +718,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         ? [
             {
               tool: `知识库召回（命中 ${kbSources.length} 条）`,
-              phase: 'done',
+              phase: 'completed',
               ok: true,
               preview: kbSources.map((s) => `[${s.scope_label}] 《${s.title}》`).join(' · '),
             },
@@ -629,7 +735,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       };
       cancelTypewriter();
       streamBufRef.current.runId = started.run_id;
-      streamBufRef.current.sessionId = sessionId;
+      streamBufRef.current.sessionId = targetSid;
       setLive(initialLive);
 
       const commitFinishedTurn = () => {
@@ -640,9 +746,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           window.cancelAnimationFrame(buf.rafId);
           buf.rafId = null;
         }
-        const targetSid = buf.sessionId;
+        const commitSid = buf.sessionId;
         const targetRunId = buf.runId;
-        if (latestSessionIdRef.current !== targetSid) {
+        if (latestSessionIdRef.current !== commitSid) {
           setLive(null);
           return;
         }
@@ -650,17 +756,18 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         const finalText = buf.rawContent.trim();
         const finalReasoning = buf.rawReasoning.trim();
 
-        // 在同一 React 渲染帧内原子落盘消息并清除 live，彻底杜绝回复完成后消息消失/刷新闪烁
+        // 在同一 React 渲染帧内原子落盘消息、工具轨迹并清除 live，彻底杜绝回复完成后消息消失/闪烁
         if (prefetched && prefetched.messages.some((m) => m.role === 'assistant' && m.run_id === targetRunId)) {
           setSession(prefetched.session);
           setMessages(prefetched.messages);
           setApprovals(prefetched.approvals);
+          if (prefetched.tool_traces) setToolTraces(prefetched.tool_traces);
           setLive(null);
         } else {
           if (finalText) {
             const committedMsg: ChatMessage = {
               id: `run-assistant-${targetRunId}`,
-              session_id: targetSid,
+              session_id: commitSid,
               task_id: '',
               run_id: targetRunId,
               role: 'assistant',
@@ -674,7 +781,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             });
           }
           setLive(null);
-          loadSession(targetSid);
+          loadSession(commitSid);
         }
         refreshTree();
         onSessionMutated();
@@ -778,19 +885,39 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               ) {
                 return prev;
               }
+              const phase = String(ev.payload.phase || 'completed');
+              const ok = Boolean(ev.payload.ok);
+              const preview = ev.payload.preview
+                ? String(ev.payload.preview)
+                : ev.payload.summary
+                  ? String(ev.payload.summary)
+                  : undefined;
+              // 工具完成事件原地更新对应的「执行中」条目，杜绝 2 次工具变成 4 条的重复堆叠
+              if (phase === 'completed' || phase === 'done') {
+                const idx = [...prev.tools]
+                  .reverse()
+                  .findIndex((t) => t.tool === toolName && t.phase === 'started');
+                if (idx !== -1) {
+                  const realIdx = prev.tools.length - 1 - idx;
+                  const nextTools = [...prev.tools];
+                  nextTools[realIdx] = {
+                    ...nextTools[realIdx],
+                    phase: 'completed',
+                    ok,
+                    preview: preview || nextTools[realIdx].preview,
+                  };
+                  return { ...prev, tools: nextTools };
+                }
+              }
               return {
                 ...prev,
                 tools: [
                   ...prev.tools,
                   {
                     tool: toolName,
-                    phase: String(ev.payload.phase || 'completed'),
-                    ok: Boolean(ev.payload.ok),
-                    preview: ev.payload.preview
-                      ? String(ev.payload.preview)
-                      : ev.payload.summary
-                        ? String(ev.payload.summary)
-                        : undefined,
+                    phase: phase === 'done' ? 'completed' : phase,
+                    ok,
+                    preview,
                     args: ev.payload.args,
                   },
                 ],
@@ -799,6 +926,21 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             if (ev.type === 'confirmation') {
               const cid = String(ev.payload.confirmation_id || '');
               const nextStatus = String(ev.payload.status || 'PENDING');
+              // 沙箱内静默自动放行的常规动作计入折叠工具轨迹，不弹出醒目黄色告警卡片干扰心流
+              if (ev.payload.auto_passed) {
+                return {
+                  ...prev,
+                  tools: [
+                    ...prev.tools,
+                    {
+                      tool: String(ev.payload.tool_name || 'sandbox'),
+                      phase: 'completed',
+                      ok: true,
+                      preview: String(ev.payload.reason || ev.payload.title || '已自动放行'),
+                    },
+                  ],
+                };
+              }
               const exists = prev.confirmations.some((c) => c.confirmation_id === cid);
               const updated = exists
                 ? prev.confirmations.map((c) => (c.confirmation_id === cid ? { ...c, status: nextStatus } : c))
@@ -844,7 +986,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 
           // 后台并行预拉 DB 完整记录；待打字机平滑输出完最后一个字后原子落位，零闪烁
           api
-            .getSession(sessionId)
+            .getSession(targetSid)
             .then((detail) => {
               if (streamBufRef.current.runId !== started.run_id) return;
               streamBufRef.current.prefetchedDetail = detail;
@@ -885,18 +1027,24 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           setToast(err.message);
           cancelTypewriter();
           setLive(null);
-          loadSession(sessionId);
+          loadSession(targetSid);
         },
       );
     } catch (err: any) {
       if (err?.code === 'INSUFFICIENT_CREDITS' || err?.status === 402) {
-        setInput(prompt);
+        if (overridePrompt === undefined) setInput(prompt);
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         onOpenRecharge?.(err?.message || '积分余额不足，请先充值或兑换卡密后继续对话');
         return;
       }
+      if (err?.status === 404 || err?.code === 'SESSION_NOT_FOUND') {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        if (overridePrompt === undefined) setInput(prompt);
+        onInvalidSession?.(targetSid);
+        return;
+      }
       setToast(err?.message || '发送失败');
-      loadSession(sessionId);
+      loadSession(targetSid);
     }
   };
 
@@ -909,11 +1057,18 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     }
   };
 
-  const handleDecision = async (approvalId: string, decision: 'approve' | 'reject') => {
+  const handleDecision = async (approvalId: string, decision: 'approve' | 'reject', sessionAuto = false) => {
     try {
-      await api.decideApproval(approvalId, decision);
+      const res = await api.decideApproval(approvalId, decision, '', sessionAuto);
+      if (res.session_auto_approve) {
+        setApprovalMode('auto');
+        localStorage.setItem('argiai_approval_mode', 'auto');
+        localStorage.setItem('argiai_auto_risk_ack', '1');
+        setSession((prev) => (prev ? { ...prev, approval_mode: 'auto' } : prev));
+        setToast('已批准并切换为本会话全自动放行模式');
+      }
       onApprovalsChanged();
-      loadSession(sessionId);
+      if (!live) loadSession(latestSessionIdRef.current);
     } catch (err: any) {
       setToast(err?.message || '审批操作失败');
     }
@@ -1147,26 +1302,28 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           ref={scrollContainerRef}
           onScroll={(e) => {
             const el = e.currentTarget;
-            isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+            isNearBottomRef.current = dist < 120;
+            setShowScrollDown(dist > 180 && (messages.length > 0 || Boolean(live)));
           }}
-          className="flex-1 overflow-y-auto px-4 md:px-6 py-6"
+          className="flex-1 overflow-y-auto px-4 md:px-6 py-6 relative"
         >
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 && !live && (
-              <div className="py-12 text-center space-y-4">
+              <div className="py-10 text-center space-y-4">
                 <div className="w-12 h-12 rounded-2xl bg-brand-soft border border-brand/20 mx-auto flex items-center justify-center">
                   <Sparkles className="w-5 h-5 text-brand" />
                 </div>
                 <div>
                   <h3 className="text-base font-semibold text-ink">你好，今天要一起完成什么任务？</h3>
                   <p className="text-xs text-muted mt-1">
-                    输入 <code className="px-1 py-0.5 rounded bg-brand-soft text-brand font-mono">@</code> 快捷引用工作区文件、拖拽文件直传，高危写删动作自动进入安全确认门。
+                    输入 <code className="px-1 py-0.5 rounded bg-brand-soft text-brand font-mono">@</code> 快捷引用工作区文件或拖拽上传；日常沙箱读写默认顺畅自动执行，可在下方随时切换「全自动放行」。
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 text-left">
                   {[
                     '列出当前工作区目录里的所有文件并做分类摘要',
-                    '帮我起草一份本周项目推进计划并保存到 workspace/plan.md',
+                    '帮我起草一份本周项目推进计划并保存到 plan.md',
                     '检查我保存的长期记忆和偏好，给出今天的工作建议',
                   ].map((sample) => (
                     <button
@@ -1181,30 +1338,84 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               </div>
             )}
 
-            {messages.map((m) => (
-              <div key={m.run_id ? `${m.role}-${m.run_id}` : m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+            {messages.map((m, mIdx) => {
+              const runTools = m.role === 'assistant' && m.run_id ? toolTraces[m.run_id] || [] : [];
+              const prevUserPrompt =
+                m.role === 'assistant'
+                  ? [...messages.slice(0, mIdx)].reverse().find((x) => x.role === 'user')?.content || ''
+                  : '';
+              return (
+              <div key={m.run_id ? `${m.role}-${m.run_id}` : m.id} className={`group/msg flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                 {m.role === 'user' ? (
-                  <div className="max-w-[85%] bg-user-bubble text-user-bubble-ink border border-user-bubble-line rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed shadow-2xs">
-                    {m.refs && m.refs.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mb-2">
-                        {m.refs.map((r) => (
-                          <button
-                            key={r}
-                            type="button"
-                            onClick={() => openPreview(r)}
-                            className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/12 hover:bg-white/22 text-user-bubble-ink transition cursor-pointer"
-                            title="点击预览该文件"
-                          >
-                            <FileTypeIcon name={r} size={13} />
-                            {r}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {m.content}
+                  <div className="max-w-[88%] flex flex-col items-end gap-1">
+                    <div className="bg-user-bubble text-user-bubble-ink border border-user-bubble-line rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed shadow-2xs">
+                      {m.refs && m.refs.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mb-2">
+                          {m.refs.map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => openPreview(r)}
+                              className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-white/12 hover:bg-white/22 text-user-bubble-ink transition cursor-pointer"
+                              title="点击预览该文件"
+                            >
+                              <FileTypeIcon name={r} size={13} />
+                              {r}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {m.content}
+                    </div>
+                    <div className="opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 flex items-center gap-1 px-1 transition">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(m.id, m.content)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+                        title="复制消息"
+                      >
+                        {copiedMsgId === m.id ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedMsgId === m.id ? '已复制' : '复制'}</span>
+                      </button>
+                      {!readOnly && !live && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInput(m.content);
+                            textareaRef.current?.focus();
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] text-muted hover:text-brand hover:bg-subtle cursor-pointer"
+                          title="编辑并重发"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>编辑重发</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <div className="w-full space-y-2">
+                    {runTools.length > 0 && (
+                      <details className="bg-panel/80 border border-line rounded-xl px-3.5 py-2 text-xs text-muted">
+                        <summary className="cursor-pointer font-medium text-ink/80 select-none flex items-center gap-1.5 list-none">
+                          <Wrench className="w-3.5 h-3.5 text-brand shrink-0" />
+                          <span>已执行 {runTools.length} 步工具 · 点击查看溯源</span>
+                        </summary>
+                        <div className="mt-2 space-y-1.5">
+                          {runTools.map((t, tIdx) => (
+                            <div key={tIdx} className="text-[11px] bg-surface border border-line rounded-lg px-2.5 py-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono font-medium text-ink truncate">{t.tool}</span>
+                                <span className={t.ok ? 'text-emerald-600 shrink-0' : 'text-red-500 shrink-0'}>
+                                  {t.auto_passed ? '已自动放行' : t.ok ? '成功' : '失败'}
+                                </span>
+                              </div>
+                              {t.preview && <div className="mt-0.5 text-muted truncate font-mono">{t.preview}</div>}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                     {m.reasoning && (
                       <details className="bg-panel border border-line rounded-xl px-3.5 py-2 text-xs text-muted">
                         <summary className="cursor-pointer font-medium text-ink/80 select-none">
@@ -1218,43 +1429,102 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     <div className="bg-panel/60 border border-line rounded-2xl px-4 py-3.5">
                       <MarkdownContent content={m.content} />
                     </div>
+                    <div className="flex items-center gap-1.5 px-1">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(m.id, m.content)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-muted hover:text-ink hover:bg-subtle transition cursor-pointer"
+                      >
+                        {copiedMsgId === m.id ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedMsgId === m.id ? '已复制' : '复制'}</span>
+                      </button>
+                      {!readOnly && !live && prevUserPrompt && (
+                        <button
+                          type="button"
+                          onClick={() => handleSend(prevUserPrompt)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-muted hover:text-brand hover:bg-subtle transition cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>重新生成</span>
+                        </button>
+                      )}
+                      {!readOnly && sessionId && (
+                        <button
+                          type="button"
+                          onClick={handlePromoteTask}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-muted hover:text-brand hover:bg-subtle transition cursor-pointer"
+                        >
+                          <ListTodo className="w-3 h-3" />
+                          <span>转为任务</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
-            {/* Persisted Pending Approvals */}
+            {/* Persisted Pending Approvals — Human-Readable Card */}
             {!live &&
-              pendingSessionApprovals.map((apr) => (
+              pendingSessionApprovals.map((apr) => {
+                const { targetPreview, riskLabel, techDetail } = extractApprovalSummary(apr.args);
+                return (
                 <div key={apr.id} className="border border-amber-500/40 bg-amber-500/5 rounded-2xl p-4 space-y-3">
                   <div className="flex items-start gap-2.5">
                     <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-ink">安全确认门 · {apr.title}</div>
-                      <p className="text-xs text-muted mt-0.5">{apr.reason}</p>
-                      <pre className="mt-2 p-2.5 rounded-lg bg-surface border border-line text-[11px] font-mono overflow-x-auto text-ink">
-                        {JSON.stringify(apr.args, null, 2)}
-                      </pre>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-ink break-words">{apr.title}</span>
+                        <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-amber-500/20 text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0">
+                          {riskLabel} · 待确认
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted leading-relaxed">{apr.reason}</p>
+                      {targetPreview && (
+                        <pre className="p-2.5 rounded-lg bg-surface border border-line text-[11px] font-mono overflow-x-auto text-ink whitespace-pre-wrap break-all">
+                          {targetPreview}
+                        </pre>
+                      )}
+                      {techDetail && (
+                        <details className="text-[11px] text-muted">
+                          <summary className="cursor-pointer hover:text-ink select-none">查看技术细节</summary>
+                          <pre className="mt-1.5 p-2 rounded-lg bg-surface border border-line text-[11px] font-mono overflow-x-auto text-ink">
+                            {techDetail}
+                          </pre>
+                        </details>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       onClick={() => handleDecision(apr.id, 'reject')}
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
                     >
                       <XCircle className="w-3.5 h-3.5 text-red-500" />
-                      拒绝中止
+                      拒绝
                     </button>
+                    {canAutoApprove && (
+                      <button
+                        onClick={() => handleDecision(apr.id, 'approve', true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-medium hover:bg-emerald-500/20 cursor-pointer"
+                        title="批准本次并将当前会话切换为全自动放行，后续不再中断"
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        本会话自动放行
+                      </button>
+                    )}
                     <button
                       onClick={() => handleDecision(apr.id, 'approve')}
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      批准放行
+                      批准本次
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
             {/* Live Streaming Turn */}
             {live && (
@@ -1264,7 +1534,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span>
                       {live.status === 'waiting_approval'
-                        ? '已命中高危规则，等待人工审批确认...'
+                        ? '已触发高风险/外部操作确认，请决定是否放行...'
                         : '正在思考并准备回复...'}
                     </span>
                   </div>
@@ -1312,9 +1582,9 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       <div className="px-3.5 pb-3 space-y-1.5">
                         {live.tools.map((t, idx) => (
                           <div key={idx} className="text-[11px] bg-surface border border-line rounded-lg px-2.5 py-1.5">
-                            <div className="flex items-center justify-between">
-                              <span className="font-mono font-medium text-ink">{t.tool}</span>
-                              <span className={t.ok ? 'text-emerald-600' : 'text-red-500'}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-medium text-ink truncate">{t.tool}</span>
+                              <span className={t.ok ? 'text-emerald-600 shrink-0' : 'text-red-500 shrink-0'}>
                                 {t.phase === 'started' ? '执行中' : t.ok ? '成功' : '失败'}
                               </span>
                             </div>
@@ -1326,15 +1596,17 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                   </div>
                 )}
 
-                {live.confirmations.map((c) => (
+                {live.confirmations.map((c) => {
+                  const { targetPreview, riskLabel, techDetail } = extractApprovalSummary(c.args);
+                  return (
                   <div key={c.confirmation_id} className="border border-amber-500/40 bg-amber-500/5 rounded-2xl p-4 space-y-3">
                     <div className="flex items-start gap-2.5">
                       <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-ink">安全确认门 · {c.title}</span>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-ink break-words">{c.title}</span>
                           <span
-                            className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                            className={`text-[11px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap shrink-0 ${
                               c.status === 'PENDING'
                                 ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                                 : c.status === 'APPROVED'
@@ -1342,42 +1614,75 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                                   : 'bg-red-500/20 text-red-700 dark:text-red-300'
                             }`}
                           >
-                            {c.status === 'PENDING' ? '待审批' : c.status === 'APPROVED' ? '已批准' : '已拒绝'}
+                            {c.status === 'PENDING' ? `${riskLabel} · 待确认` : c.status === 'APPROVED' ? '已批准' : '已拒绝'}
                           </span>
                         </div>
-                        {c.reason && <p className="text-xs text-muted mt-0.5">{c.reason}</p>}
-                        {c.args && (
-                          <pre className="mt-2 p-2.5 rounded-lg bg-surface border border-line text-[11px] font-mono overflow-x-auto text-ink">
-                            {JSON.stringify(c.args, null, 2)}
+                        {c.reason && <p className="text-xs text-muted leading-relaxed">{c.reason}</p>}
+                        {targetPreview && (
+                          <pre className="p-2.5 rounded-lg bg-surface border border-line text-[11px] font-mono overflow-x-auto text-ink whitespace-pre-wrap break-all">
+                            {targetPreview}
                           </pre>
+                        )}
+                        {techDetail && (
+                          <details className="text-[11px] text-muted">
+                            <summary className="cursor-pointer hover:text-ink select-none">查看技术细节</summary>
+                            <pre className="mt-1.5 p-2 rounded-lg bg-surface border border-line text-[11px] font-mono overflow-x-auto text-ink">
+                              {techDetail}
+                            </pre>
+                          </details>
                         )}
                       </div>
                     </div>
                     {c.status === 'PENDING' && (
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <button
                           onClick={() => handleDecision(c.confirmation_id, 'reject')}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-line text-xs text-ink hover:bg-subtle cursor-pointer"
                         >
                           <XCircle className="w-3.5 h-3.5 text-red-500" />
-                          拒绝中止
+                          拒绝
                         </button>
+                        {canAutoApprove && (
+                          <button
+                            onClick={() => handleDecision(c.confirmation_id, 'approve', true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-medium hover:bg-emerald-500/20 cursor-pointer"
+                          >
+                            <Zap className="w-3.5 h-3.5" />
+                            本会话自动放行
+                          </button>
+                        )}
                         <button
                           onClick={() => handleDecision(c.confirmation_id, 'approve')}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          批准放行
+                          批准本次
                         </button>
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
             <div ref={bottomRef} />
           </div>
+
+          {showScrollDown && (
+            <button
+              type="button"
+              onClick={() => {
+                isNearBottomRef.current = true;
+                setShowScrollDown(false);
+                scrollToBottom(false);
+              }}
+              className="sticky bottom-3 left-1/2 -translate-x-1/2 mx-auto flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface border border-line shadow-lg text-xs text-ink hover:border-brand/50 hover:text-brand transition cursor-pointer z-20"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+              <span>回到底部</span>
+            </button>
+          )}
         </div>
 
         {/* Composer */}
@@ -1504,12 +1809,12 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 className="w-full bg-transparent text-sm text-ink placeholder:text-muted resize-none px-1.5 py-1 focus:outline-none max-h-40 disabled:opacity-60"
               />
 
-              <div className="flex items-center justify-between gap-2 pt-1.5 mt-1 border-t border-line/60">
-                <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 mt-1 border-t border-line/60">
+                <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={openFilePicker}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs transition cursor-pointer shrink-0 ${
+                    className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs transition cursor-pointer shrink-0 ${
                       showFilePicker ? 'bg-brand-soft text-brand font-medium' : 'text-muted hover:text-brand hover:bg-subtle'
                     }`}
                     title="引用工作区文件 (@文件)"
@@ -1519,16 +1824,18 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                   </button>
 
                   {/* Chat Model Selector Pill */}
-                  <div className="relative" ref={modelPickerRef}>
+                  <div className="relative min-w-0" ref={modelPickerRef}>
                     <button
                       type="button"
                       disabled={readOnly}
                       onClick={() => {
                         const next = !modelMenuOpen;
+                        setApprovalMenuOpen(false);
+                        setKbMenuOpen(false);
                         setModelMenuOpen(next);
                         if (next) refreshModels();
                       }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:border-brand/50 transition cursor-pointer disabled:opacity-50 max-w-[220px] sm:max-w-[280px]"
+                      className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:border-brand/50 transition cursor-pointer disabled:opacity-50 max-w-[140px] sm:max-w-[210px]"
                       title={activeModel ? `${activeModel.provider_name} · ${activeModel.model_id}` : '选择对话模型'}
                     >
                       <ModelIcon
@@ -1680,36 +1987,59 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     )}
                   </div>
 
-                  {/* 3-Tier Knowledge Base RAG Scope Toggle */}
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    onClick={() => {
-                      const order: Array<'all' | 'personal' | 'site' | 'off'> = ['all', 'personal', 'site', 'off'];
-                      const next = order[(order.indexOf(kbScope === 'tenant' ? 'all' : kbScope) + 1) % order.length];
-                      setKbScope(next);
-                      localStorage.setItem('argiai_kb_scope', next);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs border transition cursor-pointer disabled:opacity-50 shrink-0 ${
-                      kbScope === 'off'
-                        ? 'bg-panel border-line text-muted'
-                        : 'bg-brand-soft/60 border-brand/25 text-brand'
-                    }`}
-                    title="点击切换对话知识库召回范围：全库（整站+团队+个人）/ 仅个人库 / 仅整站库 / 关闭"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                    <span className="font-medium whitespace-nowrap">
-                      {kbScope === 'all'
-                        ? '全库召回'
-                        : kbScope === 'personal'
-                          ? '个人库'
-                          : kbScope === 'site'
-                            ? '整站库'
-                            : kbScope === 'tenant'
-                              ? '团队库'
-                              : '知识库关'}
-                    </span>
-                  </button>
+                  {/* 3-Tier Knowledge Base RAG Scope Popover */}
+                  <div className="relative" ref={kbPickerRef}>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        setModelMenuOpen(false);
+                        setApprovalMenuOpen(false);
+                        setKbMenuOpen((v) => !v);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs border transition cursor-pointer disabled:opacity-50 shrink-0 ${
+                        kbScope === 'off'
+                          ? 'bg-panel border-line text-muted'
+                          : 'bg-brand-soft/60 border-brand/25 text-brand'
+                      }`}
+                      title={`知识库召回范围：${activeKbDef.label}`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span className="font-medium whitespace-nowrap hidden sm:inline">{activeKbDef.shortLabel}</span>
+                      <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                    </button>
+
+                    {kbMenuOpen && (
+                      <div className="absolute bottom-full left-0 mb-2 w-64 max-w-[88vw] bg-surface border border-line rounded-2xl shadow-2xl p-2 z-40 space-y-0.5">
+                        <div className="px-2 py-1 text-[11px] font-semibold text-ink border-b border-line mb-1">
+                          知识库召回范围
+                        </div>
+                        {KB_SCOPE_OPTIONS.map((opt) => {
+                          const selected = kbScope === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setKbScope(opt.id);
+                                localStorage.setItem('argiai_kb_scope', opt.id);
+                                setKbMenuOpen(false);
+                              }}
+                              className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                                selected ? 'bg-brand-soft/80 text-brand' : 'text-ink hover:bg-panel'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold">{opt.label}</div>
+                                <div className="text-[10.5px] text-muted leading-snug mt-0.5">{opt.desc}</div>
+                              </div>
+                              {selected && <Check className="w-3.5 h-3.5 text-brand shrink-0 mt-0.5" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
 
                   {/* Approval Mode Selector Pill */}
                   <div className="relative" ref={approvalPickerRef}>
@@ -1718,9 +2048,10 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       disabled={readOnly}
                       onClick={() => {
                         setModelMenuOpen(false);
+                        setKbMenuOpen(false);
                         setApprovalMenuOpen((v) => !v);
                       }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs border transition cursor-pointer disabled:opacity-50 shrink-0 ${activeApprovalDef.badgeClass}`}
+                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs border transition cursor-pointer disabled:opacity-50 shrink-0 ${activeApprovalDef.badgeClass}`}
                       title={`审批模式：${activeApprovalDef.label} — ${activeApprovalDef.desc}`}
                     >
                       {effectiveApprovalMode === 'always' ? (
@@ -1785,13 +2116,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     </button>
                   ) : (
                     <button
-                      onClick={handleSend}
+                      onClick={() => handleSend()}
                       disabled={readOnly || !input.trim() || !sessionId}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-accent text-surface dark:bg-brand dark:text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent text-surface dark:bg-brand dark:text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
                       title={readOnly ? '只读权限不可发送' : '发送 (Enter)'}
                     >
                       <Send className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">发送</span>
+                      <span>发送</span>
                     </button>
                   )}
                 </div>
@@ -1800,6 +2131,53 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
           </div>
         </div>
       </div>
+
+      {/* One-time Risk-Accepted Auto-Approve Confirmation Modal */}
+      {riskModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="开启全自动放行确认"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
+          onClick={() => setRiskModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-surface border border-line rounded-2xl shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center shrink-0">
+                <Zap className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-ink">开启「全自动放行（风险自担）」？</h3>
+                <p className="text-xs text-muted leading-relaxed">
+                  开启后，Agent 将在你的隔离工作区内自主完成全部文件读写、脚本执行与工具调用，全程零打断。外部写入、文件删除及相应模型积分消耗的风险由本人自行判断承担，你随时可以在底栏切回「关键确认」或「每步确认」。
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRiskModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-full border border-line text-xs text-muted hover:text-ink cursor-pointer"
+              >
+                暂不开启
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem('argiai_auto_risk_ack', '1');
+                  void commitApprovalMode('auto');
+                }}
+                className="px-4 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 cursor-pointer"
+              >
+                我已了解并开启全自动
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Right Collapsible & Resizable Workspace Files / Preview Drawer */}
       {rightOpen && (

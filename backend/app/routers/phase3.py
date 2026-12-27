@@ -1102,7 +1102,7 @@ def approve_and_send_mail(
     apr = ctn.store.get_confirmation(apr_id)
     if not apr or apr.get("status") != "PENDING":
         raise err("CONFIG_INVALID", "对应审批单已处理或不存在")
-    if not principal.can_auto_approve() and apr.get("subject") != principal.username:
+    if not principal.can_access_admin() and apr.get("subject") != principal.username:
         raise err("AUTH_FORBIDDEN", "仅发起人本人或管理员可审批该外发邮件")
 
     ctn.store.decide_confirmation(apr_id, decision=body.decision, decided_by=principal.username, note=body.note)
@@ -1341,7 +1341,7 @@ def odoo_write_approve(
         raise err("AUTH_FORBIDDEN", "无权审批其他租户 Odoo 写回单")
     if apr.get("status") != "PENDING":
         raise err("CONFIG_INVALID", "该审批单已处理")
-    if not principal.can_auto_approve() and apr.get("subject") != principal.username:
+    if not principal.can_access_admin() and apr.get("subject") != principal.username:
         raise err("AUTH_FORBIDDEN", "仅发起人本人或管理员可审批该写回单")
 
     ctn.store.decide_confirmation(approval_id, decision=body.decision, decided_by=principal.username, note=body.note)

@@ -171,7 +171,7 @@ def run_task(
             task_id=task_id,
             kind="task",
             runner=runner,
-            subject_is_admin=principal.can_auto_approve(),
+            subject_is_admin=principal.can_use_host_hermes(),
             file_refs=payload.file_refs,
         )
     )

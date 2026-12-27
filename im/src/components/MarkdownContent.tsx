@@ -19,7 +19,7 @@ type Block =
   | { type: 'heading'; level: number; text: string }
   | { type: 'quote'; lines: string[] }
   | { type: 'ul'; items: ListItemNode[] }
-  | { type: 'ol'; items: ListItemNode[] }
+  | { type: 'ol'; start: number; items: ListItemNode[] }
   | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'hr' }
   | { type: 'paragraph'; text: string };
@@ -272,14 +272,16 @@ function parseBlocks(raw: string): Block[] {
       continue;
     }
 
-    // Ordered list (supports 1. or 1) and nested indent)
+    // Ordered list (supports 1. or 1), preserves start number & nested indent)
     if (/^\s*\d+[.)]\s+/.test(line)) {
+      const firstNumMatch = line.match(/^\s*(\d+)[.)]\s+/);
+      const start = firstNumMatch ? Math.max(1, parseInt(firstNumMatch[1], 10)) : 1;
       const items: ListItemNode[] = [];
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
         items.push(parseListItem(lines[i], 'ol'));
         i += 1;
       }
-      blocks.push({ type: 'ol', items });
+      blocks.push({ type: 'ol', start, items });
       continue;
     }
 
@@ -396,7 +398,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
           }
           if (b.type === 'ol') {
             return (
-              <ol key={idx} className="list-decimal pl-5 space-y-1">
+              <ol key={idx} start={b.start} className="list-decimal pl-5 space-y-1">
                 {b.items.map((it, i) => (
                   <li key={i} style={{ marginLeft: it.indent * 16 }}>
                     {renderInline(it.text, inlineOpts)}
@@ -409,12 +411,12 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
           if (b.type === 'table') {
             return (
               <React.Fragment key={idx}>
-                <div className="overflow-x-auto my-2 rounded-xl border border-line">
-                  <table className="w-full text-xs border-collapse">
+                <div className="overflow-x-auto my-2 rounded-xl border border-line bg-surface/60">
+                  <table className="w-full min-w-[420px] text-xs border-collapse">
                     <thead className="bg-panel text-left">
                       <tr>
                         {b.headers.map((h, i) => (
-                          <th key={i} className="px-3 py-2 font-semibold text-ink border-b border-line">
+                          <th key={i} className="px-3 py-2 font-semibold text-ink border-b border-line whitespace-nowrap">
                             {renderInline(h, inlineOpts)}
                           </th>
                         ))}
@@ -422,9 +424,9 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
                     </thead>
                     <tbody>
                       {b.rows.map((row, rIdx) => (
-                        <tr key={rIdx} className="border-b last:border-b-0 border-line">
+                        <tr key={rIdx} className="border-b last:border-b-0 border-line odd:bg-surface/40 even:bg-panel/25">
                           {row.map((cell, cIdx) => (
-                            <td key={cIdx} className="px-3 py-2 text-ink/90">
+                            <td key={cIdx} className="px-3 py-2 text-ink/90 align-top">
                               {renderInline(cell, inlineOpts)}
                             </td>
                           ))}

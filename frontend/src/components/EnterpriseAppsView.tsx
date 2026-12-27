@@ -949,11 +949,12 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={queryingOdoo}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+                  disabled={queryingOdoo || !odooCfg?.url}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title={!odooCfg?.url ? '请先由管理员在后台配置 Odoo 地址' : '执行只读查询'}
                 >
                   {queryingOdoo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                  执行只读查询
+                  {odooCfg?.url ? '执行只读查询' : '尚未接入 Odoo'}
                 </button>
               </form>
 
@@ -1008,10 +1009,12 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-600 text-white text-xs font-medium cursor-pointer"
+                  disabled={!odooCfg?.url}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-600 text-white text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title={!odooCfg?.url ? '请先由管理员在后台配置 Odoo 地址' : '提交写回审批单'}
                 >
                   <ShieldAlert className="w-3.5 h-3.5" />
-                  提交写回审批单
+                  {odooCfg?.url ? '提交写回审批单' : '尚未接入 Odoo'}
                 </button>
               </form>
             </div>
@@ -1048,7 +1051,7 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                                 : 'bg-red-500/15 text-red-600'
                           }`}
                         >
-                          {a.status}
+                          {a.status === 'PENDING' ? '待审批' : a.status === 'APPROVED' ? '已批准' : a.status === 'REJECTED' ? '已拒绝' : a.status}
                         </span>
                       </div>
                       <div className="text-[11px] text-muted">{a.reason}</div>

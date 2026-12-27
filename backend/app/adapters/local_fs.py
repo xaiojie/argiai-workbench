@@ -15,17 +15,37 @@ from app.core.errors import err
 class LocalFiles:
     name = "local-fs"
 
-    def __init__(self, root: str | Path, max_read_bytes: int = 524288, max_upload_bytes: int = 10485760):
+    def __init__(
+        self,
+        root: str | Path,
+        max_read_bytes: int = 524288,
+        max_upload_bytes: int = 10485760,
+        hidden_top_dirs: set[str] | None = None,
+        blocked_top_dirs: set[str] | None = None,
+    ):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.max_read_bytes = max_read_bytes
         self.max_upload_bytes = max_upload_bytes
+        self.hidden_top_dirs = {d.strip().lower() for d in (hidden_top_dirs or set()) if d.strip()}
+        self.blocked_top_dirs = {d.strip().lower() for d in (blocked_top_dirs or set()) if d.strip()}
 
-    def resolve(self, rel: str = "") -> Path:
+    def _is_hidden_rel(self, rel_parts: tuple[str, ...]) -> bool:
+        if not rel_parts:
+            return False
+        if any(part.startswith(".") for part in rel_parts):
+            return True
+        return rel_parts[0].lower() in self.hidden_top_dirs
+
+    def resolve(self, rel: str = "", *, allow_blocked: bool = False) -> Path:
         cleaned = (rel or "").lstrip("/")
         p = (self.root / cleaned).resolve()
         if p != self.root and self.root not in p.parents:
             raise err("FILE_OUT_OF_ROOT", detail={"path": rel})
+        if not allow_blocked and p != self.root and self.blocked_top_dirs:
+            top = p.relative_to(self.root).parts[0].lower()
+            if top in self.blocked_top_dirs:
+                raise err("FILE_OUT_OF_ROOT", "禁止访问系统内部隔离目录", detail={"path": rel})
         return p
 
     def _meta(self, p: Path) -> dict[str, Any]:
@@ -54,10 +74,17 @@ class LocalFiles:
         if not p.is_dir():
             return [self._meta(p)]
         entries = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
-        return [self._meta(x) for x in entries if not x.name.startswith(".")]
+        out: list[dict[str, Any]] = []
+        for x in entries:
+            if x.name.startswith("."):
+                continue
+            if self._is_hidden_rel(x.relative_to(self.root).parts):
+                continue
+            out.append(self._meta(x))
+        return out
 
     def tree(self, q: str = "", limit: int = 300) -> list[dict[str, Any]]:
-        """递归列出工作区内所有非隐藏文件（供对话 @文件 补全使用）。"""
+        """递归列出工作区内所有非隐藏、非系统内部文件（供对话 @文件 补全与 IM 发送文件使用）。"""
         needle = q.strip().lower()
         out: list[dict[str, Any]] = []
         for p in sorted(self.root.rglob("*"), key=lambda x: x.as_posix().lower()):
@@ -66,7 +93,7 @@ class LocalFiles:
             if p.is_dir():
                 continue
             rel_parts = p.relative_to(self.root).parts
-            if any(part.startswith(".") for part in rel_parts):
+            if self._is_hidden_rel(rel_parts):
                 continue
             rel = p.relative_to(self.root).as_posix()
             if needle and needle not in rel.lower():
@@ -134,7 +161,7 @@ class LocalFiles:
             if p.is_dir():
                 continue
             rel_parts = p.relative_to(self.root).parts
-            if any(part.startswith(".") for part in rel_parts):
+            if self._is_hidden_rel(rel_parts):
                 continue
             name_l = p.name.lower()
             score = sum(3 for t in terms if t in name_l)

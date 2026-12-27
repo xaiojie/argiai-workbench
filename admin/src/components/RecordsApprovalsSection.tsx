@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -15,7 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { adminApi, downloadFileUrl, type AuthMe } from '../lib/adminApi';
-import { Badge, Card, EmptyState, formatBytes, formatTime, Modal, SectionHeader } from './UiKit';
+import { Badge, Card, EmptyState, formatAdminStatus, formatBytes, formatTime, Modal, SectionHeader } from './UiKit';
 import { MarkdownContent } from './MarkdownContent';
 
 export const RecordsSection: React.FC<{
@@ -30,7 +30,7 @@ export const RecordsSection: React.FC<{
   const [tasks, setTasks] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
   const [artifacts, setArtifacts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const [sessionDetail, setSessionDetail] = useState<any>(null);
   const [runDetail, setRunDetail] = useState<any>(null);
@@ -140,20 +140,20 @@ export const RecordsSection: React.FC<{
                 <option value="">全部状态</option>
                 {tab === 'tasks' ? (
                   <>
-                    <option value="pending">pending</option>
-                    <option value="running">running</option>
-                    <option value="waiting_approval">waiting_approval</option>
-                    <option value="done">done</option>
-                    <option value="failed">failed</option>
-                    <option value="cancelled">cancelled</option>
+                    <option value="pending">待处理</option>
+                    <option value="running">运行中</option>
+                    <option value="waiting_approval">待审批</option>
+                    <option value="done">已完成</option>
+                    <option value="failed">执行失败</option>
+                    <option value="cancelled">已取消</option>
                   </>
                 ) : (
                   <>
-                    <option value="running">running</option>
-                    <option value="waiting_approval">waiting_approval</option>
-                    <option value="succeeded">succeeded</option>
-                    <option value="failed">failed</option>
-                    <option value="stopped">stopped</option>
+                    <option value="running">运行中</option>
+                    <option value="waiting_approval">待审批</option>
+                    <option value="succeeded">执行成功</option>
+                    <option value="failed">执行失败</option>
+                    <option value="stopped">已中止</option>
                   </>
                 )}
               </select>
@@ -164,6 +164,7 @@ export const RecordsSection: React.FC<{
 
         {/* Sessions Table */}
         {tab === 'sessions' && (
+          loading && sessions.length === 0 ? <div className="py-10 text-center text-xs text-muted">正在加载会话记录…</div> :
           sessions.length === 0 ? <EmptyState text="暂无会话记录" /> : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -251,6 +252,7 @@ export const RecordsSection: React.FC<{
 
         {/* Tasks Table */}
         {tab === 'tasks' && (
+          loading && tasks.length === 0 ? <div className="py-10 text-center text-xs text-muted">正在加载正式任务…</div> :
           tasks.length === 0 ? <EmptyState text="暂无正式任务记录" /> : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -277,7 +279,7 @@ export const RecordsSection: React.FC<{
                       </td>
                       <td className="py-2.5">
                         <div className="flex items-center gap-1">
-                          <Badge tone={t.status === 'done' ? 'green' : t.status === 'failed' ? 'red' : t.status === 'running' ? 'blue' : 'amber'}>{t.status}</Badge>
+                          <Badge tone={t.status === 'done' ? 'green' : t.status === 'failed' ? 'red' : t.status === 'running' ? 'blue' : 'amber'}>{formatAdminStatus(t.status)}</Badge>
                           {t.deleted_at && <Badge tone="amber">已软删</Badge>}
                         </div>
                       </td>
@@ -330,6 +332,7 @@ export const RecordsSection: React.FC<{
 
         {/* Runs Table */}
         {tab === 'runs' && (
+          loading && runs.length === 0 ? <div className="py-10 text-center text-xs text-muted">正在加载执行记录…</div> :
           runs.length === 0 ? <EmptyState text="暂无执行记录" /> : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -354,7 +357,7 @@ export const RecordsSection: React.FC<{
                         <div className="text-muted">{r.runner} / {r.model || '—'}</div>
                       </td>
                       <td className="py-2.5">
-                        <Badge tone={r.status === 'succeeded' ? 'green' : r.status === 'failed' ? 'red' : r.status === 'running' ? 'blue' : 'amber'}>{r.status}</Badge>
+                        <Badge tone={r.status === 'succeeded' ? 'green' : r.status === 'failed' ? 'red' : r.status === 'running' ? 'blue' : 'amber'}>{formatAdminStatus(r.status)}</Badge>
                       </td>
                       <td className="py-2.5 text-[11px] text-muted">
                         <div>{formatTime(r.started_at)}</div>
@@ -402,6 +405,7 @@ export const RecordsSection: React.FC<{
 
         {/* Artifacts Table */}
         {tab === 'artifacts' && (
+          loading && artifacts.length === 0 ? <div className="py-10 text-center text-xs text-muted">正在加载归档产物…</div> :
           artifacts.length === 0 ? <EmptyState text="暂无归档产物" /> : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -535,32 +539,54 @@ export const ApprovalsSection: React.FC<{
   me: AuthMe;
   scopeTenant: string;
   onToast: (msg: string, ok?: boolean) => void;
-}> = ({ me, scopeTenant, onToast }) => {
+  onPendingCountChange?: (count: number) => void;
+}> = ({ me, scopeTenant, onToast, onPendingCountChange }) => {
   const [items, setItems] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
+  const reqSeqRef = useRef(0);
 
   const canDecide = me.is_super_admin || me.permissions.includes('approval.decide');
 
-  const load = async () => {
+  const syncPendingBadge = async (tid?: string) => {
+    try {
+      const pendingRes = await adminApi.listApprovals({ tenant_id: tid, status: 'PENDING' });
+      onPendingCountChange?.(pendingRes.items.length);
+    } catch {
+      // ignore
+    }
+  };
+
+  const load = async (targetStatus = statusFilter) => {
+    const seq = ++reqSeqRef.current;
+    const tid = scopeTenant === '*' ? undefined : scopeTenant;
     setLoading(true);
     try {
       const res = await adminApi.listApprovals({
-        tenant_id: scopeTenant === '*' ? undefined : scopeTenant,
-        status: statusFilter || undefined,
+        tenant_id: tid,
+        status: targetStatus || undefined,
       });
+      if (seq !== reqSeqRef.current) return;
       setItems(res.items);
+      if (!targetStatus) {
+        onPendingCountChange?.(res.items.filter((x: any) => x.status === 'PENDING').length);
+      } else if (targetStatus === 'PENDING') {
+        onPendingCountChange?.(res.items.length);
+      } else {
+        void syncPendingBadge(tid);
+      }
     } catch (err: any) {
+      if (seq !== reqSeqRef.current) return;
       onToast(err?.message || '加载审批列表失败', false);
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
+    void load(statusFilter);
   }, [scopeTenant, statusFilter]);
 
   const decide = async (id: string, decision: 'approve' | 'reject') => {
@@ -568,7 +594,7 @@ export const ApprovalsSection: React.FC<{
     try {
       const res = await adminApi.decideApproval(id, decision, notes[id] || '');
       onToast(`${decision === 'approve' ? '已批准放行' : '已拒绝拦截'}${res.hermes_forwarded ? '（已实时回传 Hermes 执行引擎）' : ''}`);
-      await load();
+      await load(statusFilter);
     } catch (err: any) {
       onToast(err?.message || '审批提交失败', false);
     } finally {
@@ -585,11 +611,11 @@ export const ApprovalsSection: React.FC<{
           <div className="flex items-center gap-2">
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-3 py-1.5 text-xs bg-surface border border-line rounded-xl text-ink">
               <option value="">全部状态</option>
-              <option value="PENDING">待审批 (PENDING)</option>
-              <option value="APPROVED">已批准 (APPROVED)</option>
-              <option value="REJECTED">已拒绝 (REJECTED)</option>
+              <option value="PENDING">待审批</option>
+              <option value="APPROVED">已批准</option>
+              <option value="REJECTED">已拒绝</option>
             </select>
-            <button type="button" onClick={load} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer">
+            <button type="button" onClick={() => load(statusFilter)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:bg-subtle cursor-pointer">
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               刷新
             </button>
@@ -597,7 +623,9 @@ export const ApprovalsSection: React.FC<{
         }
       />
 
-      {items.length === 0 ? (
+      {loading && items.length === 0 ? (
+        <Card><div className="py-10 text-center text-xs text-muted">正在加载高危审批单…</div></Card>
+      ) : items.length === 0 ? (
         <Card><EmptyState text="暂无匹配的高危审批单" /></Card>
       ) : (
         <div className="space-y-3">
@@ -610,7 +638,7 @@ export const ApprovalsSection: React.FC<{
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={a.status === 'PENDING' ? 'amber' : a.status === 'APPROVED' ? 'green' : 'red'}>
-                      {a.status}
+                      {formatAdminStatus(a.status)}
                     </Badge>
                     <Badge tone="brand">{a.tool_name || a.action}</Badge>
                     <span className="text-sm font-bold text-ink">{a.title}</span>

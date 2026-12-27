@@ -57,6 +57,7 @@ export const App: React.FC = () => {
   const [bots, setBots] = useState<any[]>([]);
   const [allTasks, setAllTasks] = useState<any[]>([]);
   const [activeChannelId, setActiveChannelId] = useState('');
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [filterKind, setFilterKind] = useState<FilterKind>('all');
   const [convSearch, setConvSearch] = useState('');
   const [rightDrawerOpen, setRightDrawerOpen] = useState(() =>
@@ -97,8 +98,24 @@ export const App: React.FC = () => {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setMe(null);
+      setChannels([]);
+      setActiveChannelId('');
     });
-    return () => setUnauthorizedHandler(null);
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== 'argiai_auth_token' && ev.key !== 'argiai_token') return;
+      if (!ev.newValue) {
+        setMe(null);
+        setChannels([]);
+        setActiveChannelId('');
+        return;
+      }
+      window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      setUnauthorizedHandler(null);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const refreshData = async (preferredChannelId = '') => {
@@ -176,7 +193,7 @@ export const App: React.FC = () => {
         .then((r) => setAllTasks(r.items || []))
         .catch(() => {});
     }
-  }, [rail, me]);
+  }, [rail, me, drawerTick]);
 
   if (!authChecked) {
     return (
@@ -211,6 +228,7 @@ export const App: React.FC = () => {
   const openAndSelectChannel = async (ch: any) => {
     await refreshData(ch.id);
     setActiveChannelId(ch.id);
+    setMobileChatOpen(true);
     setRail('messages');
   };
 
@@ -223,12 +241,12 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="h-screen w-screen flex bg-surface text-ink overflow-hidden">
+    <div className="h-screen w-screen flex flex-col md:flex-row bg-surface text-ink overflow-hidden">
       <I18nDomBridge portalTitle={IM_TITLES} />
       {/* Toast */}
       {toast && (
         <div
-          className={`fixed top-4 right-4 z-[60] px-4 py-2.5 rounded-2xl shadow-xl border text-xs font-medium flex items-center gap-2 ${
+          className={`fixed top-4 right-4 z-[60] px-4 py-2.5 rounded-2xl shadow-xl border text-xs font-medium flex items-center gap-2 max-w-[90vw] ${
             toast.ok
               ? 'bg-surface border-brand/30 text-ink'
               : 'bg-red-500/15 border-red-500/35 text-red-600 dark:text-red-300'
@@ -241,9 +259,9 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Column 1: Left Icon Rail (68px) */}
-      <nav className="w-[68px] border-r border-line bg-panel flex flex-col items-center justify-between py-3 shrink-0 select-none">
-        <div className="flex flex-col items-center gap-2 w-full px-2">
+      {/* Column 1: Left Icon Rail (Desktop md+ only, 76px so EN/JA labels fit cleanly) */}
+      <nav className="hidden md:flex w-[76px] border-r border-line bg-panel flex-col items-center justify-between py-3 shrink-0 select-none">
+        <div className="flex flex-col items-center gap-2 w-full px-1.5">
           <a href="/" title="返回阿吉社区" className="py-1.5 hover:opacity-85 transition">
             <BrandMark showWordmark={false} height={26} />
           </a>
@@ -264,14 +282,14 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => setRail(item.id)}
                 title={item.label}
-                className={`relative w-12 h-12 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition cursor-pointer ${
+                className={`relative w-full min-h-[48px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition cursor-pointer ${
                   on ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-ink hover:bg-subtle'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{item.label}</span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full leading-tight">{item.label}</span>
                 {item.badge > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                  <span className="absolute -top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
                     {item.badge > 99 ? '99+' : item.badge}
                   </span>
                 )}
@@ -281,7 +299,7 @@ export const App: React.FC = () => {
         </div>
 
         {/* Bottom Switchers (Community & Workbench ONLY — ZERO /admin links!) */}
-        <div className="flex flex-col items-center gap-2 w-full px-2">
+        <div className="flex flex-col items-center gap-2 w-full px-1.5">
           {billingEnabled && (
             <button
               type="button"
@@ -290,27 +308,27 @@ export const App: React.FC = () => {
                 setRechargeOpen(true);
               }}
               title={`可用积分：${creditsBalance} · 点击充值`}
-              className="w-11 h-11 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold bg-brand-soft/60 text-brand hover:bg-brand hover:text-white transition cursor-pointer"
+              className="w-full py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold bg-brand-soft/60 text-brand hover:bg-brand hover:text-white transition cursor-pointer"
             >
-              <Coins className="w-4 h-4" />
-              <span>充值</span>
+              <Coins className="w-4 h-4 shrink-0" />
+              <span className="truncate max-w-full">充值</span>
             </button>
           )}
           <a
             href="/workbench/"
             title="进入 ArgiAI 智能工作台"
-            className="w-11 h-11 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
+            className="w-full py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
           >
-            <Sparkles className="w-4 h-4" />
-            <span>工作台</span>
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full">工作台</span>
           </a>
           <a
             href="/"
             title="前往阿吉社区"
-            className="w-11 h-11 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
+            className="w-full py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
           >
-            <Compass className="w-4 h-4" />
-            <span>社区</span>
+            <Compass className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full">社区</span>
           </a>
           <LangSwitcher variant="rail" dropUp align="left" />
           <button
@@ -345,10 +363,11 @@ export const App: React.FC = () => {
       </nav>
 
       {/* Main Content Area by Rail Tab */}
+      <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
       {rail === 'messages' && (
         <>
-          {/* Column 2: Conversation List */}
-          <aside className="w-56 xl:w-64 border-r border-line bg-panel/40 flex flex-col shrink-0">
+          {/* Column 2: Conversation List (full width on mobile when chat closed, fixed sidebar on md+) */}
+          <aside className={`${mobileChatOpen ? 'hidden md:flex' : 'flex'} w-full md:w-56 xl:w-64 border-r border-line bg-panel/40 flex-col shrink-0`}>
             <div className="p-3 border-b border-line space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -380,7 +399,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRail('contacts')}
-                  className="px-2.5 py-1 rounded-xl bg-brand-soft text-brand text-[11px] font-semibold hover:bg-brand hover:text-white transition cursor-pointer"
+                  className="px-2.5 py-1 rounded-xl bg-brand-soft text-brand text-[11px] font-semibold hover:bg-brand hover:text-white transition cursor-pointer shrink-0"
                 >
                   + 建群/私聊
                 </button>
@@ -423,7 +442,10 @@ export const App: React.FC = () => {
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => setActiveChannelId(c.id)}
+                    onClick={() => {
+                      setActiveChannelId(c.id);
+                      setMobileChatOpen(true);
+                    }}
                     className={`w-full text-left px-2.5 py-2.5 rounded-2xl flex items-center gap-2.5 transition cursor-pointer ${
                       on ? 'bg-surface border border-brand/30 shadow-2xs' : 'border border-transparent hover:bg-subtle/60'
                     }`}
@@ -460,34 +482,37 @@ export const App: React.FC = () => {
             </div>
           </aside>
 
-          {/* Column 3: Chat Stream */}
-          <ChatPane
-            me={me}
-            channel={activeChannel}
-            channels={channels}
-            bots={bots}
-            emergencyMuted={Boolean(tenantPolicy?.im_emergency_muted)}
-            highlightMessageId={highlightMid}
-            rightDrawerOpen={rightDrawerOpen}
-            onToggleRightDrawer={(tab) => {
-              if (tab && (!rightDrawerOpen || rightTab !== tab)) {
-                setRightTab(tab);
-                setRightDrawerOpen(true);
-              } else {
-                setRightDrawerOpen((v) => !v);
-              }
-            }}
-            onChannelUpdated={() => refreshData(activeChannelId)}
-            onTasksChanged={() => setDrawerTick((n) => n + 1)}
-            onOpenRecharge={(hint) => {
-              setRechargeHint(hint || '');
-              setRechargeOpen(true);
-            }}
-            onCreditsChanged={refreshCredits}
-            onToast={showToast}
-          />
+          {/* Column 3: Chat Stream (full width on mobile when open, flex-1 min-w-0 on md+) */}
+          <div className={`${mobileChatOpen ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 h-full overflow-hidden`}>
+            <ChatPane
+              me={me}
+              channel={activeChannel}
+              channels={channels}
+              bots={bots}
+              emergencyMuted={Boolean(tenantPolicy?.im_emergency_muted)}
+              highlightMessageId={highlightMid}
+              rightDrawerOpen={rightDrawerOpen}
+              onMobileBack={() => setMobileChatOpen(false)}
+              onToggleRightDrawer={(tab) => {
+                if (tab && (!rightDrawerOpen || rightTab !== tab)) {
+                  setRightTab(tab);
+                  setRightDrawerOpen(true);
+                } else {
+                  setRightDrawerOpen((v) => !v);
+                }
+              }}
+              onChannelUpdated={() => refreshData(activeChannelId)}
+              onTasksChanged={() => setDrawerTick((n) => n + 1)}
+              onOpenRecharge={(hint) => {
+                setRechargeHint(hint || '');
+                setRechargeOpen(true);
+              }}
+              onCreditsChanged={refreshCredits}
+              onToast={showToast}
+            />
+          </div>
 
-          {/* Column 4: Collapsible Right Drawer (「任务」看板 + 群设置与文件) */}
+          {/* Column 4: Collapsible Right Drawer (Flex side-by-side on lg+, slide-over on < lg) */}
           {rightDrawerOpen && activeChannel && (
             <RightDrawer
               me={me}
@@ -509,34 +534,54 @@ export const App: React.FC = () => {
       )}
 
       {rail === 'employees' && (
-        <DigitalEmployeesPane me={me} onOpenChannel={openAndSelectChannel} onToast={showToast} />
+        <DigitalEmployeesPane
+          me={me}
+          onOpenChannel={openAndSelectChannel}
+          onBotsChanged={() => refreshData(activeChannelId)}
+          onToast={showToast}
+        />
       )}
 
       {rail === 'tasks' && (
         <div className="flex-1 flex flex-col h-full min-w-0 bg-surface overflow-hidden">
-          <header className="h-14 px-5 border-b border-line flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-ink">任务（唯一执行主账）</h2>
-              <p className="text-[11px] text-muted">所有在 Argi IM 中「转为工作」的任务均统一汇总于此，与工作台实时同步</p>
+          <header className="h-14 px-5 border-b border-line flex items-center justify-between gap-2 shrink-0">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-ink truncate">任务（唯一执行主账）</h2>
+              <p className="text-[11px] text-muted truncate">所有在 Argi IM 中「转为工作」的任务均统一汇总于此，与工作台实时同步</p>
             </div>
             <a
               href="/workbench/?tab=tasks"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-brand text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand text-white text-xs font-semibold shrink-0"
             >
-              前往工作台执行空间 <ArrowUpRight className="w-3.5 h-3.5" />
+              工作台任务 <ArrowUpRight className="w-3.5 h-3.5" />
             </a>
           </header>
-          <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+          <div className="flex-1 overflow-y-auto p-4 md:p-5 space-y-2.5">
             {allTasks.length === 0 ? (
               <div className="py-12 text-center text-xs text-muted">暂无任务，可在任意会话中点击消息「转为工作」发起。</div>
             ) : (
-              allTasks.map((t) => (
+              allTasks.map((t) => {
+                const statusLabel =
+                  t.status === 'pending'
+                    ? '待执行'
+                    : t.status === 'running'
+                      ? '执行中'
+                      : t.status === 'waiting_approval'
+                        ? '待确认'
+                        : t.status === 'done'
+                          ? '已完成'
+                          : t.status === 'failed'
+                            ? '执行异常'
+                            : t.status === 'cancelled'
+                              ? '已取消'
+                              : t.status;
+                return (
                 <div key={t.id} className="p-4 rounded-2xl bg-panel border border-line flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-mono text-muted">{t.id}</span>
                       <span className="text-sm font-bold text-ink truncate">{t.title}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-soft text-brand">{t.status}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-soft text-brand shrink-0">{statusLabel}</span>
                     </div>
                     <p className="text-xs text-muted line-clamp-1 mt-1">{t.description}</p>
                   </div>
@@ -547,10 +592,55 @@ export const App: React.FC = () => {
                     查看回执 →
                   </a>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
+      )}
+      </div>
+
+      {/* Mobile Bottom Navigation Bar (< md) — restores full 390px width for chat & prevents off-screen controls */}
+      {!(rail === 'messages' && mobileChatOpen) && (
+        <nav className="md:hidden h-14 border-t border-line bg-panel flex items-center justify-around px-1 shrink-0 select-none">
+          {[
+            { id: 'messages' as const, label: '消息', icon: MessageSquare, badge: totalUnread },
+            { id: 'contacts' as const, label: '通讯录', icon: Users, badge: 0 },
+            { id: 'employees' as const, label: '数字员工', icon: Bot, badge: 0 },
+            { id: 'tasks' as const, label: '任务', icon: CheckSquare, badge: 0 },
+          ].map((item) => {
+            const Icon = item.icon;
+            const on = rail === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setRail(item.id);
+                  setMobileChatOpen(false);
+                }}
+                className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-medium cursor-pointer ${
+                  on ? 'text-brand font-semibold' : 'text-muted'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="absolute top-0.5 right-1/4 min-w-[15px] h-3.5 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                    {item.badge > 99 ? '99+' : item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <a
+            href="/workbench/"
+            className="flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-medium text-muted hover:text-brand"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>工作台</span>
+          </a>
+        </nav>
       )}
       <ImRechargeModal
         open={rechargeOpen}

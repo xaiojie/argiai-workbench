@@ -62,9 +62,13 @@ export const AdminLogin: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const acc = account.trim();
+    if (!acc || !password) {
+      setError('请输入管理员账号和密码');
+      return;
+    }
     setLoading(true);
     try {
-      const acc = account.trim() || 'owner';
       const res = await adminApi.login(acc, password, remember);
       setToken(res.token, remember);
       setSavedAccount(remember ? acc : '');
@@ -94,7 +98,7 @@ export const AdminLogin: React.FC<{
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4" autoComplete="on">
+        <form onSubmit={handleSubmit} className="space-y-4" autoComplete="on" noValidate>
           <div>
             <label htmlFor="admin-user" className="block text-xs font-medium text-muted mb-1.5">管理员账号</label>
             <div className="relative">
@@ -105,9 +109,8 @@ export const AdminLogin: React.FC<{
                 type="text"
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
-                placeholder="owner"
+                placeholder="请输入管理员账号"
                 autoComplete="username"
-                required
                 className="w-full pl-10 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 transition"
               />
             </div>
@@ -125,7 +128,6 @@ export const AdminLogin: React.FC<{
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="请输入管理员密码"
                 autoComplete="current-password"
-                required
                 className="w-full pl-10 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 transition"
               />
             </div>
@@ -165,7 +167,7 @@ export const AdminLogin: React.FC<{
         <div className="mt-6 pt-4 border-t border-line space-y-2.5">
           <div className="flex items-center gap-2 text-[11px] text-muted">
             <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-            <span>HS256 JWT 同源单点登录，严格校验 RBAC 后台权限</span>
+            <span>企业级多租户单点登录，严格校验 RBAC 后台权限</span>
           </div>
           <div className="flex items-center justify-center gap-4 text-xs">
             <a href="/" className="text-muted hover:text-brand">← 阿吉社区</a>

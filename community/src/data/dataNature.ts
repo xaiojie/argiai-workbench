@@ -27,9 +27,10 @@ export function isSample(item?: { dataNature?: DataNatureCode }): boolean {
   return (item?.dataNature ?? SITE_DATA_NATURE) !== "LIVE_VERIFIED";
 }
 
-/** 提供方显示名：示例内容在名称后标一次，真实内容原样 */
+/** 提供方显示名：示例内容在名称后标一次，避免重复拼接（示例）（示例） */
 export function providerLabel(name: string, item?: { dataNature?: DataNatureCode }): string {
   const n = (name || "").trim();
   if (!n) return n;
-  return isSample(item) ? `${n}${SAMPLE_MARK}` : n;
+  if (!isSample(item)) return n;
+  return n.endsWith(SAMPLE_MARK) || n.endsWith("(示例)") ? n : `${n}${SAMPLE_MARK}`;
 }

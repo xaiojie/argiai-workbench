@@ -49,9 +49,9 @@ export function setToken(token: string, remember = true): void {
 
 export function getSavedAccount(): string {
   try {
-    return localStorage.getItem(LAST_ACCOUNT_KEY) || 'owner';
+    return localStorage.getItem(LAST_ACCOUNT_KEY) || '';
   } catch {
-    return 'owner';
+    return '';
   }
 }
 
@@ -429,7 +429,7 @@ export const adminApi = {
   updateSystemSettings: (body: any) => req('/api/admin/system/settings', { method: 'PUT', body: JSON.stringify(body) }),
   purgeRevokedTokens: () => req<{ purged: number }>('/api/admin/system/tokens/purge', { method: 'POST' }),
 
-  listAuditLogs: (params?: { tenant_id?: string; action?: string; target_type?: string; actor?: string; q?: string; limit?: number }) =>
+  listAuditLogs: (params?: { tenant_id?: string; action?: string; target_type?: string; actor?: string; q?: string; limit?: number; offset?: number }) =>
     req<{ items: any[]; total: number }>(`/api/admin/audit-logs${qs(params || {})}`),
 
   // Analytics & Token Usage

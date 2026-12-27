@@ -130,7 +130,9 @@ export function WayCmsArticle({
               </span>
             ) : null}
             <span className="argi-cms-kind">{article.kind || "文章"}</span>
-            {article.status_label ? <span className="way-tag way-tag-green">{article.status_label}</span> : null}
+            {article.status_label && article.status_label.trim() !== (article.kind || "文章").trim() ? (
+              <span className="way-tag way-tag-green">{article.status_label}</span>
+            ) : null}
             {article.translated_lang && article.orig_title ? (
               <button
                 type="button"
@@ -174,7 +176,15 @@ export function WayCmsArticle({
                 type="button"
                 className="way-btn way-btn-ghost"
                 aria-pressed={faved}
-                onClick={() => setFaved(toggleFav(routeKey))}
+                onClick={() =>
+                  setFaved(
+                    toggleFav(routeKey, {
+                      title: displayTitle,
+                      kind: article.kind || "文章",
+                      module: mod,
+                    }),
+                  )
+                }
               >
                 <Bookmark size={14} fill={faved ? "currentColor" : "none"} />
                 {faved ? "已收藏" : "收藏"}

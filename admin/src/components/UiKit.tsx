@@ -1,5 +1,45 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+
+export function formatCny(val?: number | string | null, decimals = 4): string {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n)) return `¥${(0).toFixed(decimals)}`;
+  return n < 0 ? `-¥${Math.abs(n).toFixed(decimals)}` : `¥${n.toFixed(decimals)}`;
+}
+
+const ADMIN_STATUS_MAP: Record<string, string> = {
+  pending: '待处理',
+  queued: '排队中',
+  running: '运行中',
+  waiting_approval: '待审批',
+  done: '已完成',
+  succeeded: '执行成功',
+  completed: '已完成',
+  failed: '执行失败',
+  cancelled: '已取消',
+  canceled: '已取消',
+  stopped: '已中止',
+  PENDING: '待审批',
+  APPROVED: '已批准',
+  REJECTED: '已拒绝',
+  EXPIRED: '已过期',
+  paid: '已支付',
+  pending_review: '待人工审核',
+  refunded: '已退款',
+  sandbox: '模拟支付',
+  wechat: '微信支付',
+  alipay: '支付宝',
+  epay: '易支付',
+  stripe: 'Stripe',
+  manual_qr: '对公/收款码',
+  redeem_code: '兑换码',
+};
+
+export function formatAdminStatus(status?: string | null): string {
+  const s = String(status || '').trim();
+  if (!s) return '—';
+  return ADMIN_STATUS_MAP[s] || ADMIN_STATUS_MAP[s.toLowerCase()] || s;
+}
 
 export function formatTime(iso?: string | null): string {
   if (!iso) return '—';
@@ -82,9 +122,21 @@ export const Modal: React.FC<{
   wide?: boolean;
   children: React.ReactNode;
 }> = ({ open, title, subtitle, onClose, wide = false, children }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -99,6 +151,7 @@ export const Modal: React.FC<{
           </div>
           <button
             type="button"
+            aria-label="关闭弹窗"
             onClick={onClose}
             className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-subtle cursor-pointer"
           >

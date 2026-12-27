@@ -19,7 +19,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { adminApi, type AuthMe } from '../lib/adminApi';
-import { Badge, Card, EmptyState, formatTime, Modal, SectionHeader, ToggleSwitch } from './UiKit';
+import { Badge, Card, EmptyState, formatAdminStatus, formatCny, formatTime, Modal, SectionHeader, ToggleSwitch } from './UiKit';
 import { ModelIcon } from './ModelIcon';
 
 const StatCard: React.FC<{
@@ -445,8 +445,8 @@ export const BillingSection: React.FC<{
             />
             <StatCard
               label="近 14 日测算毛利"
-              value={`¥${Number(summary.period_gross_profit_cny || 0).toFixed(4)}`}
-              sub={`上游估算 API 成本 ¥${Number(summary.period_upstream_cost_cny || 0).toFixed(4)}`}
+              value={formatCny(summary.period_gross_profit_cny, 4)}
+              sub={`上游估算 API 成本 ${formatCny(summary.period_upstream_cost_cny, 4)}`}
               icon={TrendingUp}
               tone={(summary.period_gross_profit_cny || 0) >= 0 ? 'emerald' : 'amber'}
             />
@@ -1047,9 +1047,9 @@ export const BillingSection: React.FC<{
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-ink">{o.title}</span>
                             <Badge tone={o.status === 'paid' ? 'green' : o.status === 'refunded' ? 'red' : 'amber'}>
-                              {o.status}
+                              {formatAdminStatus(o.status)}
                             </Badge>
-                            <Badge tone="brand">{o.channel}</Badge>
+                            <Badge tone="brand">{formatAdminStatus(o.channel)}</Badge>
                             <span className="text-muted">@{o.username}</span>
                           </div>
                           <div className="text-[10px] font-mono text-muted mt-0.5">

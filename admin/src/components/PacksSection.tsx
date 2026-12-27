@@ -32,7 +32,7 @@ type Dialog =
 
 type Save = (action: () => Promise<unknown>, success: string, selectSlug?: string) => Promise<void>;
 
-function PackEditor({ dialog, save }: { dialog: Extract<Dialog, { mode: 'create' | 'version' }>; save: Save }) {
+function PackEditor({ dialog, save, onCancel }: { dialog: Extract<Dialog, { mode: 'create' | 'version' }>; save: Save; onCancel: () => void }) {
   const { t } = useI18n();
   const [manifest, setManifest] = useState(() => JSON.stringify(dialog.mode === 'create' ? starter : dialog.source.manifest, null, 2));
   const [slug, setSlug] = useState('');
@@ -78,15 +78,18 @@ function PackEditor({ dialog, save }: { dialog: Extract<Dialog, { mode: 'create'
         {!parsed && <p className="mt-1 text-red-600 dark:text-red-300">请输入有效的 JSON 对象。</p>}
         <p className={note + ' mt-2'}>{'每个模板须包含 {input}。预览和人工交接都需要审批，系统不会自动对外发布。'}</p>
       </div>
-      <button className={primary} disabled={!parsed || duplicate || !version.trim() || (dialog.mode === 'create' && !name.trim())}>
-        {dialog.mode === 'create' ? '新建行业包' : '新增版本'}
-      </button>
+      <div className="flex items-center justify-end gap-2 pt-2">
+        <button type="button" className={secondary} onClick={onCancel}>取消</button>
+        <button className={primary} disabled={!parsed || duplicate || !version.trim() || (dialog.mode === 'create' && !name.trim())}>
+          {dialog.mode === 'create' ? '新建行业包' : '新增版本'}
+        </button>
+      </div>
     </form>
   );
 }
 
-function GrantEditor({ dialog, catalog, save }: {
-  dialog: Extract<Dialog, { mode: 'grant' }>; catalog: PackCatalog; save: Save;
+function GrantEditor({ dialog, catalog, save, onCancel }: {
+  dialog: Extract<Dialog, { mode: 'grant' }>; catalog: PackCatalog; save: Save; onCancel: () => void;
 }) {
   const { pack } = dialog;
   const tenants = catalog.tenants.filter((v) => v.status === 'active');
@@ -100,15 +103,19 @@ function GrantEditor({ dialog, catalog, save }: {
           {tenants.map((item) => <option key={item.id} value={item.id} data-no-i18n="true">{item.name} ({item.id})</option>)}
         </select>
       </label>
-      {tenant && (
-        <GrantFields key={tenant} tenant={tenant} current={current} pack={pack} initialVersion={dialog.version} save={save} />
+      {tenant ? (
+        <GrantFields key={tenant} tenant={tenant} current={current} pack={pack} initialVersion={dialog.version} save={save} onCancel={onCancel} />
+      ) : (
+        <div className="flex justify-end">
+          <button type="button" className={secondary} onClick={onCancel}>取消</button>
+        </div>
       )}
     </div>
   );
 }
 
-function GrantFields({ tenant, current, pack, initialVersion, save }: {
-  tenant: string; current?: PackGrant; pack: IndustryPack; initialVersion?: string; save: Save;
+function GrantFields({ tenant, current, pack, initialVersion, save, onCancel }: {
+  tenant: string; current?: PackGrant; pack: IndustryPack; initialVersion?: string; save: Save; onCancel: () => void;
 }) {
   const { t } = useI18n();
   const [version, setVersion] = useState(initialVersion || current?.version || pack.active_version);
@@ -162,9 +169,12 @@ function GrantFields({ tenant, current, pack, initialVersion, save }: {
         </label>
       )}
       <p className={note}>选择其他版本可为单个租户灰度发布或回滚，不影响其他租户。</p>
-      <button className={primary} disabled={!version || (preserve && current?.version === version)}>
-        {current ? '更新授权' : '发放授权'}
-      </button>
+      <div className="flex items-center justify-end gap-2 pt-2">
+        <button type="button" className={secondary} onClick={onCancel}>取消</button>
+        <button className={primary} disabled={!version || (preserve && current?.version === version)}>
+          {current ? '更新授权' : '发放授权'}
+        </button>
+      </div>
     </form>
   );
 }
@@ -197,14 +207,17 @@ function PackDialog({ dialog, catalog, close, onSaved }: {
       wide={dialog.mode === 'inspect' || dialog.mode === 'create' || dialog.mode === 'version'}
       onClose={() => { if (!saving) close(); }}>
       <fieldset disabled={saving} className="min-w-0 text-xs text-ink disabled:opacity-60">
-        {(dialog.mode === 'create' || dialog.mode === 'version') && <PackEditor dialog={dialog} save={save} />}
+        {(dialog.mode === 'create' || dialog.mode === 'version') && <PackEditor dialog={dialog} save={save} onCancel={close} />}
         {dialog.mode === 'inspect' && (
           <>
             <code>{dialog.source.version}</code>
             <pre className="p-3 mt-2 bg-panel rounded-xl leading-5 whitespace-pre-wrap break-words">{JSON.stringify(dialog.source.manifest, null, 2)}</pre>
+            <div className="flex justify-end mt-3">
+              <button type="button" className={secondary} onClick={close}>关闭</button>
+            </div>
           </>
         )}
-        {dialog.mode === 'grant' && <GrantEditor dialog={dialog} catalog={catalog} save={save} />}
+        {dialog.mode === 'grant' && <GrantEditor dialog={dialog} catalog={catalog} save={save} onCancel={close} />}
         {dialog.mode === 'publish' && (
           <div className="space-y-4">
             <div className="flex gap-3 items-center">
@@ -216,9 +229,12 @@ function PackDialog({ dialog, catalog, close, onSaved }: {
                 ? '此版本将成为新授权的默认版本，已授权的租户继续使用原版本。'
                 : '下架后暂停新增和调整授权，已有授权保持有效。'}
             </p>
-            <button className={dialog.listed ? primary : danger} onClick={() => void save(
-              () => adminApi.publishPack(dialog.pack.id, dialog.version, dialog.listed), t('目录已更新'),
-            )}>确认</button>
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" className={secondary} onClick={close}>取消</button>
+              <button className={dialog.listed ? primary : danger} onClick={() => void save(
+                () => adminApi.publishPack(dialog.pack.id, dialog.version, dialog.listed), t('目录已更新'),
+              )}>确认</button>
+            </div>
           </div>
         )}
         {dialog.mode === 'revoke' && (
@@ -229,7 +245,10 @@ function PackDialog({ dialog, catalog, close, onSaved }: {
               <code>{dialog.grant.version}</code>
             </div>
             <p className={note}>撤销后，该租户将无法继续使用此行业包。请确认目标租户。</p>
-            <button className={danger} onClick={() => void save(() => adminApi.revokePack(dialog.grant.id), t('授权已撤销'))}>撤销授权</button>
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" className={secondary} onClick={close}>取消</button>
+              <button className={danger} onClick={() => void save(() => adminApi.revokePack(dialog.grant.id), t('授权已撤销'))}>撤销授权</button>
+            </div>
           </div>
         )}
       </fieldset>

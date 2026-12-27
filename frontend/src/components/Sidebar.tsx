@@ -15,12 +15,15 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Pin,
   Plus,
+  Search,
   Settings,
   ShieldAlert,
   Sun,
   Trash2,
   UserRound,
+  Webhook,
   X,
 } from 'lucide-react';
 import type { HealthSummary, Session } from '../types/api';
@@ -64,11 +67,11 @@ interface SidebarProps {
 
 const NAV_ITEMS: Array<{ id: Exclude<NavTab, 'profile'>; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'chat', label: '我的助理', icon: MessageSquare },
-  { id: 'im', label: 'Argi IM 协作', icon: MessagesSquare },
+  { id: 'im', label: '外部渠道与推送', icon: Webhook },
   { id: 'tasks', label: '任务', icon: CheckSquare },
   { id: 'brain', label: '第二大脑', icon: Brain },
   { id: 'apps', label: '企业应用', icon: Briefcase },
-  { id: 'settings', label: '能力与配置', icon: Settings },
+  { id: 'settings', label: '能力与扩展', icon: Settings },
 ];
 
 const LEFT_DEFAULT_W = 256;
@@ -114,9 +117,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const widthRef = useRef(width);
   widthRef.current = width;
 
-  // Inline session rename state
+  // Inline session rename, confirm delete, search & pin state
   const [editingId, setEditingId] = useState('');
   const [editingTitle, setEditingTitle] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [sessionSearch, setSessionSearch] = useState('');
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('argiai_pinned_sessions') || '[]');
+      return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const togglePinSession = (sid: string) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(sid) ? prev.filter((id) => id !== sid) : [sid, ...prev];
+      try {
+        localStorage.setItem('argiai_pinned_sessions', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const displaySessions = React.useMemo(() => {
+    const q = sessionSearch.trim().toLowerCase();
+    const list = q ? sessions.filter((s) => (s.title || '').toLowerCase().includes(q)) : sessions;
+    return [...list].sort((a, b) => {
+      const pa = pinnedIds.includes(a.id) ? 1 : 0;
+      const pb = pinnedIds.includes(b.id) ? 1 : 0;
+      return pb - pa;
+    });
+  }, [sessions, sessionSearch, pinnedIds]);
 
   // Account menu popover
   const [accountOpen, setAccountOpen] = useState(false);
@@ -338,8 +373,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
               </span>
-              {item.id === 'chat' && pendingApprovals > 0 && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+              {item.id === 'tasks' && pendingApprovals > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0"
+                  title={`有 ${pendingApprovals} 条待处理审批`}
+                >
                   <ShieldAlert className="w-3 h-3" />
                   {pendingApprovals}
                 </span>
@@ -377,38 +415,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Sessions Section */}
-      <div className="px-3 pt-2 pb-1.5 flex items-center justify-between shrink-0">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-muted">最近会话</span>
-        {!readOnly && (
-          <button
-            onClick={() => {
-              onSelectTab('chat');
-              onCreateSession();
-              onCloseMobile();
-            }}
-            className="inline-flex items-center gap-1 text-xs text-brand hover:bg-brand-soft px-2 py-1 rounded-full font-medium transition cursor-pointer"
-            title="新建对话"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>新建</span>
-          </button>
+      <div className="px-3 pt-2 pb-1.5 space-y-1.5 shrink-0">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium uppercase tracking-wider text-muted">最近会话</span>
+          {!readOnly && (
+            <button
+              onClick={() => {
+                onSelectTab('chat');
+                onCreateSession();
+                onCloseMobile();
+              }}
+              className="inline-flex items-center gap-1 text-xs text-brand hover:bg-brand-soft px-2 py-1 rounded-full font-medium transition cursor-pointer"
+              title="新建对话"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>新建</span>
+            </button>
+          )}
+        </div>
+        {sessions.length > 3 && (
+          <div className="relative">
+            <Search className="w-3 h-3 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              value={sessionSearch}
+              onChange={(e) => setSessionSearch(e.target.value)}
+              placeholder="搜索历史会话..."
+              className="w-full pl-7 pr-6 py-1 text-[11px] bg-surface border border-line rounded-lg text-ink placeholder:text-muted focus:outline-none focus:border-brand/50"
+            />
+            {sessionSearch && (
+              <button
+                type="button"
+                onClick={() => setSessionSearch('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink cursor-pointer"
+                aria-label="清空搜索"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-2.5 pb-3 space-y-0.5">
-        {sessions.length === 0 ? (
+        {displaySessions.length === 0 ? (
           <div className="px-3 py-6 text-center text-xs text-muted">
-            暂无会话，点击上方「新建」开始对话
+            {sessionSearch ? '未找到匹配的会话' : '暂无会话，点击上方「新建」开始对话'}
           </div>
         ) : (
-          sessions.map((s) => {
+          displaySessions.map((s) => {
             const isSelected = activeTab === 'chat' && s.id === activeSessionId;
             const isEditing = editingId === s.id;
+            const isPinned = pinnedIds.includes(s.id);
+            const isConfirmingDel = confirmDeleteId === s.id;
             return (
               <div
                 key={s.id}
                 onClick={() => {
-                  if (isEditing) return;
+                  if (isEditing || isConfirmingDel) return;
                   onSelectTab('chat');
                   onSelectSession(s.id);
                   onCloseMobile();
@@ -444,10 +507,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <Check className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                ) : isConfirmingDel ? (
+                  <div className="flex items-center justify-between gap-1.5 flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
+                    <span className="text-[11px] text-red-600 dark:text-red-400 font-medium truncate">确认删除此会话？</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId('');
+                          onDeleteSession(s.id);
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-medium hover:bg-red-700 cursor-pointer"
+                      >
+                        删除
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId('')}
+                        className="px-1.5 py-0.5 rounded-md border border-line text-[10px] text-muted hover:text-ink cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <>
-                    <span className="truncate flex-1">{s.title}</span>
+                    <span className="flex items-center gap-1.5 truncate flex-1">
+                      {isPinned && <Pin className="w-3 h-3 text-brand shrink-0" />}
+                      <span className="truncate">{s.title}</span>
+                    </span>
                     <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePinSession(s.id);
+                        }}
+                        className={`p-1 rounded-md hover:bg-subtle transition cursor-pointer ${isPinned ? 'text-brand' : 'text-muted hover:text-brand'}`}
+                        title={isPinned ? '取消置顶' : '置顶会话'}
+                      >
+                        <Pin className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -464,7 +564,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onDeleteSession(s.id);
+                          setConfirmDeleteId(s.id);
                         }}
                         className="p-1 rounded-md hover:bg-subtle text-muted hover:text-red-500 transition cursor-pointer"
                         title="删除会话"
@@ -592,7 +692,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }`}
             >
               <Icon className="w-4 h-4" />
-              {item.id === 'chat' && pendingApprovals > 0 && (
+              {item.id === 'tasks' && pendingApprovals > 0 && (
                 <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" />
               )}
               {item.id === 'im' && unreadNotifications > 0 && (

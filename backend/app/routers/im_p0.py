@@ -847,7 +847,7 @@ def create_channel_task_api(
                 task_id=task["id"],
                 kind="task",
                 runner=runner,
-                subject_is_admin=principal.can_auto_approve(),
+                subject_is_admin=principal.can_use_host_hermes(),
             )
         )
         run_id = run_obj["id"]
@@ -908,7 +908,7 @@ def run_channel_task_api(
             task_id=task["id"],
             kind="task",
             runner=runner,
-            subject_is_admin=principal.can_auto_approve(),
+            subject_is_admin=principal.can_use_host_hermes(),
         )
     )
     if channel_id and card_msg_id:

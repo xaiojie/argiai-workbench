@@ -10,6 +10,7 @@ export interface AuthMe {
   is_super_admin?: boolean;
   can_access_admin?: boolean;
   can_auto_approve?: boolean;
+  can_use_host_hermes?: boolean;
   display_name?: string;
   avatar_color?: string;
   avatar_url?: string;
@@ -137,6 +138,15 @@ export interface ChatMessage {
   reasoning?: string;
   refs?: string[];
   created_at: string;
+}
+
+export interface ToolTraceItem {
+  tool: string;
+  phase: string;
+  ok: boolean;
+  preview?: string;
+  args?: any;
+  auto_passed?: boolean;
 }
 
 export interface RunRecord {
