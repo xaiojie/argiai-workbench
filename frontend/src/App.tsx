@@ -181,7 +181,7 @@ export const App: React.FC = () => {
 
   const selectSessionAndRemember = (id: string, uidOverride?: string) => {
     setActiveSessionId(id);
-    const key = lastSessionStorageKey(uidOverride || packUser.id || subject);
+    const key = lastSessionStorageKey(uidOverride || subject);
     if (key && id) {
       try {
         localStorage.setItem(key, id);
@@ -201,7 +201,7 @@ export const App: React.FC = () => {
         return;
       }
       setSessions(res.items);
-      const savedKey = lastSessionStorageKey(uidOverride || packUser.id || subject);
+      const savedKey = lastSessionStorageKey(uidOverride || subject);
       const rememberedSid = savedKey ? localStorage.getItem(savedKey) || '' : '';
       if (preferredSessionId && res.items.some((s) => s.id === preferredSessionId)) {
         selectSessionAndRemember(preferredSessionId, uidOverride);
@@ -243,6 +243,10 @@ export const App: React.FC = () => {
       return;
     }
     setSessionExpired(false);
+    if (fromFreshLogin || (subject && subject !== sub)) {
+      setActiveSessionId('');
+      setSessions([]);
+    }
     setSubject(sub);
     setAuthChecked(true);
     let preferredSid = requestedSession;
