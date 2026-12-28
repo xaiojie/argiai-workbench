@@ -270,6 +270,35 @@ def test_phase3_kb_mail_odoo_and_evolution_lab(client: TestClient, auth_headers:
     assert retro.status_code == 200
     pid = retro.json()["item"]["id"]
 
+    # Verify evolution_retrospective properly settles token usage with source_scene='evolution_lab' when LLM responds
+    ctn = client.app.state.container
+    orig_model_cfg = ctn.model_config
+    orig_make_mc = ctn.make_model_client
+
+    class _FakeEvoMc:
+        def chat(self, messages, max_tokens=900):
+            return {
+                "content": '{"title":"计费回归提案","diagnosis":"测试诊断","proposed_content":"新提示词","sandbox_prompt":"请测试"}',
+                "model": "deepseek-chat",
+                "usage": {"prompt_tokens": 120, "completion_tokens": 80, "total_tokens": 200},
+                "ms": 42,
+            }
+
+    try:
+        ctn.model_config = lambda tenant_id="default": {"has_key": True, "base_url": "https://mock.local/v1", "model": "deepseek-chat"}
+        ctn.make_model_client = lambda tenant_id="default": _FakeEvoMc()
+        retro_billed = client.post("/api/evolution/retrospective", headers=auth_headers, json={"focus": "billing-check"})
+        assert retro_billed.status_code == 200
+        assert retro_billed.json()["item"]["title"] == "计费回归提案"
+        with ctn.store._conn() as con:
+            row = con.execute(
+                "SELECT source_scene, total_tokens FROM token_usage WHERE source_scene='evolution_lab' AND total_tokens=200 ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        assert row is not None and row["source_scene"] == "evolution_lab" and int(row["total_tokens"]) == 200
+    finally:
+        ctn.model_config = orig_model_cfg
+        ctn.make_model_client = orig_make_mc
+
     cmp_res = client.post(f"/api/evolution/proposals/{pid}/sandbox-compare", headers=auth_headers, json={})
     assert cmp_res.status_code == 200 and cmp_res.json()["item"]["status"] == "tested"
 

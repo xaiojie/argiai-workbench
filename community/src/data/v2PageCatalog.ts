@@ -2917,7 +2917,6 @@ const listPage = (
   eyebrow,
   title,
   summary,
-  filters,
   /* P0-3：筛选维度不得多于内容可分化度。
      条目不足 15 条的列表页只保留 2 个筛选项，避免"6 条内容配 6 个筛选"。 */
   filters: filters.slice(0, items.length >= 15 ? filters.length : 2),

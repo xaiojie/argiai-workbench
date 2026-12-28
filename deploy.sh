@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# ArgiAI 一体化一键部署与启动脚本（阿吉社区 `/` + 智能工作台 `/workbench/` + 管理后台 `/admin/`）
+# ArgiAI 四端一体化一键部署与启动脚本（阿吉社区 `/` + Argi IM `/im/` + 智能工作台 `/workbench/` + 多租户管理后台 `/admin/`）
 # 兼容 Linux 云服务器与 macOS / Windows Docker Desktop：
 # - 自动生成随机 ARGI_AUTH_SECRET、HERMES_LLM_PROXY_KEY 与 HERMES_BEARER
 # - 自动初始化持久化目录（含 var/avatars、var/cms_media、var/hermes、workspace/tenants）与 10000:10000 权限
-# - 自动校验 MySQL 8.0+/8.4 配置与容器健康就绪
+# - 自动校验 MySQL 8.0+/8.4 配置与容器健康就绪（自动升级至 Schema v13 · 71 张 InnoDB 表）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-echo "============================================================="
-echo "  ArgiAI · 三端一体化部署（社区 / 工作台 / 多租户管理后台）"
-echo "============================================================="
+echo "====================================================================="
+echo "  ArgiAI · 四端一体化部署（社区 / Argi IM / 工作台 / 多租户管理后台）"
+echo "====================================================================="
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "[ERROR] 未检测到 docker，请先安装 Docker Engine（Linux）或 Docker Desktop（Mac/Win）。" >&2
@@ -62,7 +62,7 @@ if [ "${HERMES_LLM_PROXY_KEY:-}" = "argiai-internal-llm-proxy-token-2026" ] || [
 fi
 
 if [[ "${ARGI_DB_URL:-}" == mysql://* ]] || [[ "${ARGI_DB_URL:-}" == mysql+pymysql://* ]]; then
-  echo "[INFO] 数据库模式：MySQL 8.0+ / 8.4（已配置 ARGI_DB_URL，启动时自动初始化/升级 Schema v4 共 20 张表）"
+  echo "[INFO] 数据库模式：MySQL 8.0+ / 8.4（已配置 ARGI_DB_URL，启动时自动初始化/升级 Schema v13 共 71 张表）"
 else
   echo "[INFO] 数据库模式：本地 SQLite WAL（生产环境请在 .env 设置 ARGI_DB_URL=mysql://...）"
 fi
@@ -81,7 +81,7 @@ if [ "$(uname -s)" = "Linux" ]; then
   chown -R 10000:10000 var workspace 2>/dev/null || true
 fi
 
-echo "[INFO] 正在构建并启动 Hermes（最小权限加固）+ Backend + Frontend（含 /、/workbench/、/admin/）..."
+echo "[INFO] 正在构建并启动 Hermes（最小权限加固）+ Backend + Frontend（含 /、/im/、/workbench/、/admin/）..."
 docker compose up -d --build
 
 WEB_PORT="${ARGI_WEB_PORT:-5180}"
@@ -91,6 +91,7 @@ for i in $(seq 1 60); do
     echo ""
     echo "[OK] ArgiAI 全栈服务已启动就绪！"
     echo "     阿吉社区门户：http://127.0.0.1:${WEB_PORT}/"
+    echo "     Argi IM 独立端：http://127.0.0.1:${WEB_PORT}/im/"
     echo "     智能工作台  ：http://127.0.0.1:${WEB_PORT}/workbench/"
     echo "     管理后台    ：http://127.0.0.1:${WEB_PORT}/admin/ （前台不暴露入口，仅通过此 URL 直达）"
     echo "     默认超管账号：${ARGI_ADMIN_USER:-owner}"

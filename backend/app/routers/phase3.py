@@ -1492,18 +1492,19 @@ def generate_retrospective_proposal(
             raw = (resp.get("content") or "").strip()
             if raw:
                 try:
+                    retro_prompt = f"{cur_prompt}\n{run_brief}\n{body.focus}"
                     settle_simple_chat_call(
                         ctn,
-                        tenant_id=msg["tenant_id"],
+                        tenant_id=principal.tenant_id,
                         user_id=principal.user_id,
                         username=principal.username,
                         is_super_admin=principal.is_super_admin,
                         model=resp.get("model") or cfg.get("model") or "",
                         raw_usage=resp.get("usage"),
-                        prompt_text=msg["body"][:4000],
+                        prompt_text=retro_prompt[:4000],
                         completion_text=raw,
                         latency_ms=int(resp.get("ms") or 0),
-                        source_scene="mail_ai",
+                        source_scene="evolution_lab",
                     )
                 except Exception:
                     pass

@@ -1973,7 +1973,8 @@ def list_connector_logs(
     return {"items": items, "total": len(items)}
 
 
-@router.api_route("/connectors/{cid}/webhook", methods=["GET", "POST"])
+@router.get("/connectors/{cid}/webhook", operation_id="external_im_webhook_get")
+@router.post("/connectors/{cid}/webhook", operation_id="external_im_webhook_post")
 async def external_im_webhook(
     cid: str,
     request: Request,

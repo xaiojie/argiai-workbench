@@ -337,7 +337,8 @@ def redeem_credit_code(
 
 
 # ==================== 第三方支付异步回调（免 JWT，独立验签） ====================
-@router.api_route("/webhooks/epay", methods=["GET", "POST"])
+@router.get("/webhooks/epay", operation_id="webhook_epay_get")
+@router.post("/webhooks/epay", operation_id="webhook_epay_post")
 async def webhook_epay(request: Request, ctn: Container = Depends(get_container)):
     params = dict(request.query_params)
     if request.method == "POST":
