@@ -14,7 +14,6 @@ import {
   Plus,
   RefreshCw,
   Send,
-  Sparkles,
   Trash2,
   Users,
   X,
@@ -208,7 +207,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <button
             type="button"
             onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand text-white text-xs font-medium hover:opacity-90 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" /> 新建
           </button>
@@ -286,7 +285,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand text-white text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-surface text-xs font-semibold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> 立即新建项目
             </button>
@@ -307,7 +306,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <button
                     type="button"
                     onClick={handleNewProjectSession}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" /> 新建项目对话
                   </button>
@@ -454,7 +453,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAddDlv((v) => !v)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand text-white text-xs font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-accent text-surface text-xs font-medium cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" /> 归档新交付物/新版本
                   </button>
@@ -493,7 +492,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     />
                     <div className="flex justify-end gap-2">
                       <button type="button" onClick={() => setShowAddDlv(false)} className="px-3 py-1.5 rounded-lg border border-line cursor-pointer">取消</button>
-                      <button type="submit" className="px-4 py-1.5 rounded-lg bg-brand text-white font-medium cursor-pointer">保存交付物版本</button>
+                      <button type="submit" className="px-4 py-1.5 rounded-lg bg-accent text-surface font-medium cursor-pointer">保存交付物版本</button>
                     </div>
                   </form>
                 )}
@@ -575,9 +574,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setTeamModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
                   >
-                    <Sparkles className="w-3.5 h-3.5" /> 发起多智能体团队协作
+                    <Users className="w-3.5 h-3.5" /> 发起多智能体团队协作
                   </button>
                 </div>
 
@@ -693,7 +692,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </div>
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 rounded-xl border border-line text-xs cursor-pointer">取消</button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-brand text-white text-xs font-semibold cursor-pointer">创建项目</button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-accent text-surface text-xs font-semibold cursor-pointer">创建项目</button>
             </div>
           </form>
         </div>

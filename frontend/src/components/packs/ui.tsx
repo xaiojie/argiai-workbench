@@ -2,10 +2,10 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { ApiError } from '../../lib/api';
 
-export const field = 'w-full min-w-0 px-3 py-2 rounded-xl border border-line bg-surface text-sm text-ink outline-none focus:border-brand/60 focus:ring-2 focus:ring-brand/10';
-export const primary = 'inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium cursor-pointer bg-accent text-surface hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40';
-export const secondary = 'inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full border border-line bg-surface text-sm text-ink hover:bg-subtle cursor-pointer disabled:cursor-not-allowed disabled:opacity-40';
-export const card = 'rounded-2xl border border-line bg-surface';
+export const field = 'w-full min-w-0 px-3 py-2 rounded-lg border border-line bg-surface text-sm text-ink outline-none focus:border-brand';
+export const primary = 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer bg-accent text-surface hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40';
+export const secondary = 'inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-line bg-surface text-xs font-medium text-ink hover:bg-subtle cursor-pointer disabled:cursor-not-allowed disabled:opacity-40';
+export const card = 'rounded-lg border border-line bg-surface';
 
 export const scopes = { site: '平台公共知识', workspace: '当前工作空间', instance: '当前行业包' };
 export const methods = { csv: 'CSV 文件', manual: '手动录入' };
@@ -21,7 +21,7 @@ export function errorMessage(e: unknown) {
 }
 
 export function Alert({ children }: { children: ReactNode }) {
-  return <div role="alert" className="px-3 py-2 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 text-sm break-words">{children}</div>;
+  return <div role="alert" className="px-3 py-2 rounded-lg border border-red-500/20 bg-red-500/8 text-red-700 dark:text-red-300 text-xs break-words">{children}</div>;
 }
 
 export function Field({ title, children }: { title: string; children: ReactNode }) {
@@ -41,7 +41,7 @@ export function Dialog({ title, busy, onClose, children, footer }: {
     return () => el.close();
   }, []);
   return <dialog ref={dialog} aria-label={title} onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}
-    className="m-auto w-[min(94vw,620px)] max-w-none max-h-[93dvh] overflow-hidden rounded-2xl bg-surface text-ink border border-line shadow-2xl backdrop:bg-black/35">
+    className="m-auto w-[min(94vw,620px)] max-w-none max-h-[93dvh] overflow-hidden rounded-xl bg-surface text-ink border border-line shadow-xl backdrop:bg-black/40">
     <div className="flex flex-col max-h-[91dvh]">
       <header className="px-5 py-4 border-b border-line flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold">{title}</h2>

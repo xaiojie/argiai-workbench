@@ -25,7 +25,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Square,
   Upload,
   Users,
@@ -1235,7 +1234,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                       onClick={() => toggleFileRef(file.path)}
                       className={`px-2.5 py-1 text-xs rounded-full border transition cursor-pointer ${
                         referenced
-                          ? 'bg-brand text-white border-brand'
+                          ? 'bg-accent text-surface border-brand'
                           : 'border-line text-muted hover:text-ink hover:border-brand/40'
                       }`}
                       title="引用到当前输入框"
@@ -1389,17 +1388,14 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
         >
           <div className="max-w-3xl mx-auto space-y-5">
             {messages.length === 0 && !live && (
-              <div className="py-10 text-center space-y-4">
-                <div className="w-12 h-12 rounded-2xl bg-brand-soft border border-brand/20 mx-auto flex items-center justify-center">
-                  <Sparkles className="w-5 h-5 text-brand" />
-                </div>
-                <div>
-                  <h3 className="text-base font-semibold text-ink">你好，今天要一起完成什么任务？</h3>
-                  <p className="text-xs text-muted mt-1">
-                    输入 <code className="px-1 py-0.5 rounded bg-brand-soft text-brand font-mono">@</code> 快捷引用工作区文件或拖拽上传；日常沙箱读写默认顺畅自动执行，可在下方随时切换「全自动放行」。
+              <div className="py-12 space-y-6">
+                <div className="space-y-1.5">
+                  <h3 className="text-lg font-semibold tracking-tight text-ink">今天要处理什么工作？</h3>
+                  <p className="text-xs text-muted">
+                    输入 <code className="px-1 py-0.5 rounded bg-subtle text-ink font-mono">@</code> 引用工作区文件，或直接拖拽上传。
                   </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 text-left">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
                   {[
                     '列出当前工作区目录里的所有文件并做分类摘要',
                     '帮我起草一份本周项目推进计划并保存到 plan.md',
@@ -1408,7 +1404,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     <button
                       key={sample}
                       onClick={() => setInput(sample)}
-                      className="p-3.5 rounded-2xl bg-panel border border-line hover:border-brand/40 hover:bg-brand-soft/30 text-xs text-ink leading-relaxed transition text-left cursor-pointer"
+                      className="p-3 rounded-lg bg-surface border border-line hover:bg-panel hover:border-ink/25 text-xs text-ink/90 leading-relaxed transition text-left cursor-pointer"
                     >
                       {sample}
                     </button>
@@ -1835,7 +1831,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                           onClick={() => toggleFileRef(f.path)}
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition cursor-pointer font-mono ${
                             checked
-                              ? 'bg-brand text-white border-brand'
+                              ? 'bg-accent text-surface border-brand'
                               : 'bg-surface text-ink border-line hover:border-brand/40'
                           }`}
                         >
@@ -1849,7 +1845,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               </div>
             )}
 
-            <div className="bg-panel border border-line rounded-2xl p-2.5 focus-within:border-brand/50 focus-within:ring-2 focus-within:ring-brand/10 transition">
+            <div className="bg-panel border border-line rounded-xl p-2.5 focus-within:border-ink/35 transition">
               <textarea
                 ref={textareaRef}
                 rows={2}
@@ -2345,7 +2341,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               <button type="button" onClick={() => setPromoteOpen(false)} className="px-4 py-1.5 rounded-xl border border-line text-xs cursor-pointer">
                 取消
               </button>
-              <button type="submit" disabled={promoting} className="px-4 py-1.5 rounded-xl bg-brand text-white text-xs font-semibold cursor-pointer">
+              <button type="submit" disabled={promoting} className="px-4 py-1.5 rounded-xl bg-accent text-surface text-xs font-semibold cursor-pointer">
                 {promoting ? '正在创建…' : '确认转为任务'}
               </button>
             </div>

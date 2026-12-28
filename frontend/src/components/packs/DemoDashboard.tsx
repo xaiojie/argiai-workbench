@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BadgeCheck,
+  Bot,
   ChartNoAxesCombined,
   ChevronRight,
   ClipboardList,
@@ -10,7 +11,6 @@ import {
   Package,
   RotateCcw,
   ScanLine,
-  Sparkles,
   TriangleAlert,
   Wallet,
   X,
@@ -33,9 +33,9 @@ type Props = {
   onClear: () => void;
 };
 export const actionStyle =
-  'rounded-lg bg-brand text-white inline-flex gap-2 items-center justify-center text-xs font-semibold px-4 py-2.5 hover:opacity-90';
-const linkStyle = 'text-brand text-xs font-semibold hover:underline';
-const frame = 'bg-surface rounded-2xl border border-line min-w-0 overflow-hidden';
+  'rounded-lg bg-accent text-surface inline-flex gap-1.5 items-center justify-center text-xs font-medium px-3.5 py-2 hover:opacity-90 transition';
+const linkStyle = 'text-brand text-xs font-medium hover:underline';
+const frame = 'bg-surface rounded-lg border border-line min-w-0 overflow-hidden';
 const status = {
   low_stock: '库存偏低',
   sales_drop: '销量下滑',
@@ -48,10 +48,10 @@ const status = {
   已验收: '已验收',
 };
 const tones = {
-  error: 'bg-red-500/10 text-red-600 dark:text-red-300',
-  warn: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  info: 'text-brand bg-brand-soft',
+  error: 'bg-red-500/8 text-red-700 dark:text-red-300 border border-red-500/20',
+  warn: 'bg-amber-500/8 text-amber-700 dark:text-amber-300 border border-amber-500/20',
+  success: 'bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20',
+  info: 'text-muted bg-subtle border border-line',
 };
 const actions: Record<string, string> = {
   'engineering-material': '起草催料单',
@@ -92,7 +92,7 @@ function Kpis({ data, engineering, open }: { data: BusinessData; engineering: bo
     ? [ClipboardList, BadgeCheck, ScanLine, TriangleAlert]
     : [ChartNoAxesCombined, Wallet, RotateCcw, TriangleAlert];
   return (
-    <section className={frame + ' grid grid-cols-2 lg:grid-cols-4 py-1 lg:py-5'} aria-label="关键指标">
+    <section className={frame + ' grid grid-cols-2 lg:grid-cols-4'} aria-label="关键指标">
       {data.kpis.map((k, i) => {
         const Icon = icons[i] || ChartNoAxesCombined;
         return (
@@ -100,19 +100,15 @@ function Kpis({ data, engineering, open }: { data: BusinessData; engineering: bo
             key={k.id}
             onClick={() => open(destinations[k.id])}
             className={
-              'text-left hover:bg-panel p-3.5 sm:px-5 lg:py-0 space-y-1.5 lg:border-l border-line first:border-none ' +
-              (i % 2 ? 'border-l' : '')
+              'text-left hover:bg-panel/70 px-4 py-3.5 sm:px-5 sm:py-4 space-y-1 transition lg:border-l border-line first:border-none ' +
+              (i % 2 ? 'border-l' : '') + (i >= 2 ? ' border-t lg:border-t-0' : '')
             }
           >
             <div className="flex items-center gap-1.5 text-xs text-muted">
-              <span
-                className={'p-1.5 rounded-lg ' + [tones.info, tones.success, 'bg-blue-500/10 text-blue-500', tones.warn][i]}
-              >
-                <Icon size={14} />
-              </span>
-              {k.label}
+              <Icon size={13} className="text-muted shrink-0" />
+              <span>{k.label}</span>
             </div>
-            <p className="text-xl lg:text-2xl font-bold tracking-tight tabular-nums">{k.value}</p>
+            <p className="text-xl lg:text-2xl font-semibold tracking-tight tabular-nums text-ink">{k.value}</p>
             <p className="text-[11px] text-muted">{k.sub}</p>
           </button>
         );
@@ -347,44 +343,44 @@ export function DemoDashboard({ demo, data, scope, tab, query, onSelect, onTask,
     return (
       <aside
         className={
-          'min-w-0 rounded-2xl p-5 flex flex-col border border-brand/15 bg-gradient-to-br from-brand/10 to-surface via-surface ' +
-          (compact ? '' : 'xl:min-h-[360px]')
+          'min-w-0 rounded-lg p-5 flex flex-col border border-line bg-surface ' +
+          (compact ? '' : 'xl:min-h-[340px]')
         }
       >
-        <div className="flex items-center gap-2.5">
-          <span className="rounded-xl bg-brand text-white p-2">
-            <Sparkles size={19} />
+        <div className="flex items-center gap-2.5 pb-3.5 border-b border-line">
+          <span className="w-8 h-8 rounded-md bg-panel border border-line text-ink flex items-center justify-center shrink-0">
+            <Bot size={16} />
           </span>
-          <div>
-            <h2 className="font-semibold text-sm">阿吉 · {engineering ? '项目' : '运营'}助理</h2>
-            <p className="text-muted text-[11px] mt-0.5">{engineering ? '基于项目工单的样例建议' : '基于全店数据的样例建议'}</p>
+          <div className="min-w-0">
+            <h2 className="font-semibold text-sm text-ink">阿吉 · {engineering ? '项目' : '运营'}助理</h2>
+            <p className="text-muted text-[11px]">{engineering ? '按项目工单生成建议' : '按全店数据生成建议'}</p>
           </div>
         </div>
-        <div className="my-6 space-y-2">
-          <h3 className="font-semibold text-sm">
+        <div className="my-5 space-y-2">
+          <h3 className="font-semibold text-sm text-ink">
             {isOrder(row) ? row.alert_title : row.name.split('（')[0] + (priority(row) ? '需要补货' : '')}
           </h3>
-          <p className="text-[13px] text-ink/75 leading-6">
+          <p className="text-[13px] text-muted leading-6">
             {!isOrder(row) && (priority(row) ? '当前库存 ' + units(row.stock_qty) + '，' : '')}
             {!isOrder(row) && row.alert_title + '。'}
             {row.alert_reason}
           </p>
           {!compact && (
-            <button onClick={() => view(itemId)} className="inline-flex items-center gap-1 text-xs text-muted hover:text-brand">
+            <button onClick={() => view(itemId)} className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink transition pt-1">
               <FileText size={13} />
               {itemId} · 查看依据
             </button>
           )}
         </div>
-        <div className="mt-auto flex flex-col gap-3">
+        <div className="mt-auto flex flex-col gap-2.5 pt-2">
           {demo.can_run && (
             <button className={actionStyle} onClick={() => onDraft(workflow, itemId)}>
-              <FilePenLine size={15} />
+              <FilePenLine size={14} />
               {actions[workflow]}
             </button>
           )}
-          <button className={linkStyle} onClick={() => onWorkflow(itemId)}>
-            更多助手操作
+          <button className="text-xs text-muted hover:text-ink font-medium py-1 transition" onClick={() => onWorkflow(itemId)}>
+            更多操作
           </button>
         </div>
       </aside>
@@ -422,7 +418,7 @@ export function DemoDashboard({ demo, data, scope, tab, query, onSelect, onTask,
               onClick={() => view(recordId(row))}
               className="w-full flex items-center gap-4 text-left px-5 py-4 hover:bg-panel"
             >
-              <Sparkles size={17} className="text-brand shrink-0" />
+              <Bot size={16} className="text-muted shrink-0" />
               <div className="flex-1">
                 <div className="font-medium text-sm">{row.alert_title}</div>
                 <div className="mt-1 text-xs text-muted">

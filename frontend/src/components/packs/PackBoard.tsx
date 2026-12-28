@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, BookOpen, Check, ChevronRight, ClipboardCheck, ClipboardList, Download, FileCheck2, FileText,
-  LayoutDashboard, PackageCheck, Pencil, Plug, Plus, ReceiptText, Sparkles, Workflow, X,
+  ArrowLeft, BookOpen, Bot, Check, ChevronRight, ClipboardCheck, ClipboardList, Download, FileCheck2, FileText,
+  LayoutDashboard, PackageCheck, Pencil, Plug, Plus, ReceiptText, Workflow, X,
 } from 'lucide-react';
 import { packs, type Catalog, type Instance, type PackTask } from './api';
 import { Alert, Field, access, card, dateTime, errorMessage, field, methods, primary, scopes, secondary } from './ui';
@@ -13,13 +13,13 @@ const statuses = {
   WAITING_APPROVAL: '待审批', REJECTED: '已驳回', INVALIDATED: '已失效',
   UNKNOWN_EXTERNAL_RESULT: '待核对外部回执', SUCCEEDED: '已完成', FAILED: '执行失败',
 };
-const actionButton = 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer';
+const actionButton = 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-accent text-surface hover:opacity-90 cursor-pointer transition';
 const linkButton = 'inline-flex items-center gap-1 text-xs font-medium text-brand cursor-pointer hover:underline';
 const stats = [
-  { status: '', label: '可见任务', icon: ClipboardList, color: 'bg-brand-soft text-brand' },
-  { status: 'WAITING_APPROVAL', label: '待审批', icon: ClipboardCheck, color: 'bg-blue-500/10 text-blue-600 dark:text-blue-300' },
-  { status: 'UNKNOWN_EXTERNAL_RESULT', label: '待核对回执', icon: ReceiptText, color: 'bg-amber-500/10 text-amber-700 dark:text-amber-300' },
-  { status: 'SUCCEEDED', label: '已完成', icon: PackageCheck, color: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
+  { status: '', label: '可见任务', icon: ClipboardList, color: 'text-muted' },
+  { status: 'WAITING_APPROVAL', label: '待审批', icon: ClipboardCheck, color: 'text-muted' },
+  { status: 'UNKNOWN_EXTERNAL_RESULT', label: '待核对回执', icon: ReceiptText, color: 'text-muted' },
+  { status: 'SUCCEEDED', label: '已完成', icon: PackageCheck, color: 'text-muted' },
 ];
 
 export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowledge, initialTask, refresh, onSettings, history }: {
@@ -112,7 +112,7 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
     { id: 'tasks', label: '任务与审批', icon: FileCheck2, count: actionable.length },
   ] }];
   if (active) {
-    groups[0].items.push({ id: 'ask', label: '行业助手', icon: Sparkles });
+    groups[0].items.push({ id: 'ask', label: '行业助手', icon: Bot });
     groups.push({ title: industry + '业务', items: manifest.workflows.map(w => ({
       id: 'workflow:' + w.id, label: w.name, icon: w.action === 'preview' ? FileText : ClipboardCheck,
     })) });
@@ -131,12 +131,12 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
     && (!query || [t.title, t.input, t.id, t.target, statuses[t.status]].some(s => s.toLowerCase().includes(query.toLowerCase()))));
   const suggestion = actionable[0];
 
-  const assistant = <aside className="flex flex-col gap-4 p-5 rounded-2xl border border-brand/15 bg-linear-to-br from-brand-soft to-surface min-w-0">
-    <div className="flex items-center gap-2.5">
-      <span className="p-2 rounded-xl bg-brand text-white"><Sparkles size={18}/></span>
+  const assistant = <aside className="flex flex-col gap-4 p-5 rounded-lg border border-line bg-surface min-w-0">
+    <div className="flex items-center gap-2.5 pb-3 border-b border-line">
+      <span className="w-8 h-8 rounded-md bg-panel border border-line text-ink flex items-center justify-center shrink-0"><Bot size={16}/></span>
       <div>
-        <h2 className="font-semibold text-sm">阿吉 · {engineering ? '项目' : ecommerce ? '运营' : '行业'}助手</h2>
-        <p className="text-xs text-muted mt-1">根据当前实例的任务状态提示</p>
+        <h2 className="font-semibold text-sm text-ink">阿吉 · {engineering ? '项目' : ecommerce ? '运营' : '行业'}助手</h2>
+        <p className="text-xs text-muted mt-0.5">按当前实例任务状态提示</p>
       </div>
     </div>
     {error || !loaded ? <p className="text-sm text-muted">{error ? '暂时无法读取任务' : '正在加载…'}</p> : suggestion ? <>

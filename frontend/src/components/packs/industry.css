@@ -1,44 +1,37 @@
-.industry-workspace:not(.dark *) {
-  --bg-panel: #f5f6fb;
-  --text-ink: #1c2337;
-  --text-muted: #64708b;
-  --border-line: #e3e7f0;
-  --brand-purple: #6841e9;
-  --brand-purple-soft: #f0ebff;
-  --color-panel: var(--bg-panel);
-  --color-ink: var(--text-ink);
-  --color-muted: var(--text-muted);
-  --color-line: var(--border-line);
-  --color-brand: var(--brand-purple);
-  --color-brand-soft: var(--brand-purple-soft);
+/* 行业工作区严格继承主工作台 Minimal Slate Design Tokens，确保四端视觉零割裂 */
+.industry-workspace {
   color: var(--text-ink);
 }
 .industry-nav-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.625rem;
   width: 100%;
   cursor: pointer;
   text-align: left;
-  padding: 0.63rem 0.75rem;
-  border-radius: 0.55rem;
-  font-size: 0.84rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.45rem;
+  font-size: 0.8125rem;
   line-height: 1.25rem;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 .industry-nav-item:not([aria-current]) {
-  color: color-mix(in srgb, var(--text-ink) 55%, var(--text-muted));
+  color: var(--text-muted);
+}
+.industry-nav-item:not([aria-current]):hover {
+  color: var(--text-ink);
 }
 .industry-workspace button:not(:disabled) {
   cursor: pointer;
 }
 .industry-workspace button:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.45;
 }
 .industry-workspace button:focus-visible,
 .industry-workspace form[role='search']:focus-within {
-  outline: 2px solid var(--brand-purple);
-  outline-offset: 2px;
+  outline: 1.5px solid var(--brand-primary);
+  outline-offset: 1px;
 }
 .industry-drawer {
   inset-block: 0;
@@ -47,26 +40,29 @@
   max-height: none;
   background: var(--bg-surface);
   color: var(--text-ink);
+  border-right: 1px solid var(--border-line);
   overflow-y: auto;
-  box-shadow: 0 0 50px #15213c21;
+  box-shadow: 0 12px 32px rgba(15, 17, 21, 0.16);
 }
 .industry-drawer::backdrop {
-  background: #12193350;
+  background: rgba(15, 17, 21, 0.36);
 }
 .industry-table {
   width: 100%;
   text-align: left;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
+  border-collapse: collapse;
 }
 .industry-table th {
   background: var(--bg-panel);
   color: var(--text-muted);
   font-weight: 500;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 .industry-table :is(th, td) {
-  padding: 0.88rem 1rem;
+  padding: 0.72rem 0.9rem;
   border-block: 1px solid var(--border-line);
 }
 .industry-table td {
@@ -79,17 +75,20 @@
   display: block;
   font-size: 0.7rem;
   color: var(--text-muted);
-  margin-top: 0.25rem;
+  margin-top: 0.2rem;
 }
 .industry-table .number {
   white-space: nowrap;
 }
 .industry-table .status {
-  font-size: 0.7rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
   font-weight: 500;
   white-space: nowrap;
-  padding: 0.25rem 0.38rem;
-  border-radius: 0.35rem;
+  padding: 0.18rem 0.45rem;
+  border-radius: 0.3rem;
 }
 .industry-table .row-action {
   white-space: nowrap;
@@ -98,29 +97,29 @@
 }
 @media (max-width: 1279px) {
   .industry-table :is(th, td) {
-    padding-inline: 0.7rem;
+    padding-inline: 0.65rem;
   }
 }
 @media (max-width: 639px) {
   .industry-table {
-    font-size: 0.72rem;
+    font-size: 0.74rem;
   }
   .industry-table :is(th, td) {
-    padding: 0.8rem 0.45rem;
+    padding: 0.68rem 0.45rem;
   }
   .industry-table th {
-    font-size: 0.67rem;
+    font-size: 0.68rem;
   }
   .industry-table small {
-    font-size: 0.61rem;
+    font-size: 0.62rem;
   }
   .industry-table :is(.status, .number) {
-    font-size: 0.66rem;
+    font-size: 0.68rem;
   }
   .industry-table :is(th, td):first-child {
-    padding-left: 0.85rem;
+    padding-left: 0.8rem;
   }
   .industry-table :is(th, td):last-child {
-    padding-right: 0.85rem;
+    padding-right: 0.8rem;
   }
 }

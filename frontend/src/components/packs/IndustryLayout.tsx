@@ -61,16 +61,16 @@ export function IndustryLayout({
               key={id}
               type="button"
               aria-current={active === id ? 'page' : undefined}
-              className={'industry-nav-item ' + (active === id ? 'bg-brand-soft font-semibold text-brand' : 'hover:bg-subtle')}
+              className={'industry-nav-item ' + (active === id ? 'bg-subtle font-medium text-ink' : 'hover:bg-subtle/60')}
               onClick={() => {
                 drawer.current?.close();
                 onSelect(id);
               }}
             >
-              <Icon size={17} />
+              <Icon size={15} className={active === id ? 'text-brand shrink-0' : 'shrink-0'} />
               {label}
               {!!count && (
-                <span className="ml-auto rounded-md px-1.5 py-0.5 bg-brand-soft text-brand text-[11px] font-semibold">
+                <span className="ml-auto rounded px-1.5 py-0.5 bg-panel border border-line text-muted text-[11px] font-medium tabular-nums">
                   {count}
                 </span>
               )}
@@ -151,7 +151,7 @@ export function IndustryLayout({
           search
         )}
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden lg:block w-[212px] shrink-0 bg-surface border-r border-line overflow-y-auto">{nav}</aside>
+        <aside className="hidden lg:block w-[206px] shrink-0 bg-panel border-r border-line overflow-y-auto">{nav}</aside>
         <dialog
           ref={drawer}
           aria-label="行业导航"

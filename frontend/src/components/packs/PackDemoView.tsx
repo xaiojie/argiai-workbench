@@ -410,7 +410,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug, onOpenFormalSe
           )}
         </div>
 
-        {tab === 'connect' ? <section className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+        {tab === 'connect' ? <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
           <h2 className="font-semibold">{demo.brand_name}</h2>
           <p className="text-xs text-muted">{demo.sample_badge}。本环境的审批结果保存在租户共享样例中，推送 IM 或关联项目将写入真实协作记录。</p>
           <div className="flex flex-wrap gap-3 items-center">
@@ -434,7 +434,7 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug, onOpenFormalSe
         {/* 审批队列与交付报告 */}
         {tab === 'approvals' && (
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(230px,26%)_minmax(0,1fr)] gap-4 items-start">
-            <aside className="rounded-2xl border border-line bg-surface p-3 space-y-2">
+            <aside className="rounded-lg border border-line bg-surface p-3 space-y-2">
               <div className="flex items-center justify-between px-1">
                 <h2 className="text-xs font-semibold text-ink">交付与审批队列 ({data.tasks.length})</h2>
                 <button type="button" disabled={revising || Boolean(busyKey)} onClick={() => load()} className="p-1 rounded hover:bg-subtle text-muted cursor-pointer" title="刷新审批状态">
@@ -457,11 +457,11 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug, onOpenFormalSe
                         setError('');
                         setRevising(false);
                       }}
-                      className={`w-full text-left p-3 rounded-xl border transition cursor-pointer space-y-1 ${
-                        active ? 'border-brand bg-brand-soft/50' : 'border-line/70 hover:bg-subtle/60'
+                      className={`w-full text-left p-2.5 rounded-md border transition cursor-pointer space-y-1 ${
+                        active ? 'border-ink/30 bg-panel' : 'border-line/70 hover:bg-subtle/60'
                       }`}
                     >
-                      <div className="text-xs font-semibold text-ink line-clamp-2">{d.title}</div>
+                      <div className="text-xs font-medium text-ink line-clamp-2">{d.title}</div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <span className={`px-1.5 py-0.5 rounded border ${st.cls}`}>{st.label}</span>
                         <span className="text-muted font-mono">{d.id.slice(-6)} · v{d.revision}</span>
@@ -473,11 +473,11 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug, onOpenFormalSe
             </aside>
 
             {activeDlv ? (
-              <article id="pack-demo-detail" className="rounded-2xl border border-line bg-surface p-5 space-y-4 min-w-0">
+              <article id="pack-demo-detail" className="rounded-lg border border-line bg-surface p-5 space-y-4 min-w-0">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${DLV_STATUS_META[activeDlv.status].cls}`}>
+                      <span className={`text-[11px] font-medium px-2 py-0.5 rounded border ${DLV_STATUS_META[activeDlv.status].cls}`}>
                         {DLV_STATUS_META[activeDlv.status].label}
                       </span>
                       <span className="text-[11px] font-mono text-muted">修订 v{activeDlv.revision}</span>

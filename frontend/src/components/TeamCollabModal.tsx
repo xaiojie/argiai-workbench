@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Copy,
   Loader2,
-  Sparkles,
   Users,
   X,
   XCircle,
@@ -234,10 +233,10 @@ export const TeamCollabModal: React.FC<TeamCollabModalProps> = ({
                 <button
                   type="submit"
                   disabled={running || !goal.trim()}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer disabled:opacity-50"
                 >
-                  {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                  {running ? '主控拆解与多专家并行执行中…' : '立即启动数字员工团队协作'}
+                  {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Users className="w-3.5 h-3.5" />}
+                  {running ? '主控拆解与多专家并行执行中…' : '启动数字员工团队协作'}
                 </button>
               </div>
             </form>
@@ -267,7 +266,7 @@ export const TeamCollabModal: React.FC<TeamCollabModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setResult(null)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand text-white text-xs cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent text-surface text-xs cursor-pointer"
                   >
                     再发起一次协作
                   </button>

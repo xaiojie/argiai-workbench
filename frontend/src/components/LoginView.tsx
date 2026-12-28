@@ -147,28 +147,22 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
       <div className="fixed top-4 right-4 z-30">
         <LangSwitcher variant="pill" />
       </div>
-      <div className="w-full max-w-sm bg-surface border border-line rounded-3xl shadow-sm p-7">
-        <div className="mb-5 space-y-2.5">
-          <BrandMark height={28} />
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand uppercase tracking-wider">
-              <span className="w-1.5 h-1.5 rounded-full bg-brand" />
-              ArgiAI · 智能工作台
-            </div>
-            <p className="text-xs text-muted mt-1">智能对话助理 · 群聊协作 · 安全确认门 · 第二大脑</p>
-          </div>
+      <div className="w-full max-w-sm bg-surface border border-line rounded-xl p-7">
+        <div className="mb-6 space-y-2">
+          <BrandMark height={26} />
+          <p className="text-xs text-muted">登录 ArgiAI 智能工作台</p>
         </div>
 
         {hasExtraModes && (
-          <div className="flex items-center gap-1 p-1 mb-5 rounded-2xl bg-panel border border-line text-xs">
+          <div className="flex items-center gap-1 p-1 mb-5 rounded-lg bg-panel border border-line text-xs">
             <button
               type="button"
               onClick={() => {
                 setMode('password');
                 setError('');
               }}
-              className={`flex-1 py-1.5 rounded-xl font-medium transition cursor-pointer ${
-                mode === 'password' ? 'bg-surface text-brand shadow-2xs' : 'text-muted hover:text-ink'
+              className={`flex-1 py-1.5 rounded-md font-medium transition cursor-pointer ${
+                mode === 'password' ? 'bg-surface text-ink border border-line' : 'text-muted hover:text-ink'
               }`}
             >
               密码登录
@@ -180,8 +174,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
                   setMode('phone');
                   setError('');
                 }}
-                className={`flex-1 py-1.5 rounded-xl font-medium transition cursor-pointer ${
-                  mode === 'phone' ? 'bg-surface text-brand shadow-2xs' : 'text-muted hover:text-ink'
+                className={`flex-1 py-1.5 rounded-md font-medium transition cursor-pointer ${
+                  mode === 'phone' ? 'bg-surface text-ink border border-line' : 'text-muted hover:text-ink'
                 }`}
               >
                 手机验证码
@@ -194,8 +188,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
                   setMode('register');
                   setError('');
                 }}
-                className={`flex-1 py-1.5 rounded-xl font-medium transition cursor-pointer ${
-                  mode === 'register' ? 'bg-surface text-brand shadow-2xs' : 'text-muted hover:text-ink'
+                className={`flex-1 py-1.5 rounded-md font-medium transition cursor-pointer ${
+                  mode === 'register' ? 'bg-surface text-ink border border-line' : 'text-muted hover:text-ink'
                 }`}
               >
                 新用户注册
@@ -218,7 +212,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
                   type="text"
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
-                  className="w-full pl-10 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 transition"
+                  className="w-full pl-10 pr-3 py-2 text-sm bg-panel border border-line rounded-lg text-ink focus:outline-none focus:border-brand transition"
                   placeholder="请输入账号或用户名"
                   autoComplete="username"
                   required
@@ -238,7 +232,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, sessionExpired 
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-3 py-2.5 text-sm bg-panel border border-line rounded-xl text-ink focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 transition"
+                  className="w-full pl-10 pr-3 py-2 text-sm bg-panel border border-line rounded-lg text-ink focus:outline-none focus:border-brand transition"
                   placeholder="请输入密码"
                   autoComplete="current-password"
                   required

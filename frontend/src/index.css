@@ -9,8 +9,8 @@
   --color-muted: var(--text-muted);
   --color-line: var(--border-line);
   --color-accent: var(--cta-solid);
-  --color-brand: var(--brand-purple);
-  --color-brand-soft: var(--brand-purple-soft);
+  --color-brand: var(--brand-primary);
+  --color-brand-soft: var(--brand-soft);
   --color-user-bubble: var(--bubble-user-bg);
   --color-user-bubble-ink: var(--bubble-user-text);
   --color-user-bubble-line: var(--bubble-user-border);
@@ -18,55 +18,60 @@
   --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-/* 对齐 ARGI 官方品牌视觉：纯白画布 + 极细灰线 + 主品牌紫 #7C3AED + 炭黑胶囊主操作 */
+/* ArgiAI Minimal Slate Design System (Linear / Notion / Feishu inspired)
+ * 纯白温灰底色 + 炭黑主操作 + 极细 1px 线条 + 商务深蓝聚焦点缀，零紫色渐变 */
 :root {
   --bg-surface: #ffffff;
-  --bg-panel: #fafafb;
-  --bg-subtle: #f3f3f7;
-  --text-ink: #0f0f12;
-  --text-muted: #71717a;
-  --border-line: #ececf1;
-  --cta-solid: #0f0f12;
-  --brand-purple: #7c3aed;
-  --brand-purple-soft: #f5f1ff;
-  --bubble-user-bg: #1c1d24;
-  --bubble-user-text: #fafafa;
+  --bg-panel: #f7f8fa;
+  --bg-subtle: #eef0f4;
+  --text-ink: #111318;
+  --text-muted: #646b7a;
+  --border-line: #e4e6ec;
+  --cta-solid: #111318;
+  --brand-primary: #1d4ed8;
+  --brand-soft: rgba(29, 78, 216, 0.08);
+  --brand-purple: var(--brand-primary);
+  --brand-purple-soft: var(--brand-soft);
+  --bubble-user-bg: #171920;
+  --bubble-user-text: #f9fafb;
   --bubble-user-border: transparent;
 }
 
 .dark {
-  --bg-surface: #0c0d11;
-  --bg-panel: #12141b;
-  --bg-subtle: #1c1f29;
-  --text-ink: #ededf1;
-  --text-muted: #9ca3af;
-  --border-line: #262936;
-  --cta-solid: #e4e4ec;
-  --brand-purple: #a78bfa;
-  --brand-purple-soft: rgba(167, 139, 250, 0.14);
-  /* 暗色模式下用户消息气泡采用柔和深紫灰，告别刺眼纯白高对比 */
-  --bubble-user-bg: #252438;
-  --bubble-user-text: #eeeef5;
-  --bubble-user-border: rgba(167, 139, 250, 0.24);
+  --bg-surface: #0f1115;
+  --bg-panel: #15181f;
+  --bg-subtle: #1e222c;
+  --text-ink: #eef0f4;
+  --text-muted: #8b93a5;
+  --border-line: #262b36;
+  --cta-solid: #f1f3f7;
+  --brand-primary: #60a5fa;
+  --brand-soft: rgba(96, 165, 250, 0.12);
+  --brand-purple: var(--brand-primary);
+  --brand-purple-soft: var(--brand-soft);
+  /* 暗色模式纯中性深炭灰，零紫光色偏 */
+  --bubble-user-bg: #1f2430;
+  --bubble-user-text: #eef0f4;
+  --bubble-user-border: #2d3342;
 }
 
 @keyframes argi-caret-pulse {
   0%, 100% {
-    opacity: 0.95;
+    opacity: 0.9;
   }
   50% {
-    opacity: 0.22;
+    opacity: 0.2;
   }
 }
 
 .argi-stream-caret {
   display: inline-block;
-  width: 0.42em;
-  height: 1.04em;
+  width: 0.4em;
+  height: 1.02em;
   margin-left: 3px;
   vertical-align: -0.15em;
-  border-radius: 2px;
-  background-color: var(--brand-purple);
+  border-radius: 1px;
+  background-color: var(--brand-primary);
   animation: argi-caret-pulse 0.85s ease-in-out infinite;
 }
 
@@ -75,9 +80,11 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom subtle scrollbars */
+/* Subtle neutral scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -88,10 +95,10 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.28);
+  background: rgba(100, 107, 122, 0.26);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(124, 58, 237, 0.45);
+  background: rgba(100, 107, 122, 0.45);
 }

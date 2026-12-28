@@ -193,14 +193,14 @@ export const ImWorkspaceView: React.FC<ImWorkspaceViewProps> = ({
             >
               <span>消息中心</span>
               {unreadCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-brand text-white">{unreadCount}</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-accent text-surface">{unreadCount}</span>
               )}
             </button>
           </div>
         </div>
         <a
           href={activeChannelId ? `/im/?channel=${encodeURIComponent(activeChannelId)}` : '/im/'}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-brand text-white hover:opacity-90 transition shrink-0"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-accent text-surface hover:opacity-90 transition shrink-0"
           title="进入独立的 Argi IM 端进行同事单聊、数字员工群聊与任务流转"
         >
           <span>进入 Argi IM</span>

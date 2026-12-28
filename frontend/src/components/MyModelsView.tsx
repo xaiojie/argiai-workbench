@@ -12,7 +12,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
-  Sparkles,
   Trash2,
   X,
   XCircle,
@@ -283,7 +282,7 @@ export const MyModelsView: React.FC<MyModelsViewProps> = ({ onConfigChanged }) =
             type="button"
             disabled={saving}
             onClick={handleSavePrefs}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
           >
             {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
             保存全部模型策略
@@ -505,7 +504,7 @@ export const MyModelsView: React.FC<MyModelsViewProps> = ({ onConfigChanged }) =
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-accent text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" /> 保存通道
                 </button>
@@ -605,7 +604,7 @@ export const MyModelsView: React.FC<MyModelsViewProps> = ({ onConfigChanged }) =
               >
                 <div className="flex items-center justify-between text-xs font-semibold text-ink">
                   <span className="flex items-center gap-1.5">
-                    {s.id === 'speed' ? <Zap className="w-3.5 h-3.5 text-amber-500" /> : <Sparkles className="w-3.5 h-3.5 text-brand" />}
+                    {s.id === 'speed' ? <Zap className="w-3.5 h-3.5 text-amber-500" /> : <Sliders className="w-3.5 h-3.5 text-muted" />}
                     {s.name}
                   </span>
                   {on && <Check className="w-3.5 h-3.5 text-brand" />}
@@ -652,7 +651,7 @@ export const MyModelsView: React.FC<MyModelsViewProps> = ({ onConfigChanged }) =
             type="button"
             disabled={saving}
             onClick={handleSavePrefs}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
           >
             {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cpu className="w-3.5 h-3.5" />}
             应用多模态配置

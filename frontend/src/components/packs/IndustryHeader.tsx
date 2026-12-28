@@ -58,8 +58,8 @@ export function IndustryHeader({
   return (
     <header
       className={
-        'relative flex items-center shrink-0 min-w-0 gap-1 sm:gap-3 xl:gap-5 px-2 sm:px-4 xl:px-6 bg-surface border-b border-line ' +
-        (scoped ? 'h-14 lg:h-[68px]' : 'h-12')
+        'relative flex items-center shrink-0 min-w-0 gap-1 sm:gap-3 xl:gap-4 px-2.5 sm:px-4 xl:px-5 bg-surface border-b border-line ' +
+        (scoped ? 'h-13' : 'h-12')
       }
     >
       <div ref={setMenu} className="lg:hidden empty:hidden" />
@@ -110,8 +110,8 @@ export function IndustryHeader({
               if (active !== slug) selectIndustry(slug);
             }}
             className={
-              'flex items-center gap-2 px-1 text-xs sm:text-sm border-b-[3px] pt-[3px] whitespace-nowrap cursor-pointer ' +
-              (active === slug ? 'border-brand text-brand font-semibold' : 'border-transparent text-ink/75 hover:text-brand')
+              'flex items-center gap-1.5 px-1 text-xs sm:text-[13px] border-b-2 pt-[2px] whitespace-nowrap cursor-pointer transition ' +
+              (active === slug ? 'border-brand text-ink font-semibold' : 'border-transparent text-muted hover:text-ink')
             }
           >
             <Icon className="hidden sm:block" size={16} />
@@ -124,14 +124,15 @@ export function IndustryHeader({
         <div ref={setSearch} className="shrink-0 empty:hidden" />
         <label
           className={
-            'relative flex items-center rounded-lg gap-1.5 text-xs min-w-0 px-1 sm:px-2.5 py-2 ' +
-            (demoSlug ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300' : 'bg-brand-soft text-brand')
+            'relative flex items-center rounded-md border gap-1.5 text-xs min-w-0 px-2 py-1.5 transition hover:bg-subtle ' +
+            (demoSlug ? 'border-line bg-panel text-ink' : 'border-line bg-surface text-ink')
           }
         >
+          {demoSlug && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />}
           <span className="truncate font-medium">
             {demoSlug ? '样例环境' : current?.name || (catalogOpen ? '行业大厅' : '行业包')}
           </span>
-          <ChevronDown size={13} className="shrink-0" />
+          <ChevronDown size={13} className="shrink-0 text-muted" />
           <select
             aria-label="当前行业包"
             className="absolute inset-0 w-full opacity-0 cursor-pointer"

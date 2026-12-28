@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Send,
   Shield,
-  Sparkles,
   Trash2,
   Webhook,
   X,
@@ -706,9 +705,9 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
 
             {/* Step-by-step Setup Guide */}
             {(currentModeSpec?.steps || []).length > 0 && (
-              <div className="p-3.5 rounded-2xl bg-brand-soft/45 border border-brand/20 space-y-1.5">
-                <div className="text-[11px] font-semibold text-brand flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
+              <div className="p-3.5 rounded-lg bg-panel border border-line space-y-1.5">
+                <div className="text-[11px] font-semibold text-ink flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-muted" />
                   接入配置指引
                 </div>
                 <ol className="list-decimal pl-4 space-y-1 text-[11px] text-ink/90 leading-relaxed">
@@ -730,7 +729,7 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bg-brand text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bg-accent text-surface text-xs font-medium disabled:opacity-50 cursor-pointer"
               >
                 {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {editing ? '保存修改' : '保存并生成专属回调'}
@@ -769,7 +768,7 @@ export const ImConnectorsPanel: React.FC<ImConnectorsPanelProps> = ({
                 <button
                   type="submit"
                   disabled={simBusy}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-brand text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium disabled:opacity-50 cursor-pointer"
                 >
                   {simBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                   {simBusy ? 'AI 推理并检索知识库中...' : '发送模拟入站消息'}

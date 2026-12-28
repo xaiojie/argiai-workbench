@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bot, FileCheck2, Rocket, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowUpRight, FileCheck2 } from 'lucide-react';
 import { IndustryHeader, isSample } from './IndustryHeader';
 import { IndustryToolbar } from './IndustryLayout';
 import { packs, type Catalog, type Instance } from './api';
@@ -210,19 +210,18 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
               const isEcom = p.slug === 'ai-hardware';
               const sample = isSample(p.slug);
               return (
-                <article key={p.id} className="p-5 sm:p-6 border border-line bg-surface rounded-2xl space-y-5 shadow-sm">
+                <article key={p.id} className="p-5 border border-line bg-surface rounded-lg space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-brand-soft text-brand">标杆行业包</span>
-                        <span className="text-xs text-muted">
-                          {g ? `${g.kind === 'trial' ? '试用' : '正式授权'} · ${access[g.status]} · v${g.version}` : sample ? '免费样例模板' : '尚未授权'}
+                        <h2 className="text-base font-semibold text-ink">{isEcom ? '跨境电商行业包（AI 硬件出海）' : p.name}</h2>
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-panel border border-line text-muted">
+                          {g ? `${g.kind === 'trial' ? '试用' : '已授权'} · ${access[g.status]} · v${g.version}` : sample ? '体验样例' : '未授权'}
                         </span>
                       </div>
-                      <h2 className="text-lg font-bold text-ink">{isEcom ? '跨境电商行业包（AI 硬件出海）' : p.name}</h2>
-                      <p className="text-xs sm:text-sm text-muted max-w-2xl">
+                      <p className="text-xs text-muted max-w-2xl leading-relaxed">
                         {isEcom
-                          ? '使用样例订单查看经营预警、生成三版分镜脚本和经营晨报，再推送至 IM 审批。可选的实时模型建议按所用通道计费。'
+                          ? '包含经营看板、补货申请、SKU 诊断、短视频分镜与审批交付。体验样例与正式业务隔离。'
                           : p.description}
                       </p>
                     </div>
@@ -230,9 +229,9 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                       {sample && <button
                         type="button"
                         onClick={() => openDemo(p.slug)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-brand to-purple-600 text-white text-xs font-semibold hover:opacity-95 cursor-pointer shadow-sm"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer transition"
                       >
-                        <Rocket size={14} /> 一键进入体验 Demo（免配置）
+                        进入体验样例 <ArrowUpRight size={14} />
                       </button>}
                       {installed ? (
                         <button className={secondary + ' text-xs'} onClick={() => change(installed.id, currentSpace)}>进入已安装实例</button>
@@ -287,27 +286,6 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
                     </div>
                   </div>
 
-                  {/* 一眼看懂：包含哪些数字员工、跑什么流程、怎么防出错 */}
-                  {isEcom && <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div className="p-3.5 rounded-xl bg-panel border border-line/80 space-y-1">
-                      <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
-                        <Bot size={14} className="text-brand" /> 样例中的四个业务角色
-                      </div>
-                      <p className="text-xs text-muted">经营分析师、增长策划官、短视频分镜导演、合规与审批官。</p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-panel border border-line/80 space-y-1">
-                      <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
-                        <Sparkles size={14} className="text-amber-500" /> 电商体验流程
-                      </div>
-                      <p className="text-xs text-muted">补货申请、销量下跌归因诊断、SKU 卖点 + 3 版短视频分镜脚本、每日全渠道毛利与缺货停投晨报。</p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-panel border border-line/80 space-y-1">
-                      <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
-                        <ShieldCheck size={14} className="text-emerald-600" /> 事实卡红线 + IM 哈希锁审批
-                      </div>
-                      <p className="text-xs text-muted">禁止编造无证据参数，改稿自动作废旧审批，支持一键推到 Argi IM 群聊手机拍板。</p>
-                    </div>
-                  </div>}
                   {catalog.instances.filter(i => i.pack_id === p.id && i.id !== installed?.id).map(i =>
                     <button key={i.id} type="button" className={secondary + ' text-xs mr-2'} onClick={() => change(i.id, i.workspace_id)}>
                       {catalog.workspaces.find(w => w.id === i.workspace_id)?.name} · {i.name} · {access[i.status]}

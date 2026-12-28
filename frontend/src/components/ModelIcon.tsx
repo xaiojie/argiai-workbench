@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles } from 'lucide-react';
+import { Cpu } from 'lucide-react';
 
 // 开源模型品牌图标库：@lobehub/icons-static-svg (MIT, https://github.com/lobehub/lobe-icons)
 import deepseekSvg from '@lobehub/icons-static-svg/icons/deepseek-color.svg';
@@ -139,7 +139,7 @@ export const ModelIcon: React.FC<{
   }
   const entry = ICON_MAP[resolveKey(raw, fallback)];
   if (!entry) {
-    return <Sparkles style={{ width: size, height: size }} className={`shrink-0 text-brand ${className}`} />;
+    return <Cpu style={{ width: size, height: size }} className={`shrink-0 text-muted ${className}`} />;
   }
   return (
     <img

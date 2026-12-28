@@ -11,7 +11,6 @@ import {
   Search,
   Send,
   ShieldAlert,
-  Sparkles,
   Wand2,
   X,
   Zap,
@@ -788,23 +787,23 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                 </div>
 
                 {/* AI Summary & Draft */}
-                <div className="p-4 rounded-2xl bg-brand-soft/40 border border-brand/20 space-y-3">
+                <div className="p-4 rounded-lg bg-panel border border-line space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-brand">
-                      <Sparkles className="w-4 h-4" />
-                      AI 邮件管家摘要与回复草稿
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <Mail className="w-3.5 h-3.5 text-muted" />
+                      邮件摘要与回复草稿
                     </div>
                     <button
                       onClick={handleAiAssist}
                       disabled={assistingMail}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
                     >
-                      {assistingMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                      AI 一键摘要并草拟回复
+                      {assistingMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      生成摘要与回复草稿
                     </button>
                   </div>
                   {assistingMail ? (
-                    <div className="bg-surface border border-brand/25 rounded-xl px-3.5 py-3">
+                    <div className="bg-surface border border-line rounded-lg px-3.5 py-3">
                       {mailStreamText ? (
                         <MarkdownContent content={mailStreamText} streaming />
                       ) : (

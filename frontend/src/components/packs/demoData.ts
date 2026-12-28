@@ -1,5 +1,6 @@
 import {
   BadgeCheck,
+  Bot,
   Boxes,
   ClipboardList,
   DraftingCompass,
@@ -11,7 +12,6 @@ import {
   Package,
   Plug,
   ReceiptText,
-  Sparkles,
   Wallet,
   Warehouse,
   Workflow,
@@ -25,7 +25,7 @@ export function businessMenu(engineering: boolean, count: number): MenuGroup[] {
       items: [
         { id: 'overview', label: '工作首页', icon: LayoutDashboard },
         { id: 'approvals', label: '任务与审批', icon: FileCheck2, count },
-        { id: 'assistant', label: '行业助手', icon: Sparkles },
+        { id: 'assistant', label: '行业助手', icon: Bot },
       ],
     },
     engineering

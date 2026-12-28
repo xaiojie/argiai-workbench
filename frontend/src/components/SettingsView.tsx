@@ -514,7 +514,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
                   <div className="flex justify-end">
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-brand text-white text-xs font-medium cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       导入并立即启用

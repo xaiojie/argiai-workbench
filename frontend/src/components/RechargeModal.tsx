@@ -9,7 +9,6 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Ticket,
   X,
   Zap,
@@ -204,10 +203,10 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
       )}
 
       {/* Wallet Header Bar */}
-      <div className="p-4 rounded-2xl bg-gradient-to-r from-brand/12 via-brand-soft/60 to-surface border border-brand/25 flex flex-wrap items-center justify-between gap-3">
+      <div className="p-4 rounded-lg bg-panel border border-line flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-brand text-white flex items-center justify-center shrink-0 shadow-sm">
-            <Coins className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-lg bg-surface border border-line text-ink flex items-center justify-center shrink-0">
+            <Coins className="w-4 h-4" />
           </div>
           <div>
             <div className="text-[11px] text-muted flex items-center gap-2">
@@ -300,11 +299,11 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
           </div>
 
           {activeOrder.pay_info?.mode === 'sandbox' && (
-            <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-2xl bg-surface border border-dashed border-brand/40">
-              <div className="w-32 h-32 rounded-2xl bg-brand-soft/60 border border-brand/30 flex flex-col items-center justify-center text-brand shrink-0 p-3 text-center">
-                <Sparkles className="w-8 h-8 mb-1" />
-                <span className="text-[11px] font-bold">测试沙箱收银台</span>
-                <span className="text-[10px] font-mono opacity-80 mt-0.5">¥{Number(activeOrder.order.amount_cny).toFixed(2)}</span>
+            <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-lg bg-surface border border-dashed border-line">
+              <div className="w-32 h-32 rounded-lg bg-panel border border-line flex flex-col items-center justify-center text-ink shrink-0 p-3 text-center">
+                <Coins className="w-7 h-7 mb-1.5 text-muted" />
+                <span className="text-[11px] font-semibold">测试沙箱收银台</span>
+                <span className="text-[10px] font-mono text-muted mt-0.5">¥{Number(activeOrder.order.amount_cny).toFixed(2)}</span>
               </div>
               <div className="flex-1 space-y-3 text-xs">
                 <div className="font-semibold text-ink">模拟支付模式已开启（无需真实扣款）</div>
@@ -316,7 +315,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
                     type="button"
                     disabled={sandboxPaying}
                     onClick={handleSandboxConfirm}
-                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 transition cursor-pointer disabled:opacity-50"
                   >
                     {sandboxPaying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
                     {sandboxPaying ? '模拟入账中...' : `一键模拟支付成功（+¥${Number(activeOrder.order.amount_cny).toFixed(2)}）`}
@@ -354,7 +353,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
                   href={activeOrder.pay_info.pay_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-surface text-xs font-semibold"
                 >
                   打开支付页面 <ExternalLink className="w-3.5 h-3.5" />
                 </a>
@@ -415,7 +414,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
                       await api.submitManualTransfer(activeOrder.order.order_no, manualNote.trim());
                       setManualSubmitted(true);
                     }}
-                    className="px-4 py-2 rounded-xl bg-brand text-white text-xs font-semibold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-accent text-surface text-xs font-semibold cursor-pointer"
                   >
                     我已完成转账
                   </button>
@@ -457,7 +456,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
                       }`}
                     >
                       {p.badge && (
-                        <span className="absolute -top-2 right-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand text-white shadow-xs">
+                        <span className="absolute -top-2 right-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-accent text-surface shadow-xs">
                           {p.badge}
                         </span>
                       )}
@@ -570,7 +569,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
                   type="button"
                   disabled={creating || (!useCustom && !selectedPkgId)}
                   onClick={handleCreateOrder}
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-90 transition cursor-pointer disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-accent text-surface text-xs font-semibold hover:opacity-90 transition cursor-pointer disabled:opacity-40"
                 >
                   {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
                   {creating ? '正在创建订单...' : '立即去支付'}

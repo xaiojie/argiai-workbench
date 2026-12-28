@@ -286,7 +286,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploadingAvatar}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-accent text-surface hover:opacity-90 transition cursor-pointer disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5" />
               {uploadingAvatar ? '上传中...' : '更换头像'}
@@ -409,7 +409,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               onClick={() => setSubTab(t.id as ProfileSubTab)}
               className={`px-4 py-2 rounded-full text-xs font-semibold border transition cursor-pointer ${
                 subTab === t.id
-                  ? 'bg-brand text-white border-brand'
+                  ? 'bg-accent text-surface border-brand'
                   : 'bg-panel border-line text-muted hover:text-ink'
               }`}
             >
@@ -673,7 +673,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     disabled={uploadingAvatar}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-accent text-surface hover:opacity-90 cursor-pointer disabled:opacity-50"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     {uploadingAvatar ? '上传中...' : '上传本地图片'}
@@ -784,7 +784,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <button
                     type="submit"
                     disabled={saving}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-accent text-surface hover:opacity-90 cursor-pointer disabled:opacity-50"
                   >
                     <Save className="w-3.5 h-3.5" />
                     {saving ? '保存中...' : '保存个人资料'}
@@ -913,7 +913,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <button
                   type="submit"
                   disabled={pwdSaving}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-accent text-surface hover:opacity-90 cursor-pointer disabled:opacity-50"
                 >
                   {pwdSaving ? '更新中...' : '更新密码'}
                 </button>

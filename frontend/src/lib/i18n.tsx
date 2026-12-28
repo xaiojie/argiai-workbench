@@ -251,7 +251,7 @@ export const LangSwitcher: React.FC<{
             onClick={() => setLang(opt.id)}
             className={`px-2 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer ${
               lang === opt.id
-                ? 'bg-brand text-white shadow-xs'
+                ? 'bg-accent text-surface'
                 : 'text-muted hover:text-ink'
             }`}
           >
