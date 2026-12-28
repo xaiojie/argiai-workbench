@@ -78,11 +78,15 @@ export function IndustryHeader({
           </span>
         </button>
       )}
-      <label className="relative hidden md:flex items-center gap-1.5 text-ink/80 min-w-0 max-w-36 text-[13px]">
-        <Building2 size={17} className="shrink-0" />
+      <label className="relative hidden md:flex items-center gap-1.5 text-ink/80 hover:text-ink min-w-0 max-w-40 text-[13px] cursor-pointer rounded-md px-1.5 py-1 hover:bg-subtle/60 transition">
+        <Building2 size={16} className="shrink-0" />
+        <span className="truncate font-medium">
+          {catalog?.workspaces.find((w) => w.id === currentSpace)?.name || '工作空间'}
+        </span>
+        <ChevronDown size={13} className="shrink-0 text-muted" />
         <select
           aria-label="工作空间"
-          className="appearance-none truncate bg-transparent cursor-pointer min-w-0 pr-4"
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
           value={currentSpace}
           disabled={!catalog}
           onChange={(e) => switchSpace(e.target.value)}
@@ -94,7 +98,6 @@ export function IndustryHeader({
             </option>
           ))}
         </select>
-        <ChevronDown size={13} className="absolute right-0 pointer-events-none" />
       </label>
       <nav aria-label="切换行业" className="flex h-full gap-1 sm:gap-3 lg:gap-5 shrink-0">
         {industries.map(({ slug, name, icon: Icon }) => (

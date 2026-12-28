@@ -138,13 +138,13 @@
 }
 
 .way-nav-in {
-  max-width: 1320px;
+  max-width: 1380px;
   margin: 0 auto;
   padding: 0 20px;
   height: 62px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
 
 .way-logo {
@@ -1311,9 +1311,22 @@
 .way-empty .way-btn { margin-top: 6px; }
 
 /* ---------- 响应式 ---------- */
+@media (max-width: 1200px) {
+  .way-nav-in { gap: 8px; padding: 0 14px; }
+  .way-menu a { padding: 6px 8px; font-size: 13.5px; }
+  .way-nav-act { gap: 6px; }
+  .argi-wb-cta { padding: 0 11px; font-size: 12.5px; }
+}
+
 @media (max-width: 1080px) {
   .way-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .way-footer-in { grid-template-columns: 1fr 1fr; }
+  .argi-avatar-name { display: none; }
+  .argi-avatar-btn { padding: 3px 6px 3px 4px; gap: 4px; }
+}
+
+@media (max-width: 920px) {
+  .way-nav .way-brand-lockup .way-wordmark { display: none; }
 }
 
 @media (max-width: 860px) {

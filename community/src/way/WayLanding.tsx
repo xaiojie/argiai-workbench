@@ -3,7 +3,6 @@ import { Search } from "lucide-react";
 import type { V2PageConfig } from "../data/v2PageCatalog";
 import { ItemCard, SectionHead, SubNav, type Nav } from "./WayBits";
 import { MODULE_LABEL, normalize } from "./wayLang";
-import { MODULE_MENU } from "./wayLang";
 
 /** 二级根页：居中标题 + 搜索 + 模块二级导航 + 分区（每区最多两行） */
 export function WayLanding({
@@ -20,8 +19,7 @@ export function WayLanding({
     e.preventDefault();
     const key = q.trim();
     if (!key) return;
-    const menu = MODULE_MENU[config.module] ?? [];
-    onNavigate(`${menu[0]?.route ?? config.route}?q=${encodeURIComponent(key)}`);
+    onNavigate(`/search?q=${encodeURIComponent(key)}&module=${encodeURIComponent(config.module)}`);
   };
 
   return (

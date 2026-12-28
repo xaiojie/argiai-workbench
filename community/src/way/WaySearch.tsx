@@ -55,12 +55,22 @@ export function WaySearchPage({
   onNavigate: Nav;
   cms?: CmsSnapshot;
 }) {
-  const rawQ = new URLSearchParams(window.location.search).get("q") ?? "";
-  const [q, setQ] = React.useState(rawQ);
-  const key = normalize(rawQ.trim()).toLowerCase();
-  const packs = usePackSamples(Boolean(key), rawQ);
+  const params = new URLSearchParams(window.location.search);
+  const rawQ = params.get("q") ?? "";
+  const rawMod = (params.get("module") ?? "").trim() as V2Module | "";
+  const validMods: V2Module[] = ["community", "learning", "capabilities", "hardware", "creation"];
+  const activeMod: V2Module | "" = validMods.includes(rawMod as V2Module) ? (rawMod as V2Module) : "";
 
-  const results = React.useMemo<Bucket[]>(() => {
+  const [q, setQ] = React.useState(rawQ);
+  React.useEffect(() => {
+    setQ(rawQ);
+  }, [rawQ]);
+
+  const key = normalize(rawQ.trim()).toLowerCase();
+  const showPacks = !activeMod || activeMod === "capabilities";
+  const packs = usePackSamples(Boolean(key) && showPacks, rawQ);
+
+  const allBuckets = React.useMemo<Bucket[]>(() => {
     if (!key) return [];
     const mergedBase = allItems()
       .map((it) => overlayStaticItem(it, cms))
@@ -73,6 +83,8 @@ export function WaySearchPage({
       .filter((b) => b.items.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, cms]);
+
+  const results = activeMod ? allBuckets.filter((b) => b.module === activeMod) : allBuckets;
 
   /* 条目 → 模块的可靠判定：优先数据归属，其次路由前缀 */
   function moduleOfItem(it: V2CatalogItem): V2Module {
@@ -89,23 +101,32 @@ export function WaySearchPage({
   }
 
   /* 阿吉观察文章（不在 catalog 池里）单独检索 */
-  const dailyHits = key
-    ? (["headline", "learning", "creation", "community"] as const).flatMap((s) =>
-        articlesOfSection(s).filter(
-          (a) =>
-            normalize(a.title).toLowerCase().includes(key) ||
-            normalize(a.lead).toLowerCase().includes(key),
-        ),
-      )
-    : [];
+  const dailyHits =
+    key && (!activeMod || activeMod === "community")
+      ? (["headline", "learning", "creation", "community"] as const).flatMap((s) =>
+          articlesOfSection(s).filter(
+            (a) =>
+              normalize(a.title).toLowerCase().includes(key) ||
+              normalize(a.lead).toLowerCase().includes(key),
+          ),
+        )
+      : [];
 
-  const total = results.reduce((n, b) => n + b.items.length, 0) + dailyHits.length + packs.items.length;
+  const packCount = showPacks ? packs.items.length : 0;
+  const total = results.reduce((n, b) => n + b.items.length, 0) + dailyHits.length + packCount;
+  const allTotal = allBuckets.reduce((n, b) => n + b.items.length, 0) + packCount;
+
+  const goSearch = (nextQ: string, nextMod: V2Module | "" = activeMod) => {
+    const k = nextQ.trim();
+    if (!k) return;
+    const qs = new URLSearchParams({ q: k });
+    if (nextMod) qs.set("module", nextMod);
+    onNavigate(`/search?${qs.toString()}`);
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const k = q.trim();
-    if (!k) return;
-    onNavigate(`/search?q=${encodeURIComponent(k)}`);
+    goSearch(q, activeMod);
   };
 
   return (
@@ -127,20 +148,56 @@ export function WaySearchPage({
             搜索
           </button>
         </form>
+        {key ? (
+          <div className="way-subnav" style={{ marginTop: 14 }}>
+            <div className="way-subnav-in">
+              <button
+                type="button"
+                className={`way-chip${!activeMod ? " on" : ""}`}
+                onClick={() => goSearch(rawQ, "")}
+              >
+                全部板块
+              </button>
+              {validMods.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`way-chip${activeMod === m ? " on" : ""}`}
+                  onClick={() => goSearch(rawQ, m)}
+                >
+                  {MODULE_LABEL[m]}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {key ? (
         <p style={{ color: "var(--w-txt-2)", margin: "6px 0 18px" }}>
-          「{rawQ}」{packs.phase === "ready" ? `共找到 ${total} 条结果` : `其他内容 ${total} 条`}
-          {total === 0 && packs.phase === "ready" ? "——换个更短的关键词试试，或去各板块逛逛。" : ""}
+          {activeMod ? `在「${MODULE_LABEL[activeMod]}」检索「${rawQ}」：` : `「${rawQ}」`}
+          {!showPacks || packs.phase === "ready" ? `共找到 ${total} 条结果` : `其他内容 ${total} 条`}
+          {activeMod && allTotal > total ? (
+            <>
+              {" · "}
+              <button
+                type="button"
+                onClick={() => goSearch(rawQ, "")}
+                style={{ background: "none", border: "none", padding: 0, color: "var(--w-purple)", fontWeight: 600, cursor: "pointer" }}
+              >
+                查看全站更多结果 →
+              </button>
+            </>
+          ) : null}
+          {total === 0 && (!showPacks || packs.phase === "ready") ? "——换个更短的关键词试试，或切换到「全部板块」。" : ""}
         </p>
       ) : (
         <p style={{ color: "var(--w-txt-2)", margin: "6px 0 18px" }}>
-          输入关键词，跨全部板块检索课程、工具、作品、硬件与社区内容。
+          输入关键词，跨全部板块检索行业包、课程、工具、作品、硬件与社区内容。
         </p>
       )}
 
-      {key && <PackSamples catalog={packs} />}
+      {key && showPacks && <PackSamples catalog={packs} />}
 
       {dailyHits.length > 0 ? (
         <section className="way-zone">
