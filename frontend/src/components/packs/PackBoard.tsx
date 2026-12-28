@@ -7,6 +7,7 @@ import { packs, type Catalog, type Instance, type PackTask } from './api';
 import { Alert, Field, access, card, dateTime, errorMessage, field, methods, primary, scopes, secondary } from './ui';
 import { IndustryLayout, type MenuGroup } from './IndustryLayout';
 import { IndustryImDrawer } from './IndustryImDrawer';
+import { ExternalConnectorsPanel } from '../ExternalConnectorsPanel';
 import { Knowledge } from './Knowledge';
 import { TaskComposer, type TaskDraft } from './TaskComposer';
 
@@ -222,16 +223,19 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
       </> : view === 'files' && active && canUseKnowledge ?
         <Knowledge instance={instance} onQuote={canRun ? quote => setDraft({ workflow: instance.workflow_id, quote }) : undefined}/>
         : view === 'flow' && active ? workflows
-        : view === 'connect' && active ? <section className={card + ' p-5 space-y-4'}>
-          <h2 className="text-sm font-semibold">实例授权与数据来源</h2>
-          <dl className="grid sm:grid-cols-2 gap-5">
-            {facts.map(f => <div className="space-y-1.5" key={f.label}>
-              <dt className="text-xs text-muted">{f.label}</dt>
-              <dd className="flex flex-wrap gap-x-2 text-sm [overflow-wrap:anywhere]">{f.values.map(v => <span key={v}>{v}</span>)}</dd>
-            </div>)}
-          </dl>
-          <p className="text-xs text-muted leading-5">当前工作流使用已配置的输入方式，外部业务系统由人工操作。{approver && '审批人 · ' + approver.name}</p>
-        </section> : <>
+        : view === 'connect' && active ? <div className="space-y-5">
+          <section className={card + ' p-5 space-y-4'}>
+            <h2 className="text-sm font-semibold">实例授权与数据来源</h2>
+            <dl className="grid sm:grid-cols-2 gap-5">
+              {facts.map(f => <div className="space-y-1.5" key={f.label}>
+                <dt className="text-xs text-muted">{f.label}</dt>
+                <dd className="flex flex-wrap gap-x-2 text-sm [overflow-wrap:anywhere]">{f.values.map(v => <span key={v}>{v}</span>)}</dd>
+              </div>)}
+            </dl>
+            <p className="text-xs text-muted leading-5">当前工作流使用已配置的输入方式，下方可按需接入外部行业 MCP 或 ERPNext 可插拔连接器。{approver && '审批人 · ' + approver.name}</p>
+          </section>
+          <ExternalConnectorsPanel defaultTab="mcp" industryScope={engineering ? 'engineering' : ecommerce ? 'ai-hardware' : 'all'} />
+        </div> : <>
           {home && <section className={card + ' grid grid-cols-2 lg:grid-cols-4 p-2 gap-y-2'}>
             {stats.map(stat => <button key={stat.status} className="space-y-2 hover:bg-subtle text-left p-3 sm:p-4 rounded-xl cursor-pointer"
               onClick={() => navigate('tasks', stat.status)}>

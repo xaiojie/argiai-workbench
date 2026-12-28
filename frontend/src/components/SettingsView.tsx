@@ -21,7 +21,8 @@ import { api } from '../lib/api';
 import { ModelIcon } from './ModelIcon';
 import { HermesIcon, McpSkillIcon } from './EcosystemIcons';
 import { MyModelsView } from './MyModelsView';
-import type { HermesParamItem, HermesStatus, McpServerItem, ModelConfig, ModelPreset, SkillItem } from '../types/api';
+import { ExternalConnectorsPanel } from './ExternalConnectorsPanel';
+import type { HermesParamItem, HermesStatus, ModelConfig, ModelPreset, SkillItem } from '../types/api';
 
 interface SettingsViewProps {
   canManageCapabilities?: boolean;
@@ -73,15 +74,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
   const [skillContent, setSkillContent] = useState('');
   const [skillDetail, setSkillDetail] = useState<{ name: string; content: string } | null>(null);
 
-  // MCP state
-  const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
-  const [mcpName, setMcpName] = useState('');
-  const [mcpTransport, setMcpTransport] = useState<'http' | 'stdio'>('http');
-  const [mcpUrl, setMcpUrl] = useState('');
-  const [mcpCmd, setMcpCmd] = useState('');
-  const [mcpArgs, setMcpArgs] = useState('');
-  const [mcpTestRes, setMcpTestRes] = useState<Record<string, { ok: boolean; detail: string }>>({});
-
   // Hermes state
   const [hermesStatus, setHermesStatus] = useState<HermesStatus | null>(null);
   const [hermesParams, setHermesParams] = useState<HermesParamItem[]>([]);
@@ -105,11 +97,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
     setSkills(res.items);
   };
 
-  const loadMcp = async () => {
-    const res = await api.listMcpServers();
-    setMcpServers(res.items);
-  };
-
   const loadHermes = async () => {
     const [st, pm] = await Promise.all([api.getHermesStatus(), api.getHermesParams()]);
     setHermesStatus(st);
@@ -120,7 +107,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
   useEffect(() => {
     if (tab === 'models') loadModels().catch(() => {});
     if (tab === 'skills') loadSkills().catch(() => {});
-    if (tab === 'mcp') loadMcp().catch(() => {});
     if (tab === 'hermes') loadHermes().catch(() => {});
   }, [tab]);
 
@@ -190,29 +176,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
     }
   };
 
-  const handleAddMcp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mcpName.trim()) return;
-    try {
-      const res = await api.upsertMcpServer({
-        name: mcpName.trim(),
-        transport: mcpTransport,
-        url: mcpTransport === 'http' ? mcpUrl.trim() : '',
-        command: mcpTransport === 'stdio' ? mcpCmd.trim() : '',
-        args: mcpTransport === 'stdio' ? mcpArgs.split(/\s+/).filter(Boolean) : [],
-        enabled: true,
-      });
-      setMcpName('');
-      setMcpUrl('');
-      setMcpCmd('');
-      setMcpArgs('');
-      await loadMcp();
-      setNotice(`MCP 服务已保存${res.hermes_sync?.synced ? '，已自动同步写入 Hermes config.yaml' : ''}`);
-    } catch (err: any) {
-      setNotice(err?.message || '保存 MCP 服务失败');
-    }
-  };
-
   const handleSaveHermesParams = async () => {
     const keys = Object.keys(dirtyParams);
     if (!keys.length) return;
@@ -244,7 +207,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
   const visibleTabs = [
     { id: 'my_models', label: '我的模型与 API', icon: KeyRound },
     { id: 'skills', label: '业务技能', icon: BookOpen },
-    { id: 'mcp', label: '工具连接', icon: Plug },
+    { id: 'mcp', label: '外部行业 MCP 与 ERPNext', icon: Plug },
     ...(canManageCapabilities && showAdmin
       ? [
           { id: 'models', label: '全局模型通道', icon: Cpu },
@@ -596,131 +559,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ canManageCapabilitie
             </div>
           )}
 
-          {/* 3. MCP Servers */}
-          {tab === 'mcp' && (
-            <div className="space-y-6">
-              <form onSubmit={handleAddMcp} className="bg-panel border border-line rounded-2xl p-5 space-y-3">
-                <div className="text-xs font-semibold text-ink">新增标准 MCP 服务（支持 Streamable HTTP 与本地 stdio）</div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <input
-                    value={mcpName}
-                    onChange={(e) => setMcpName(e.target.value)}
-                    placeholder="服务名称（如 odoo-mcp）"
-                    className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
-                    required
-                  />
-                  <select
-                    value={mcpTransport}
-                    onChange={(e) => setMcpTransport(e.target.value as 'http' | 'stdio')}
-                    className="px-3 py-2 text-xs bg-surface border border-line rounded-xl text-ink"
-                  >
-                    <option value="http">Streamable HTTP</option>
-                    <option value="stdio">本地 stdio 进程</option>
-                  </select>
-                  {mcpTransport === 'http' ? (
-                    <input
-                      value={mcpUrl}
-                      onChange={(e) => setMcpUrl(e.target.value)}
-                      placeholder="http://127.0.0.1:8080/mcp"
-                      className="px-3 py-2 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
-                      required
-                    />
-                  ) : (
-                    <input
-                      value={mcpCmd}
-                      onChange={(e) => setMcpCmd(e.target.value)}
-                      placeholder="启动命令（如 npx / python3）"
-                      className="px-3 py-2 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
-                      required
-                    />
-                  )}
-                </div>
-                {mcpTransport === 'stdio' && (
-                  <input
-                    value={mcpArgs}
-                    onChange={(e) => setMcpArgs(e.target.value)}
-                    placeholder="命令参数（空格分隔，如 -y @modelcontextprotocol/server-filesystem /workspace）"
-                    className="w-full px-3 py-2 text-xs font-mono bg-surface border border-line rounded-xl text-ink"
-                  />
-                )}
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-accent text-surface text-xs font-medium cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    保存 MCP 服务
-                  </button>
-                </div>
-              </form>
-
-              <div className="space-y-2.5">
-                {mcpServers.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-muted border border-dashed border-line rounded-2xl">
-                    暂未配置外部 MCP 服务，添加后装好即全局自动可用
-                  </div>
-                ) : (
-                  mcpServers.map((s) => {
-                    const test = mcpTestRes[s.name];
-                    return (
-                      <div key={s.name} className="p-4 rounded-2xl bg-panel/60 border border-line space-y-2">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <McpSkillIcon name={`${s.name} ${s.url || s.command || ''}`} kind="mcp" size={18} />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-medium text-ink">{s.name}</span>
-                                <span className="px-2 py-0.5 rounded-md bg-surface border border-line text-[10px] font-mono text-muted">
-                                  {s.transport}
-                                </span>
-                              </div>
-                              <div className="text-xs font-mono text-muted truncate mt-0.5">
-                                {s.transport === 'http' ? s.url : `${s.command} ${(s.args || []).join(' ')}`}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              onClick={async () => {
-                                const r = await api.testMcpServer(s.name);
-                                setMcpTestRes((prev) => ({ ...prev, [s.name]: { ok: r.ok, detail: r.detail } }));
-                              }}
-                              className="px-2.5 py-1 rounded-lg border border-line text-xs text-ink hover:bg-surface cursor-pointer"
-                            >
-                              测试连接
-                            </button>
-                            <button
-                              onClick={async () => {
-                                await api.toggleMcpServer(s.name, !s.enabled);
-                                loadMcp();
-                              }}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
-                                s.enabled ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-subtle text-muted'
-                              }`}
-                            >
-                              {s.enabled ? '已启用' : '已停用'}
-                            </button>
-                            <button
-                              onClick={async () => {
-                                await api.deleteMcpServer(s.name);
-                                loadMcp();
-                              }}
-                              className="p-1.5 text-muted hover:text-red-500 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                        {test && (
-                          <div className={`text-xs ${test.ok ? 'text-emerald-600' : 'text-red-500'}`}>{test.detail}</div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
+          {/* 3. External Industry MCP & ERPNext Connector */}
+          {tab === 'mcp' && <ExternalConnectorsPanel defaultTab="mcp" onApprovalsChanged={onConfigChanged} />}
 
           {/* 4. Hermes Runtime Params */}
           {tab === 'hermes' && (

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { IndustryLayout } from './IndustryLayout';
 import { IndustryImDrawer } from './IndustryImDrawer';
+import { ExternalConnectorsPanel } from '../ExternalConnectorsPanel';
 import { DemoDashboard, actionStyle } from './DemoDashboard';
 import { DemoFlows, type DraftSource, type RunOptions } from './DemoFlows';
 import { businessMenu, scopeOptions, scopedData, recordId } from './demoData';
@@ -427,16 +428,19 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug, onOpenFormalSe
           )}
         </div>
 
-        {tab === 'connect' ? <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
-          <h2 className="font-semibold">{demo.brand_name}</h2>
-          <p className="text-xs text-muted">{demo.sample_badge}。本环境的审批结果保存在租户共享样例中，推送 IM 或关联项目将写入真实协作记录。</p>
-          <div className="flex flex-wrap gap-3 items-center">
-            <button type="button" onClick={onOpenFormalSetup} className={actionStyle}>查看授权与手动导入</button>
-            <a className={secondary + ' text-xs'} href="/im/" target="_blank" rel="noreferrer"><MessagesSquare size={15}/>打开 Argi IM<ArrowUpRight size={14}/></a>
-            {demo.can_reset && <button className={secondary + ' text-xs'} onClick={handleReset} disabled={!!busyKey}>
-              <RotateCcw size={14}/>重置样例</button>}
-          </div>
-        </section> : tab === 'workflows' ?
+        {tab === 'connect' ? <div className="space-y-5">
+          <section className="rounded-lg border border-line bg-surface p-5 space-y-4">
+            <h2 className="font-semibold">{demo.brand_name}</h2>
+            <p className="text-xs text-muted">{demo.sample_badge}。本环境的审批结果保存在租户共享样例中，推送 IM 或关联项目将写入真实协作记录；下方可直接配置外部行业 MCP 与 ERPNext 可插拔连接器。</p>
+            <div className="flex flex-wrap gap-3 items-center">
+              <button type="button" onClick={onOpenFormalSetup} className={actionStyle}>查看授权与手动导入</button>
+              <a className={secondary + ' text-xs'} href="/im/" target="_blank" rel="noreferrer"><MessagesSquare size={15}/>打开 Argi IM<ArrowUpRight size={14}/></a>
+              {demo.can_reset && <button className={secondary + ' text-xs'} onClick={handleReset} disabled={!!busyKey}>
+                <RotateCcw size={14}/>重置样例</button>}
+            </div>
+          </section>
+          <ExternalConnectorsPanel defaultTab="mcp" industryScope={engineering ? 'engineering' : 'ai-hardware'} />
+        </div> : tab === 'workflows' ?
           <DemoFlows key={currentScope} onDirty={setFlowDirty} {...flowProps} preset={{workflow:'', source}}/> :
           !['facts','approvals'].includes(tab) && <>
             <DemoDashboard key={JSON.stringify([tab, currentScope, query])} demo={demo} data={data} scope={currentScope}

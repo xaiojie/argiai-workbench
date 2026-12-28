@@ -596,7 +596,7 @@ class Container:
             files=self.files_for_tenant(tenant_id),
             memory=self.memory if self.is_feature_enabled(tenant_id, "memory") else None,
             skills=self.skills if self.is_feature_enabled(tenant_id, "skills") else None,
-            mcp=self.mcp if self.is_feature_enabled(tenant_id, "mcp") else None,
+            mcp=self.mcp.for_tenant(tenant_id) if self.is_feature_enabled(tenant_id, "mcp") else None,
             policy=self.policy,
             max_steps=int(self.config.get("executor.max_steps", 10) or 10),
             billing_settle=lambda **kw: settle_usage_and_charge(self, **kw),

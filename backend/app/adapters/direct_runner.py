@@ -158,6 +158,15 @@ class DirectAgentRunner:
         if tool_name == "write_file" and args.get("path"):
             file_exists = self.files.exists(str(args["path"]))
         risk = self.policy.assess_tool_risk(tool_name, args, file_exists=file_exists)
+        # 外部 MCP 写回工具即使未被静态规则命中，也始终按高危操作进入人工确认门
+        if tool_name.startswith("mcp_") and self.mcp and hasattr(self.mcp, "is_write_safe_tool") and self.mcp.is_write_safe_tool(tool_name):
+            risk = type(risk)(
+                requires_approval=True,
+                risk_level="high",
+                action=f"mcp.write.{tool_name}",
+                title=f"外部 MCP 写回审批：{tool_name}",
+                reason="检测到对外部行业 MCP 工具执行数据写回/提交操作，须经人工确认后放行",
+            )
         amode = getattr(ctx, "approval_mode", "high_risk") or "high_risk"
         need_approval = False
         if amode == "always":

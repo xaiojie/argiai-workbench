@@ -37,11 +37,12 @@ class ImportSkillBody(BaseModel):
 
 class ToggleBody(BaseModel):
     enabled: bool
+    scope: str = ""
 
 
 class UpsertMcpBody(BaseModel):
-    name: str = Field(..., min_length=1)
-    transport: str = "http"          # http | stdio
+    name: str = Field(..., min_length=1, max_length=80)
+    transport: str = "http"          # http | sse | stdio
     url: str = ""
     command: str = ""
     args: list[str] = Field(default_factory=list)
@@ -49,6 +50,24 @@ class UpsertMcpBody(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
     description: str = ""
+    scope: str = ""                  # platform | tenant（非超管强制 tenant）
+    industry_scope: str = "all"      # all | ai-hardware | engineering | custom
+    access_mode: str = "read_write_with_approval"  # read_only | read_write_with_approval
+    allowed_tools: list[str] = Field(default_factory=list)
+    write_tools: list[str] = Field(default_factory=list)
+
+
+class InvokeMcpToolBody(BaseModel):
+    tool_name: str = Field(..., min_length=1, max_length=160)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    mode: str = Field(default="auto", pattern="^(auto|read|write)$")
+    reason: str = Field(default="", max_length=500)
+    scope: str = ""
+
+
+class McpWriteDecisionBody(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    note: str = Field(default="", max_length=500)
 
 
 class UserProviderBody(BaseModel):
@@ -398,45 +417,83 @@ def uninstall_skill(
     return res
 
 
-# ---------------- MCP 服务管理 ----------------
+# ---------------- MCP 服务管理（平台全局 + 租户级行业双向 MCP） ----------------
+def _can_manage_tenant_mcp(p: Principal) -> bool:
+    return p.is_super_admin or p.has_any_perm("capability.manage", "tenant.settings", "tenant.manage")
+
+
+def _resolve_mcp_target_tenant(principal: Principal, requested_scope: str, transport: str = "") -> str | None:
+    """确定操作目标作用域：返回 None 表示平台全局，返回 tenant_id 表示当前租户隔离空间。"""
+    req = (requested_scope or "").strip().lower()
+    if transport.strip().lower() == "stdio" and not principal.is_super_admin:
+        raise err("AUTH_FORBIDDEN", "出于主机安全限制，仅平台超级管理员可配置本地 stdio MCP；企业租户请使用标准 HTTP / SSE MCP")
+    if req == "platform":
+        if not principal.is_super_admin:
+            raise err("AUTH_FORBIDDEN", "仅平台超级管理员可修改平台全局 MCP 服务")
+        return None
+    if req == "tenant":
+        if not _can_manage_tenant_mcp(principal):
+            raise err("AUTH_FORBIDDEN", "仅租户管理员或平台管理员可配置外部行业 MCP 服务")
+        return principal.tenant_id
+    # 未显式指定 scope 时：超管保持向后兼容默认写平台全局，租户管理员写自身租户隔离空间
+    if principal.is_super_admin:
+        return None
+    if _can_manage_tenant_mcp(principal):
+        return principal.tenant_id
+    raise err("AUTH_FORBIDDEN", "仅管理员可配置外部 MCP 服务")
+
+
+def _sync_hermes_mcp_if_applicable(ctn: Container, target_tenant: str | None) -> dict[str, Any]:
+    """平台全局或默认租户的已启用 MCP 自动同步写入 Hermes config.yaml。"""
+    if target_tenant not in (None, "default"):
+        return {"synced": False, "count": 0, "reason": "租户隔离 MCP 通过租户直连工具链动态挂载"}
+    merged = ctn.mcp.all_servers(tenant_id="default", include_platform=True)
+    return ctn.hermes.sync_mcp_servers(merged)
+
+
 @router.get("/mcp/servers")
 def list_mcp_servers(
-    _: Principal = Depends(require_perm("capability.read")),
+    principal: Principal = Depends(require_perm("capability.read")),
     __: Principal = Depends(require_feature("mcp")),
     ctn: Container = Depends(get_container),
 ):
-    rows = []
-    for s in ctn.mcp.all_servers():
-        row = dict(s)
-        if row.get("env"):
-            row["env"] = {k: "••••••" for k in row["env"]}
-        if row.get("headers"):
-            row["headers"] = {k: ("••••••" if "auth" in k.lower() or "key" in k.lower() else v) for k, v in row["headers"].items()}
-        rows.append(row)
-    return {"items": rows, "total": len(rows)}
+    from app.adapters.mcp_adapter import MCP_INDUSTRY_PRESETS
+
+    rows = [ctn.mcp.mask_server(s) for s in ctn.mcp.all_servers(tenant_id=principal.tenant_id, include_platform=True)]
+    return {
+        "items": rows,
+        "total": len(rows),
+        "can_manage_tenant": _can_manage_tenant_mcp(principal),
+        "can_manage_platform": principal.is_super_admin,
+        "presets": MCP_INDUSTRY_PRESETS,
+    }
 
 
 @router.post("/mcp/servers")
 def upsert_mcp_server(
     body: UpsertMcpBody,
     request: Request,
-    principal: Principal = Depends(require_perm("capability.manage")),
+    principal: Principal = Depends(require_perm("capability.read")),
+    __: Principal = Depends(require_feature("mcp")),
     ctn: Container = Depends(get_container),
 ):
+    target_tenant = _resolve_mcp_target_tenant(principal, body.scope, body.transport)
     try:
-        rows = ctn.mcp.upsert_server(body.model_dump())
+        rows = ctn.mcp.upsert_server(body.model_dump(), tenant_id=target_tenant)
     except ValueError as exc:
         raise err("CONFIG_INVALID", str(exc))
-    hermes_sync = ctn.hermes.sync_mcp_servers(rows)
+    hermes_sync = _sync_hermes_mcp_if_applicable(ctn, target_tenant)
+    scope_label = "tenant" if target_tenant else "platform"
     ctn.record_audit(
         principal,
         action="mcp.upsert",
         target_type="mcp",
         target_id=body.name,
-        summary=f"保存 MCP 服务配置：{body.name} ({body.transport})",
+        summary=f"保存 MCP 服务配置：{body.name} ({body.transport} · {scope_label})",
+        detail={"scope": scope_label, "industry_scope": body.industry_scope, "access_mode": body.access_mode},
         ip=get_client_ip(request),
     )
-    return {"name": body.name, "total": len(rows), "hermes_sync": hermes_sync}
+    return {"name": body.name, "scope": scope_label, "total": len(rows), "hermes_sync": hermes_sync}
 
 
 @router.post("/mcp/servers/{name}/toggle")
@@ -444,59 +501,220 @@ def toggle_mcp_server(
     name: str,
     body: ToggleBody,
     request: Request,
-    principal: Principal = Depends(require_perm("capability.manage")),
+    principal: Principal = Depends(require_perm("capability.read")),
+    __: Principal = Depends(require_feature("mcp")),
     ctn: Container = Depends(get_container),
 ):
+    existing = ctn.mcp.get_server(name, tenant_id=principal.tenant_id, scope=body.scope)
+    if not existing:
+        raise err("NOT_FOUND", f"MCP 服务不存在：{name}")
+    target_tenant = _resolve_mcp_target_tenant(principal, existing["scope"])
     try:
-        rows = ctn.mcp.set_enabled(name, body.enabled)
+        rows = ctn.mcp.set_enabled(name, body.enabled, tenant_id=target_tenant)
     except KeyError:
         raise err("NOT_FOUND", f"MCP 服务不存在：{name}")
-    hermes_sync = ctn.hermes.sync_mcp_servers(rows)
+    hermes_sync = _sync_hermes_mcp_if_applicable(ctn, target_tenant)
     ctn.record_audit(
         principal,
         action="mcp.toggle",
         target_type="mcp",
         target_id=name,
         summary=f"{'启用' if body.enabled else '停用'} MCP 服务：{name}",
-        detail={"enabled": body.enabled},
+        detail={"enabled": body.enabled, "scope": existing["scope"]},
         ip=get_client_ip(request),
     )
-    return {"name": name, "enabled": body.enabled, "hermes_sync": hermes_sync}
+    return {"name": name, "scope": existing["scope"], "enabled": body.enabled, "hermes_sync": hermes_sync}
 
 
 @router.delete("/mcp/servers/{name}")
 def delete_mcp_server(
     name: str,
     request: Request,
-    principal: Principal = Depends(require_perm("capability.manage")),
+    scope: str = "",
+    principal: Principal = Depends(require_perm("capability.read")),
+    __: Principal = Depends(require_feature("mcp")),
     ctn: Container = Depends(get_container),
 ):
-    rows = ctn.mcp.remove_server(name)
-    hermes_sync = ctn.hermes.sync_mcp_servers(rows)
+    existing = ctn.mcp.get_server(name, tenant_id=principal.tenant_id, scope=scope)
+    if not existing:
+        return {"name": name, "deleted": True, "hermes_sync": {"synced": False, "count": 0}}
+    target_tenant = _resolve_mcp_target_tenant(principal, existing["scope"])
+    ctn.mcp.remove_server(name, tenant_id=target_tenant)
+    hermes_sync = _sync_hermes_mcp_if_applicable(ctn, target_tenant)
     ctn.record_audit(
         principal,
         action="mcp.delete",
         target_type="mcp",
         target_id=name,
-        summary=f"删除 MCP 服务：{name}",
+        summary=f"删除 MCP 服务：{name} ({existing['scope']})",
         ip=get_client_ip(request),
     )
-    return {"name": name, "deleted": True, "hermes_sync": hermes_sync}
+    return {"name": name, "scope": existing["scope"], "deleted": True, "hermes_sync": hermes_sync}
 
 
 @router.post("/mcp/servers/{name}/test")
 def test_mcp_server(
     name: str,
-    _: Principal = Depends(require_perm("capability.manage", "capability.read")),
+    scope: str = "",
+    principal: Principal = Depends(require_perm("capability.manage", "capability.read")),
+    __: Principal = Depends(require_feature("mcp")),
     ctn: Container = Depends(get_container),
 ):
-    return ctn.mcp.test_server(name)
+    return ctn.mcp.test_server(name, tenant_id=principal.tenant_id, scope=scope)
 
 
 @router.get("/mcp/tools")
 def list_mcp_tools(
-    _: Principal = Depends(require_perm("capability.read")),
+    principal: Principal = Depends(require_perm("capability.read")),
+    __: Principal = Depends(require_feature("mcp")),
     ctn: Container = Depends(get_container),
 ):
-    items = ctn.mcp.list_tools()
+    items = ctn.mcp.list_tools(tenant_id=principal.tenant_id)
     return {"items": items, "total": len(items)}
+
+
+@router.post("/mcp/servers/{name}/invoke")
+def invoke_mcp_server_tool(
+    name: str,
+    body: InvokeMcpToolBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.read")),
+    __: Principal = Depends(require_feature("mcp")),
+    ctn: Container = Depends(get_container),
+):
+    """双向调用外部行业 MCP 工具：只读查询直出；写入/提交动作强制进入人工审批确认门。"""
+    spec = ctn.mcp.get_server(name, tenant_id=principal.tenant_id, scope=body.scope)
+    if not spec:
+        raise err("NOT_FOUND", f"MCP 服务不存在：{name}")
+    if not spec.get("enabled", True):
+        raise err("CONFIG_INVALID", f"MCP 服务「{name}」已停用，请先启用后再调用")
+    if not ctn.mcp._tool_allowed(spec, body.tool_name):
+        raise err("AUTH_FORBIDDEN", f"工具 {body.tool_name} 不在服务「{name}」允许调用的白名单中")
+
+    is_write = body.mode == "write" or (body.mode == "auto" and ctn.mcp.is_write_tool(spec, body.tool_name))
+    if is_write:
+        if spec.get("access_mode") == "read_only":
+            raise err("AUTH_FORBIDDEN", f"MCP 服务「{name}」当前配置为只读模式，禁止执行写回工具 {body.tool_name}")
+        if not principal.has_any_perm("task.write", "session.write", "capability.manage", "tenant.settings"):
+            raise err("AUTH_FORBIDDEN", "只读角色无法提交外部 MCP 写回审批")
+        apr = ctn.store.create_confirmation(
+            {
+                "run_id": "",
+                "session_id": "",
+                "task_id": "",
+                "subject": principal.username,
+                "action": "mcp.write",
+                "tool_name": f"mcp.{name}.{body.tool_name}",
+                "risk_level": "high",
+                "title": f"外部 MCP 写回审批：{name} / {body.tool_name}",
+                "reason": body.reason.strip() or f"通过外部行业 MCP「{name}」执行写回工具 {body.tool_name}，须人工复核参数后放行",
+                "args": {
+                    "server": name,
+                    "scope": spec["scope"],
+                    "tool_name": body.tool_name,
+                    "arguments": body.arguments,
+                },
+                "tenant_id": principal.tenant_id,
+            }
+        )
+        ctn.store.create_notification(
+            tenant_id=principal.tenant_id,
+            user_id="*",
+            kind="approval",
+            title=f"待审批外部 MCP 写回：{name} · {body.tool_name}",
+            body=f"审批单 {apr['id']}，确认后将写入外部系统",
+            link="/workbench/?tab=settings",
+        )
+        ctn.record_audit(
+            principal,
+            action="mcp.write.request",
+            target_type="mcp",
+            target_id=apr["id"],
+            summary=f"提交 MCP 写回审批：{name}.{body.tool_name}",
+            ip=get_client_ip(request),
+        )
+        return {"ok": True, "status": "PENDING", "requires_approval": True, "approval": apr}
+
+    try:
+        result = ctn.mcp.call_tool(name, body.tool_name, body.arguments, tenant_id=principal.tenant_id, scope=spec["scope"])
+    except Exception as exc:
+        raise err("INTERNAL_ERROR", f"调用外部 MCP 失败：{exc}")
+    ctn.record_audit(
+        principal,
+        action="mcp.read.invoke",
+        target_type="mcp",
+        target_id=f"{name}:{body.tool_name}",
+        summary=f"只读调用外部 MCP 工具：{name}.{body.tool_name}",
+        ip=get_client_ip(request),
+    )
+    return {"ok": True, "status": "EXECUTED", "requires_approval": False, "server": name, "tool_name": body.tool_name, "result": result}
+
+
+@router.get("/mcp/write-approvals")
+def list_mcp_write_approvals(
+    principal: Principal = Depends(require_perm("capability.read")),
+    __: Principal = Depends(require_feature("mcp")),
+    ctn: Container = Depends(get_container),
+):
+    all_aprs = ctn.store.list_confirmations(tenant_id=principal.tenant_id)
+    items = [a for a in all_aprs if str(a.get("action") or "").startswith("mcp.")]
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/mcp/write-approve/{approval_id}")
+def decide_mcp_write_approval(
+    approval_id: str,
+    body: McpWriteDecisionBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("approval.decide")),
+    __: Principal = Depends(require_feature("mcp")),
+    ctn: Container = Depends(get_container),
+):
+    apr = ctn.store.get_confirmation(approval_id)
+    if not apr or not str(apr.get("action") or "").startswith("mcp."):
+        raise err("NOT_FOUND", "MCP 写回审批单不存在")
+    if not principal.is_super_admin and apr["tenant_id"] != principal.tenant_id:
+        raise err("AUTH_FORBIDDEN", "无权审批其他租户的 MCP 写回单")
+    if apr.get("status") != "PENDING":
+        raise err("CONFIG_INVALID", "该审批单已处理")
+    if not principal.can_access_admin() and apr.get("subject") != principal.username:
+        raise err("AUTH_FORBIDDEN", "仅发起人本人或管理员可审批该 MCP 写回单")
+
+    if body.decision == "reject":
+        ctn.store.decide_confirmation(approval_id, decision="reject", decided_by=principal.username, note=body.note)
+        ctn.record_audit(
+            principal,
+            action="mcp.write.reject",
+            target_type="mcp",
+            target_id=approval_id,
+            summary=f"拒绝 MCP 写回单 {approval_id}",
+            ip=get_client_ip(request),
+        )
+        return {"ok": True, "executed": False, "approval": ctn.store.get_confirmation(approval_id)}
+
+    args = apr.get("args") or {}
+    srv_name = str(args.get("server") or "")
+    tool_name = str(args.get("tool_name") or "")
+    scope = str(args.get("scope") or "")
+    try:
+        result = ctn.mcp.call_tool(
+            srv_name,
+            tool_name,
+            dict(args.get("arguments") or {}),
+            tenant_id=apr["tenant_id"],
+            scope=scope,
+        )
+    except Exception as exc:
+        raise err("INTERNAL_ERROR", f"外部 MCP 写回执行失败（审批单仍保持待审状态便于修正重跑）：{exc}")
+
+    ctn.store.decide_confirmation(approval_id, decision="approve", decided_by=principal.username, note=body.note)
+    ctn.record_audit(
+        principal,
+        action="mcp.write.approved",
+        target_type="mcp",
+        target_id=approval_id,
+        summary=f"批准并执行 MCP 写回：{srv_name}.{tool_name}",
+        detail={"result": str(result)[:300]},
+        ip=get_client_ip(request),
+    )
+    return {"ok": True, "executed": True, "result": result, "approval": ctn.store.get_confirmation(approval_id)}

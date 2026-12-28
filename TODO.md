@@ -93,9 +93,9 @@
    - [x] **后台执行 / 前台交互联动（人–机器人–系统）**：新增 `/api/im/context/ensure-group`、`/api/im/context/dispatch`、`/api/im/context/sync-approvals`；耗时任务拆解沉入唯一 `tasks` 后台队列，机器人在群内监听指令输出实时连库报表或派发互动任务卡，支持群内一键同步待审单并直接批准/驳回（实时刷新左侧工作区）。
    - [x] **基于数据关系的对话式即时查数与报表**：内置 `industry_im_bridge.py` 跨实体数据关系查询引擎（电商 SKU×订单×审批、工程项目×合同×工单×三量×缺料、正式实例、普通项目），无需专属报表页即可随时按维度问出当前真实进度与经营状态 Markdown 报表。
 
-3. **设置页开放「外部行业 MCP」接入 + ERPNext 可插拔连接器框架**
-   - [ ] **工作台 / 行业设置页开放外部行业 MCP 配置**：支持租户管理员自助添加外部行业工具的 MCP Server（HTTP/SSE/Stdio 配置、凭证加密脱敏存储、连通性测试、工具清单拉取、启用开关与权限白名单），并自动注入 Hermes 与行业项目群机器人工具链。
-   - [ ] **ERPNext 标准可插拔连接器（与现有 Odoo 平行）**：在「应用与连接」中新增 `ERPNext / Frappe` 可选外部连接器（站点 URL + API Key/Secret 加密存储、连通性测通、白名单 DocType 只读查数与走高危审批门受控写回），保持与核心 MySQL 表松耦合，无连接器时原生轻表照常运行。
+3. **设置页开放「外部行业 MCP」接入 + ERPNext 可插拔连接器框架**（✅ 2026-12-28 已全栈落地）
+   - [x] **工作台 / 行业设置页开放外部行业 MCP 配置**：重构 `mcp_adapter.py` 与 `/api/mcp/*` 支持平台全局 + 租户隔离（`mcp_tenant:{tenant_id}`），开放租户管理员自助接入 HTTP/SSE 外部行业 MCP（非超管禁本地 `stdio` + 阻断云元数据 SSRF、密钥头自动脱敏保留）、连通探测与工具清单持久化、工具级白名单勾选、自动注入 `DirectAgentRunner` 与 Hermes 工具链；落地双向执行接口（`/api/mcp/servers/{name}/invoke` 只读直出，写回工具强制进入 `confirmations` 审批门 `/api/mcp/write-approve/{id}`）。
+   - [x] **ERPNext 标准可插拔连接器（与现有 Odoo 平行）**：新增 `erpnext_client.py` 与 `/api/erpnext/*`（标准 Frappe Token 认证、租户隔离、白名单 DocType 只读查数、`map-preview` 外部非标 CSV/TSV/JSON 报表自动字段映射校验与标准 CSV 导出、以及强制人工审批门单条/批量写回）；集成至工作台设置页、双行业工作区「应用与连接」及企业应用 `ERPNext / MCP` 页签，保持与核心 MySQL 轻表松耦合。
 
 4. **输出《ArgiAI 开源技术路线与架构取舍方案》（发甲方拍板）**
    - [ ] 梳理客户历史资料中的开源组件，明确「自建轻核心 vs 可插拔 MCP/连接器 vs 暂缓重资产」选型表与开源协议边界（覆盖 Hermes + MCP、ERPNext/Odoo 外部连接器、Docling/PaddleOCR 文档解析、FFmpeg 短视频渲染、轻量流程引擎取舍、LiveKit/TRTC 音视频扩展路径），交付甲方书面确认。

@@ -294,9 +294,16 @@ export interface SkillItem {
   tags: string[];
 }
 
+export interface McpToolSchema {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, any>;
+  is_write?: boolean;
+}
+
 export interface McpServerItem {
   name: string;
-  transport: 'http' | 'stdio';
+  transport: 'http' | 'sse' | 'stdio';
   url: string;
   command: string;
   args: string[];
@@ -304,6 +311,62 @@ export interface McpServerItem {
   env: Record<string, string>;
   enabled: boolean;
   description: string;
+  scope?: 'platform' | 'tenant';
+  tenant_id?: string;
+  industry_scope?: 'all' | 'ai-hardware' | 'engineering' | 'custom';
+  access_mode?: 'read_only' | 'read_write_with_approval';
+  allowed_tools?: string[];
+  write_tools?: string[];
+  cached_tools?: McpToolSchema[];
+  last_test_ok?: boolean | null;
+  last_test_detail?: string;
+  last_tested_at?: string;
+}
+
+export interface McpIndustryPreset {
+  id: string;
+  name: string;
+  label: string;
+  transport: 'http' | 'sse' | 'stdio';
+  url: string;
+  industry_scope: 'all' | 'ai-hardware' | 'engineering' | 'custom';
+  access_mode: 'read_only' | 'read_write_with_approval';
+  description: string;
+}
+
+export interface ErpNextConfig {
+  enabled: boolean;
+  url: string;
+  api_key: string;
+  api_secret: string;
+  default_company: string;
+  allowed_doctypes: string[];
+  require_approval_for_write: boolean;
+  has_key?: boolean;
+  has_secret?: boolean;
+  configured?: boolean;
+}
+
+export interface ErpNextDoctypeSchema {
+  label: string;
+  industry: string;
+  default_fields: string[];
+  required: string[];
+  defaults: Record<string, any>;
+  aliases: Record<string, string[]>;
+}
+
+export interface ErpNextMapPreview {
+  doctype: string;
+  row_count: number;
+  source_columns: string[];
+  resolved_mapping: Record<string, string>;
+  unmapped_columns: string[];
+  required_fields: string[];
+  valid: boolean;
+  errors: string[];
+  records: Record<string, any>[];
+  standard_csv: string;
 }
 
 export interface HermesParamItem {

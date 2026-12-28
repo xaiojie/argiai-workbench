@@ -156,6 +156,18 @@ def _load_demo_state_readonly(ctn: Any, principal: Principal, slug: str) -> dict
     return demo_view(ctn, principal, refresh_demo_state(raw))
 
 
+def _external_connectors_badge(ctn: Any, tenant_id: str) -> str:
+    mcp_cnt = len(ctn.mcp.enabled_servers(tenant_id=tenant_id))
+    en_cfg = ctn.store.get_settings(f"erpnext:{tenant_id}") or {}
+    en_on = bool(en_cfg.get("enabled") and en_cfg.get("url"))
+    parts: list[str] = []
+    if mcp_cnt:
+        parts.append(f"外部 MCP {mcp_cnt} 个")
+    if en_on:
+        parts.append("ERPNext 已接入")
+    return " · ".join(parts)
+
+
 def build_context_live_summary(
     ctn: Any,
     principal: Principal,
@@ -165,6 +177,8 @@ def build_context_live_summary(
     scope_id: str = "",
 ) -> dict[str, Any]:
     """返回轻量实时汇总指标（供抽屉头部状态条与徽章展示）。"""
+    ext_badge = _external_connectors_badge(ctn, principal.tenant_id)
+    ext_suffix = f" · {ext_badge}" if ext_badge else ""
     if context_type == "pack_demo":
         state = _load_demo_state_readonly(ctn, principal, context_id)
         dlvs = list(state.get("deliverables") or [])
@@ -175,7 +189,7 @@ def build_context_live_summary(
                 wos = [w for w in wos if w.get("project_id") == scope_id]
             blocked = sum(1 for w in wos if w.get("status") in ("材料未齐", "待验收"))
             return {
-                "label": "工程管理 · 实时连库",
+                "label": f"工程管理 · 实时连库{ext_suffix}",
                 "metrics": [
                     {"k": "工单数", "v": str(len(wos))},
                     {"k": "需关注", "v": str(blocked)},
@@ -195,7 +209,7 @@ def build_context_live_summary(
             orders = [o for o in orders if o.get("channel") == scope_id]
         alert_skus = sum(1 for s in skus if s.get("status") not in (None, "", "healthy", "正常"))
         return {
-            "label": "电商经营 · 实时连库",
+            "label": f"电商经营 · 实时连库{ext_suffix}",
             "metrics": [
                 {"k": "SKU 数", "v": str(len(skus))},
                 {"k": "预警品", "v": str(alert_skus)},
@@ -217,7 +231,7 @@ def build_context_live_summary(
         pending = sum(1 for t in tasks if t.get("status") == "WAITING_APPROVAL")
         reconcile = sum(1 for t in tasks if t.get("status") == "UNKNOWN_EXTERNAL_RESULT")
         return {
-            "label": f"{inst['name']} · 正式实例连库",
+            "label": f"{inst['name']} · 正式实例连库{ext_suffix}",
             "metrics": [
                 {"k": "任务数", "v": str(len(tasks))},
                 {"k": "待审批", "v": str(pending)},
@@ -238,7 +252,7 @@ def build_context_live_summary(
     dlvs = ctn.store.list_project_deliverables(context_id, principal.tenant_id, limit=100)
     running = sum(1 for t in tasks if t.get("status") in ("queued", "running", "waiting_approval"))
     return {
-        "label": f"{proj.get('name', context_id)} · 项目连库",
+        "label": f"{proj.get('name', context_id)} · 项目连库{ext_suffix}",
         "metrics": [
             {"k": "任务数", "v": str(len(tasks))},
             {"k": "推进中", "v": str(running)},

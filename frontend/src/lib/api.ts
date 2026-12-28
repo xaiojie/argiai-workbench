@@ -704,30 +704,51 @@ export const api = {
   deleteSkill: (name: string) =>
     request<{ removed: boolean }>(`/api/skills/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 
-  // MCP
-  listMcpServers: () => request<{ items: McpServerItem[]; total: number }>('/api/mcp/servers'),
+  // MCP（平台全局 + 租户级外部行业双向 MCP）
+  listMcpServers: () =>
+    request<{
+      items: McpServerItem[];
+      total: number;
+      can_manage_tenant?: boolean;
+      can_manage_platform?: boolean;
+      presets?: any[];
+    }>('/api/mcp/servers'),
   upsertMcpServer: (body: Partial<McpServerItem> & { name: string }) =>
-    request<{ name: string; total: number; hermes_sync?: { synced: boolean; count?: number; reason?: string } }>(
+    request<{ name: string; scope?: string; total: number; hermes_sync?: { synced: boolean; count?: number; reason?: string } }>(
       '/api/mcp/servers',
       { method: 'POST', body: JSON.stringify(body) },
     ),
-  toggleMcpServer: (name: string, enabled: boolean) =>
-    request<{ name: string; enabled: boolean; hermes_sync?: { synced: boolean; count?: number } }>(
+  toggleMcpServer: (name: string, enabled: boolean, scope = '') =>
+    request<{ name: string; scope?: string; enabled: boolean; hermes_sync?: { synced: boolean; count?: number } }>(
       `/api/mcp/servers/${encodeURIComponent(name)}/toggle`,
       {
         method: 'POST',
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({ enabled, scope }),
       },
     ),
-  deleteMcpServer: (name: string) =>
-    request<{ deleted: boolean; hermes_sync?: { synced: boolean; count?: number } }>(
-      `/api/mcp/servers/${encodeURIComponent(name)}`,
+  deleteMcpServer: (name: string, scope = '') =>
+    request<{ deleted: boolean; scope?: string; hermes_sync?: { synced: boolean; count?: number } }>(
+      `/api/mcp/servers/${encodeURIComponent(name)}${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`,
       { method: 'DELETE' },
     ),
-  testMcpServer: (name: string) =>
-    request<{ ok: boolean; server: string; detail: string; tools: Array<{ name: string; description: string }> }>(
-      `/api/mcp/servers/${encodeURIComponent(name)}/test`,
+  testMcpServer: (name: string, scope = '') =>
+    request<{ ok: boolean; server: string; scope?: string; detail: string; tools: Array<{ name: string; description: string; inputSchema?: any; is_write?: boolean }> }>(
+      `/api/mcp/servers/${encodeURIComponent(name)}/test${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`,
       { method: 'POST' },
+    ),
+  invokeMcpTool: (
+    name: string,
+    body: { tool_name: string; arguments: Record<string, any>; mode?: 'auto' | 'read' | 'write'; reason?: string; scope?: string },
+  ) =>
+    request<{ ok: boolean; status: string; requires_approval: boolean; result?: any; approval?: any }>(
+      `/api/mcp/servers/${encodeURIComponent(name)}/invoke`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  listMcpWriteApprovals: () => request<{ items: any[]; total: number }>('/api/mcp/write-approvals'),
+  decideMcpWriteApproval: (approvalId: string, decision: 'approve' | 'reject', note = '') =>
+    request<{ ok: boolean; executed?: boolean; result?: any; approval?: any }>(
+      `/api/mcp/write-approve/${encodeURIComponent(approvalId)}`,
+      { method: 'POST', body: JSON.stringify({ decision, note }) },
     ),
 
   // Hermes Params & Status
@@ -963,6 +984,38 @@ export const api = {
   approveOdooWrite: (approvalId: string, decision: 'approve' | 'reject', note = '') =>
     request<{ ok: boolean; executed?: boolean; result?: any }>(
       `/api/odoo/write-approve/${encodeURIComponent(approvalId)}`,
+      { method: 'POST', body: JSON.stringify({ decision, note }) },
+    ),
+
+  // ERPNext / Frappe 标准可插拔外部连接器
+  getErpNextConfig: () =>
+    request<{ config: any; can_manage: boolean; default_doctypes: string[]; doctype_schemas: Record<string, any> }>('/api/erpnext/config'),
+  saveErpNextConfig: (body: Record<string, any>) =>
+    request<{ config: any }>('/api/erpnext/config', { method: 'PUT', body: JSON.stringify(body) }),
+  testErpNext: (body?: Record<string, any>) =>
+    request<{ ok: boolean; ms: number; logged_user?: string; versions?: Record<string, string>; error?: string }>('/api/erpnext/test', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+  queryErpNext: (body: { doctype: string; fields?: string[]; filters?: any; limit?: number; order_by?: string }) =>
+    request<{ ok: boolean; doctype: string; count: number; records: any[] }>('/api/erpnext/query', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  mapPreviewErpNext: (body: { doctype: string; raw_text: string; field_mapping?: Record<string, string> }) =>
+    request<any>('/api/erpnext/map-preview', { method: 'POST', body: JSON.stringify(body) }),
+  listErpNextWriteApprovals: () => request<{ items: any[]; total: number }>('/api/erpnext/write-approvals'),
+  requestErpNextWrite: (body: {
+    doctype: string;
+    action: 'create' | 'update' | 'batch_create';
+    doc_name?: string;
+    values?: Record<string, any>;
+    records?: Record<string, any>[];
+    reason?: string;
+  }) => request<{ approval: any; status: string }>('/api/erpnext/write-request', { method: 'POST', body: JSON.stringify(body) }),
+  decideErpNextWrite: (approvalId: string, decision: 'approve' | 'reject', note = '') =>
+    request<{ ok: boolean; executed?: boolean; result?: any; approval?: any }>(
+      `/api/erpnext/write-approve/${encodeURIComponent(approvalId)}`,
       { method: 'POST', body: JSON.stringify({ decision, note }) },
     ),
 

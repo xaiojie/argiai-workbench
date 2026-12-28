@@ -19,6 +19,7 @@ import { api, streamMailAiAssist } from '../lib/api';
 import { MAIL_PROVIDER_PRESETS, MailProviderIcon, OdooIcon } from './EcosystemIcons';
 import { SmoothTypewriter } from '../lib/smoothTypewriter';
 import { MarkdownContent } from './MarkdownContent';
+import { ExternalConnectorsPanel } from './ExternalConnectorsPanel';
 
 interface EnterpriseAppsViewProps {
   mailEnabled: boolean;
@@ -31,7 +32,7 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
   odooEnabled,
   onApprovalsChanged,
 }) => {
-  const [subTab, setSubTab] = useState<'mail' | 'odoo'>(() => (mailEnabled ? 'mail' : 'odoo'));
+  const [subTab, setSubTab] = useState<'mail' | 'odoo' | 'erpnext'>(() => (mailEnabled ? 'mail' : odooEnabled ? 'odoo' : 'erpnext'));
   const [notice, setNotice] = useState('');
 
   // ---------------- Mail Butler ----------------
@@ -411,6 +412,15 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                 Odoo ERP
               </button>
             )}
+            <button
+              onClick={() => setSubTab('erpnext')}
+              className={`px-3.5 py-1 rounded-full transition cursor-pointer inline-flex items-center gap-1.5 ${
+                subTab === 'erpnext' ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              ERPNext / MCP
+            </button>
           </div>
         </div>
       </header>
@@ -1075,6 +1085,14 @@ export const EnterpriseAppsView: React.FC<EnterpriseAppsViewProps> = ({
                 ))
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'erpnext' && (
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
+          <div className="max-w-5xl mx-auto">
+            <ExternalConnectorsPanel defaultTab="erpnext" onApprovalsChanged={onApprovalsChanged} />
           </div>
         </div>
       )}
