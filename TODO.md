@@ -97,8 +97,8 @@
    - [x] **工作台 / 行业设置页开放外部行业 MCP 配置**：重构 `mcp_adapter.py` 与 `/api/mcp/*` 支持平台全局 + 租户隔离（`mcp_tenant:{tenant_id}`），开放租户管理员自助接入 HTTP/SSE 外部行业 MCP（非超管禁本地 `stdio` + 阻断云元数据 SSRF、密钥头自动脱敏保留）、连通探测与工具清单持久化、工具级白名单勾选、自动注入 `DirectAgentRunner` 与 Hermes 工具链；落地双向执行接口（`/api/mcp/servers/{name}/invoke` 只读直出，写回工具强制进入 `confirmations` 审批门 `/api/mcp/write-approve/{id}`）。
    - [x] **ERPNext 标准可插拔连接器（与现有 Odoo 平行）**：新增 `erpnext_client.py` 与 `/api/erpnext/*`（标准 Frappe Token 认证、租户隔离、白名单 DocType 只读查数、`map-preview` 外部非标 CSV/TSV/JSON 报表自动字段映射校验与标准 CSV 导出、以及强制人工审批门单条/批量写回）；集成至工作台设置页、双行业工作区「应用与连接」及企业应用 `ERPNext / MCP` 页签，保持与核心 MySQL 轻表松耦合。
 
-4. **输出《ArgiAI 开源技术路线与架构取舍方案》（发甲方拍板）**
-   - [ ] 梳理客户历史资料中的开源组件，明确「自建轻核心 vs 可插拔 MCP/连接器 vs 暂缓重资产」选型表与开源协议边界（覆盖 Hermes + MCP、ERPNext/Odoo 外部连接器、Docling/PaddleOCR 文档解析、FFmpeg 短视频渲染、轻量流程引擎取舍、LiveKit/TRTC 音视频扩展路径），交付甲方书面确认。
+4. **输出《ArgiAI 开源技术路线与架构取舍方案》（发甲方拍板）**（✅ 2026-12-28 已交付定稿）
+   - [x] 已输出 [ArgiAI_开源技术路线与架构取舍方案_20261228.md](docs/ArgiAI_开源技术路线与架构取舍方案_20261228.md)，系统梳理三项架构原则、总架构图、开源组件与协议边界（Hermes + 租户级双向 MCP、ERPNext/Odoo 可插拔连接器、Docling/PaddleOCR、IfcOpenShell、FFmpeg、LiveKit/TRTC、三方电子签、独立商城与小蓝云合规隔离边界）、未来 2–3 个月三阶段验证节奏及 5 项待甲方拍板清单。
 
 ---
 
