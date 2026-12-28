@@ -11,6 +11,7 @@ import {
   ListTodo,
   Loader2,
   MessageSquare,
+  MessagesSquare,
   Plus,
   RefreshCw,
   Send,
@@ -21,6 +22,7 @@ import {
 import { api } from '../lib/api';
 import { MarkdownContent } from './MarkdownContent';
 import { TeamCollabModal } from './TeamCollabModal';
+import { IndustryImDrawer } from './packs/IndustryImDrawer';
 
 interface ProjectsViewProps {
   onOpenSession: (sessionId: string) => void;
@@ -30,7 +32,7 @@ interface ProjectsViewProps {
 
 type ProjectSubTab = 'sessions' | 'tasks' | 'deliverables' | 'team' | 'kb';
 
-const PROJECT_COLORS = ['#7C3AED', '#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899'];
+const PROJECT_COLORS = ['#1D4ED8', '#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#475569'];
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onOpenSession,
@@ -50,7 +52,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
-  const [newColor, setNewColor] = useState('#7C3AED');
+  const [newColor, setNewColor] = useState('#1D4ED8');
+  const [imDrawerOpen, setImDrawerOpen] = useState(false);
 
   // Create deliverable form
   const [showAddDlv, setShowAddDlv] = useState(false);
@@ -240,7 +243,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.color || '#7C3AED' }} />
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.color || '#1D4ED8' }} />
                     <span className="text-xs font-semibold text-ink truncate">{p.name}</span>
                   </div>
                   {p.description && <div className="text-[11px] text-muted line-clamp-2">{p.description}</div>}
@@ -297,7 +300,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: proj.color || '#7C3AED' }} />
+                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: proj.color || '#1D4ED8' }} />
                     <h1 className="text-lg sm:text-xl font-bold text-ink">{proj.name}</h1>
                   </div>
                   <p className="text-xs text-muted max-w-2xl">{proj.description || '统一管理本项目的对话、任务、数字员工团队与历史交付物版本。'}</p>
@@ -305,8 +308,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    onClick={() => setImDrawerOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer transition ${
+                      imDrawerOpen
+                        ? 'border-brand/40 bg-brand-soft text-brand'
+                        : 'border-line bg-surface text-ink hover:bg-subtle'
+                    }`}
+                  >
+                    <MessagesSquare className="w-3.5 h-3.5" /> {imDrawerOpen ? '收起项目群' : '项目协作群'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleNewProjectSession}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-accent text-surface text-xs font-semibold hover:opacity-90 cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" /> 新建项目对话
                   </button>
@@ -696,6 +710,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {proj && (
+        <IndustryImDrawer
+          contextType="project"
+          contextId={proj.id}
+          title={`项目群 · ${proj.name}`}
+          externalOpen={imDrawerOpen}
+          onExternalOpenChange={setImDrawerOpen}
+          onWorkspaceMutated={() => void loadWorkspace(proj.id)}
+          onOpenTask={onOpenTask}
+          showRailWhenClosed
+        />
       )}
 
       <TeamCollabModal

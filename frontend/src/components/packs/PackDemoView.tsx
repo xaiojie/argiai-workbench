@@ -4,6 +4,7 @@ import {
   RefreshCw, RotateCcw, Send, ShieldAlert, X, XCircle,
 } from 'lucide-react';
 import { IndustryLayout } from './IndustryLayout';
+import { IndustryImDrawer } from './IndustryImDrawer';
 import { DemoDashboard, actionStyle } from './DemoDashboard';
 import { DemoFlows, type DraftSource, type RunOptions } from './DemoFlows';
 import { businessMenu, scopeOptions, scopedData, recordId } from './demoData';
@@ -374,8 +375,24 @@ export const PackDemoView: React.FC<PackDemoViewProps> = ({ slug, onOpenFormalSe
 
 
   return (
-    <IndustryLayout groups={groups} active={tab} onSelect={navigate} searchPlaceholder="搜索业务数据"
-      onSearch={term=>navigate('overview','',term)} onSettings={()=>navigate('connect')}>
+    <IndustryLayout
+      groups={groups}
+      active={tab}
+      onSelect={navigate}
+      searchPlaceholder="搜索业务数据"
+      onSearch={term => navigate('overview', '', term)}
+      onSettings={() => navigate('connect')}
+      rightPanel={
+        <IndustryImDrawer
+          contextType="pack_demo"
+          contextId={slug}
+          workspaceId="default"
+          scopeId={currentScope}
+          title={engineering ? '工程管理 · 项目协作群' : '电商经营 · 业务协作群'}
+          onWorkspaceMutated={() => void load(true)}
+        />
+      }
+    >
       <div className="space-y-5">
         <div className="flex flex-wrap justify-between items-center gap-3">
           <div className="space-y-1.5">

@@ -37,9 +37,14 @@ export function CircleJoinPage({
   const [state, setState] = React.useState<CircleState>(() => circleStateOf(slug));
   const [imChannelId, setImChannelId] = React.useState("");
   const [applyNote, setApplyNote] = React.useState("");
+  const [schoolName, setSchoolName] = React.useState("");
+  const [clubName, setClubName] = React.useState("");
+  const [clubRole, setClubRole] = React.useState("社长 / 负责人");
+  const [clubProof, setClubProof] = React.useState("");
   const [agree, setAgree] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [errMsg, setErrMsg] = React.useState("");
+  const isCampusClub = slug === "campus-clubs";
 
   React.useEffect(() => {
     if (!isLoggedIn && !getAuthToken()) return;
@@ -76,14 +81,31 @@ export function CircleJoinPage({
       onLogin?.("登录后即可提交圈子加入申请，审核通过后将自动加入 Argi IM 圈子群");
       return;
     }
+    if (isCampusClub) {
+      if (!schoolName.trim() || !clubName.trim() || !clubProof.trim()) {
+        setErrMsg("高校 AI 社团联盟申请需完整填写高校名称、社团名称及本校证明方式");
+        return;
+      }
+    }
     setBusy(true);
     setErrMsg("");
+    const finalNote = isCampusClub
+      ? [
+          `高校：${schoolName.trim()}`,
+          `社团：${clubName.trim()}`,
+          `职务：${clubRole.trim() || "社团负责人"}`,
+          `证明方式：${clubProof.trim()}`,
+          applyNote.trim() ? `补充说明：${applyNote.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join("｜")
+      : applyNote.trim();
     try {
       const res = await joinCircleApi(slug, {
         circle_title: normalize(item.title),
         im_group_title: cfg.imGroup,
         review_mode: cfg.reviewMode,
-        apply_note: applyNote.trim(),
+        apply_note: finalNote,
       });
       setState(res.state);
       setImChannelId(res.im_channel_id || "");
@@ -192,6 +214,11 @@ export function CircleJoinPage({
                 <ArrowUpRight size={15} />
               </a>
             </div>
+            {cfg.external ? (
+              <div className="way-info-box" style={{ marginTop: 12, fontSize: 13 }}>
+                <b>外部通知群（仅成员可见）</b>：{cfg.external.channel} · {cfg.external.name}（{cfg.external.how}）
+              </div>
+            ) : null}
             <div className="cir-join-cta">
               <button type="button" className="way-btn way-btn-ghost" onClick={() => onNavigate(item.route)}>
                 回圈子看精华
@@ -224,23 +251,67 @@ export function CircleJoinPage({
           </div>
         ) : (
           <div className="cir-sec">
+            {isCampusClub ? (
+              <div style={{ display: "grid", gap: 10, marginBottom: 14 }}>
+                <label className="ev-field">
+                  <span>高校名称 <b style={{ color: "var(--w-red)" }}>*</b></span>
+                  <input
+                    required
+                    value={schoolName}
+                    onChange={(e) => setSchoolName(e.target.value)}
+                    placeholder="如：深圳大学 / 华南理工大学"
+                  />
+                </label>
+                <label className="ev-field">
+                  <span>社团全称 <b style={{ color: "var(--w-red)" }}>*</b></span>
+                  <input
+                    required
+                    value={clubName}
+                    onChange={(e) => setClubName(e.target.value)}
+                    placeholder="如：AI 人工智能创新协会"
+                  />
+                </label>
+                <label className="ev-field">
+                  <span>你在社团的职务 / 角色</span>
+                  <input
+                    value={clubRole}
+                    onChange={(e) => setClubRole(e.target.value)}
+                    placeholder="如：社长 / 副社长 / 指导老师"
+                  />
+                </label>
+                <label className="ev-field">
+                  <span>本校社团证明方式 <b style={{ color: "var(--w-red)" }}>*</b></span>
+                  <input
+                    required
+                    value={clubProof}
+                    onChange={(e) => setClubProof(e.target.value)}
+                    placeholder="填写社团公众号/官微链接、.edu.cn 邮箱或校方认证说明"
+                  />
+                </label>
+              </div>
+            ) : null}
             {cfg.reviewMode === "review" ? (
               <label className="ev-field" style={{ marginBottom: 12 }}>
-                <span>自我介绍 / 申请理由（选填）</span>
+                <span>{isCampusClub ? "补充说明（选填）" : "自我介绍 / 申请理由（选填）"}</span>
                 <textarea
                   rows={3}
                   value={applyNote}
                   onChange={(e) => setApplyNote(e.target.value)}
-                  placeholder="简单介绍一下你当前关注的方向或想在圈子里交流的问题"
+                  placeholder={isCampusClub ? "可补充本学期计划举办的活动、讲师需求或合作意向" : "简单介绍一下你当前关注的方向或想在圈子里交流的问题"}
                 />
               </label>
             ) : null}
             <label className="way-check" style={{ marginTop: 4 }}>
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-              <span>我已读过圈子说明与退出规则</span>
+              <span>我已读过圈子说明与退出规则{isCampusClub ? "（换届走组织管理权移交，不共享个人账号）" : ""}</span>
             </label>
             <div className="cir-join-cta">
-              <button type="button" className="way-btn way-btn-primary" disabled={!agree || busy} onClick={submit}>
+              <button
+                type="button"
+                className="way-btn way-btn-primary"
+                disabled={!agree || busy || (isCampusClub && (!schoolName.trim() || !clubName.trim() || !clubProof.trim()))}
+                onClick={submit}
+              >
                 <Users size={15} />
                 {busy ? "正在提交…" : cfg.reviewMode === "review" ? "提交入圈申请" : "加入圈子并进 IM 群"}
               </button>

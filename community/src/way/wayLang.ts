@@ -57,11 +57,12 @@ export const MODULE_MENU: Record<
     { label: "IP 世界观", route: "/creation/ips" },
     { label: "作者", route: "/creation/authors" },
   ],
-  /* v8.21：对比并入测评、咨询降级为页头按钮，前期只留有内容支撑的栏目
-     v8.24：产品库→产品与方案、教程→二开指南，菜单与页面标题统一 */
+  /* 2026-12-28：智能硬件板块统一调整为六个精简栏目（产品与方案 / 实验室与实训 / 共享算力 / 硬件测评 / 二开指南 / 厂商） */
   hardware: [
     { label: "产品与方案", route: "/hardware/products" },
-    { label: "测评", route: "/hardware/reviews" },
+    { label: "实验室与实训", route: "/hardware/labs" },
+    { label: "共享算力", route: "/hardware/compute" },
+    { label: "硬件测评", route: "/hardware/reviews" },
     { label: "二开指南", route: "/hardware/tutorials" },
     { label: "厂商", route: "/hardware/vendors" },
   ],

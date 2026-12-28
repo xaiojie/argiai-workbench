@@ -6,6 +6,7 @@ import {
 import { packs, type Catalog, type Instance, type PackTask } from './api';
 import { Alert, Field, access, card, dateTime, errorMessage, field, methods, primary, scopes, secondary } from './ui';
 import { IndustryLayout, type MenuGroup } from './IndustryLayout';
+import { IndustryImDrawer } from './IndustryImDrawer';
 import { Knowledge } from './Knowledge';
 import { TaskComposer, type TaskDraft } from './TaskComposer';
 
@@ -38,6 +39,7 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
   const [selected, setSelected] = useState(initialTask);
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [imTick, setImTick] = useState(0);
   const seq = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -84,7 +86,7 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
     const timer = window.setInterval(load, 20000);
     window.addEventListener('focus', load);
     return () => { seq.current++; clearInterval(timer); window.removeEventListener('focus', load); };
-  }, [instance.id, refresh]);
+  }, [instance.id, refresh, imTick]);
 
   function navigate(id: string, filter = '', search = '') {
     setView(id);
@@ -181,8 +183,23 @@ export function PackBoard({ instance, catalog, canRun, canApprove, canUseKnowled
     { label: '知识范围', values: manifest.knowledge_scopes.map(s => scopes[s]) },
     { label: '连接方式', values: instance.connectors.map(c => methods[c] + ' · ' + instance.mapping.input) },
   ];
-  return <IndustryLayout groups={groups} active={selected ? 'tasks' : view} onSelect={id => navigate(id)}
-    onSearch={q => navigate('tasks', '', q)} searchPlaceholder="搜索任务" onSettings={onSettings}>
+  return <IndustryLayout
+    groups={groups}
+    active={selected ? 'tasks' : view}
+    onSelect={id => navigate(id)}
+    onSearch={q => navigate('tasks', '', q)}
+    searchPlaceholder="搜索任务"
+    onSettings={onSettings}
+    rightPanel={
+      <IndustryImDrawer
+        contextType="pack_instance"
+        contextId={instance.id}
+        workspaceId={instance.workspace_id}
+        title={`${instance.name} · 协作群`}
+        onWorkspaceMutated={() => setImTick(n => n + 1)}
+      />
+    }
+  >
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 space-y-1.5">

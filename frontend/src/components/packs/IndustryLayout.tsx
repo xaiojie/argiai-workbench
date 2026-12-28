@@ -5,10 +5,15 @@ import './industry.css';
 
 export type MenuGroup = { title?: string; items: { id: string; label: string; icon: LucideIcon; count?: number }[] };
 
-// The workspace owns navigation. The mounted industry supplies its search and mobile menu.
-export const IndustryToolbar = createContext<{ menu: HTMLElement | null; search: HTMLElement | null }>({
+// The workspace owns navigation. The mounted industry supplies its search, mobile menu, and IM toggle.
+export const IndustryToolbar = createContext<{
+  menu: HTMLElement | null;
+  search: HTMLElement | null;
+  imToggle: HTMLElement | null;
+}>({
   menu: null,
   search: null,
+  imToggle: null,
 });
 
 export function IndustryLayout({
@@ -18,6 +23,7 @@ export function IndustryLayout({
   onSearch,
   searchPlaceholder,
   onSettings,
+  rightPanel,
   children,
 }: {
   groups: MenuGroup[];
@@ -26,6 +32,7 @@ export function IndustryLayout({
   onSearch: (query: string) => void;
   searchPlaceholder: string;
   onSettings?: () => void;
+  rightPanel?: ReactNode;
   children: ReactNode;
 }) {
   const { menu, search } = useContext(IndustryToolbar);
@@ -174,6 +181,7 @@ export function IndustryLayout({
         >
           {children}
         </main>
+        {rightPanel}
       </div>
     </>
   );

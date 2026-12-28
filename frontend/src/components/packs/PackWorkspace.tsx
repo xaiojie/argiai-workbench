@@ -29,6 +29,7 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
   const generation = useRef(0);
   const [menu, setMenu] = useState<HTMLDivElement|null>(null);
   const [search, setSearch] = useState<HTMLDivElement|null>(null);
+  const [imToggle, setImToggle] = useState<HTMLDivElement|null>(null);
   const [visit, setVisit] = useState(0);
   const boardHistory = useRef(new Map<string, {view: string; status: string}>());
   const demoHistory = useRef(new Map<string, {tab: string; scope: string; selected: string}>());
@@ -176,8 +177,8 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
     <div className={'flex-1 flex flex-col min-w-0 h-full overflow-hidden ' + (scoped ? 'industry-workspace' : '')}>
       <IndustryHeader catalog={catalog} currentSpace={currentSpace} demoSlug={demoSlug} instanceId={instanceId}
         catalogOpen={catalogOpen} change={change} openDemo={openDemo} loading={loading} onRefresh={() => setRefresh(n => n + 1)}
-        setMenu={setMenu} setSearch={setSearch} canInstall={!!canInstall} openWizard={() => openWizard(demoSlug || instance?.pack_id)}/>
-      <IndustryToolbar.Provider value={{menu, search}}>
+        setMenu={setMenu} setSearch={setSearch} setImToggle={setImToggle} canInstall={!!canInstall} openWizard={() => openWizard(demoSlug || instance?.pack_id)}/>
+      <IndustryToolbar.Provider value={{menu, search, imToggle}}>
       {error && <div className="px-3 py-2"><Alert>{error}</Alert></div>}
       {actionNotice && (
         <div className="px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">

@@ -37,7 +37,8 @@ import { TypeIcon } from "./TypeIcon";
 import { ToolBrandBadge } from "./BrandIcons";
 import { toRenderableHtml } from "./cmsCatalog";
 import { ArgiTryBanner } from "./CmsRichBlock";
-import { fetchCmsContentByRoute, getAuthToken, toggleBackendBookmark, workbenchUrl, type PublicCmsItem } from "./workbenchBridge";
+import { shareCommunityPage, usePageShareMeta } from "./shareHelper";
+import { createCommunitySubmissionApi, fetchCmsContentByRoute, getAuthToken, toggleBackendBookmark, workbenchUrl, type PublicCmsItem } from "./workbenchBridge";
 
 /* ---------- 事实拆分：目录 facts + 补充层（PRD 契约新增字段）合并 ---------- */
 function parseFacts(item: V2CatalogItem) {
@@ -463,8 +464,8 @@ type ActionConfig = {
 function officialSiteOf(item: V2CatalogItem): string {
   const raw = factsOf(item)
     .map(normalize)
-    .map((f) => f.match(/^(?:主页|官网)\s*[:：]\s*(\S+)$/)?.[1] ?? "")
-    .find((v) => /^[\w-]+(?:\.[\w-]+)+(?:\/\S*)?$/.test(v));
+    .map((f) => f.match(/^(?:主页|官网|地址)\s*[:：]\s*(\S+)/)?.[1] ?? "")
+    .find((v) => /^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+(?:\/\S*)?$/.test(v));
   return raw ? (/^https?:\/\//i.test(raw) ? raw : `https://${raw}`) : "";
 }
 
@@ -524,6 +525,8 @@ function ActionPanel({
   const [intent, setIntent] = React.useState("");
   const [agree, setAgree] = React.useState(false);
   const [sent, setSent] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [errMsg, setErrMsg] = React.useState("");
   const [confirmExternal, setConfirmExternal] = React.useState(false);
   const [fav, setFav] = React.useState(() => readFav().includes(route));
   /* v8.39：点赞与收藏分开 */
@@ -532,14 +535,7 @@ function ActionPanel({
   const isExternal = cfg.form === "external" || route.startsWith("http");
   const needContact = cfg.form !== "collect";
   /* v8.35：外链用 facts 里的官网地址，不再拿站内详情路由当外链 */
-  const officialUrl = (() => {
-    if (!item) return "";
-    const raw = factsOf(item)
-      .map(normalize)
-      .map((f) => f.match(/^(?:主页|官网)\s*[:：]\s*(\S+)$/)?.[1] ?? "")
-      .find((v) => /^[\w-]+(?:\.[\w-]+)+(?:\/\S*)?$/.test(v));
-    return raw ? (/^https?:\/\//i.test(raw) ? raw : `https://${raw}`) : "";
-  })();
+  const officialUrl = item ? officialSiteOf(item) : "";
 
   if (closed)
     return (
@@ -619,9 +615,29 @@ function ActionPanel({
       ) : needContact ? (
         <form
           style={{ marginTop: 14 }}
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            setSent(true);
+            if (busy) return;
+            setBusy(true);
+            setErrMsg("");
+            try {
+              await createCommunitySubmissionApi({
+                form_route: route,
+                title: item ? `${cfg.label}：${normalize(item.title)}` : cfg.label,
+                details: {
+                  称呼: name.trim(),
+                  联系方式: contact.trim(),
+                  说明: intent.trim(),
+                  来源页面: route,
+                },
+                consent: agree,
+              });
+              setSent(true);
+            } catch (err: any) {
+              setErrMsg(err?.message || "提交失败，请稍后重试");
+            } finally {
+              setBusy(false);
+            }
           }}
         >
           <div className="way-steps">
@@ -669,20 +685,35 @@ function ActionPanel({
             <span>我同意将以上信息提供给提供方，用于本次沟通，并已阅读内容与隐私说明。</span>
           </label>
 
+          {errMsg ? <p style={{ color: "var(--w-red)", fontSize: 13, marginBottom: 10 }}>{errMsg}</p> : null}
+
           <button
             className="way-btn way-btn-purple way-btn-lg"
             type="submit"
-            disabled={!agree}
-            style={{ opacity: agree ? 1 : 0.5 }}
+            disabled={!agree || busy}
+            style={{ opacity: agree && !busy ? 1 : 0.5 }}
           >
-            {cfg.label}
+            {busy ? "正在提交…" : cfg.label}
           </button>
         </form>
       ) : (
-        <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
-          <button className="way-btn way-btn-purple way-btn-lg" onClick={() => setSent(true)}>
-            {cfg.label}
-          </button>
+        <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
+          {officialUrl ? (
+            <a className="way-btn way-btn-purple way-btn-lg" href={officialUrl} target="_blank" rel="noreferrer">
+              前往官方资源
+              <ArrowUpRight size={15} />
+            </a>
+          ) : (
+            <button
+              className="way-btn way-btn-purple way-btn-lg"
+              onClick={() => {
+                setFav(toggleFav(route));
+                setSent(true);
+              }}
+            >
+              {fav ? "已收藏" : cfg.label}
+            </button>
+          )}
           {cfg.label !== "收藏" ? (
             <button
               className="way-btn way-btn-ghost way-btn-lg"
@@ -909,27 +940,41 @@ function CircleEssentials({ item, onNavigate }: { item: V2CatalogItem; onNavigat
   );
 }
 
-/** 课程：目录（对标极客时间/得到，前两节免费试看）；返回剔除目录章节后的正文 */
-function CourseOutline({ body }: { body: ReturnType<typeof bodyOf> }) {
+/** 课程：目录；免费开源课程直出「免费开放学习」与官方入口，不套付费试看锁 */
+function CourseOutline({ body, item }: { body: ReturnType<typeof bodyOf>; item: V2CatalogItem }) {
   const idx = body.secs.findIndex((s) => s.list && s.list.length >= 3);
   if (idx < 0) return { outline: null, secs: body.secs };
   const items = body.secs[idx].list!;
+  const isFree = /免费|开源|公开/.test(`${item.statusLabel || ""} ${(item.facts ?? []).join(" ")}`);
+  const site = officialSiteOf(item);
   return {
     outline: (
       <section className="way-sec">
         <h2>
           课程目录
-          <span className="ess-free">前两节免费试看</span>
+          <span className="ess-free">{isFree ? "免费开放学习" : "前两节免费试看"}</span>
         </h2>
         <ol className="course-outline">
           {items.slice(0, 6).map((b, i) => (
             <li key={i}>
               <i>{String(i + 1).padStart(2, "0")}</i>
               <span>{b}</span>
-              {i < 2 ? <em className="trial">免费试看</em> : null}
+              {isFree ? (
+                <em className="trial">免费</em>
+              ) : i < 2 ? (
+                <em className="trial">免费试看</em>
+              ) : null}
             </li>
           ))}
         </ol>
+        {isFree && site ? (
+          <div style={{ marginTop: 12 }}>
+            <a className="way-btn way-btn-ghost" href={site} target="_blank" rel="noreferrer">
+              前往官方免费资源
+              <ArrowUpRight size={14} />
+            </a>
+          </div>
+        ) : null}
       </section>
     ),
     secs: body.secs.filter((_, i) => i !== idx),
@@ -1138,18 +1183,32 @@ export function ContactPanel({
         </div>
         <div className="ct-sub">{who} · 会话双方可见，平台留存记录</div>
         {prefill ? <div className="ct-prefill">将自动带上：{prefill}</div> : null}
-        <button
-          type="button"
+        <a
           className="ct-channel on"
-          aria-disabled="true"
-          title={`体验版未开放发送，正式环境可直接给${roleLabel}留言`}
+          href={`/im/?prefill=${encodeURIComponent(prefill || `咨询 ${who}`)}`}
+          style={{ textDecoration: "none", color: "inherit" }}
         >
           <MessageSquare size={16} />
           <span>
-            <b>站内消息</b>
-            <span>体验版未开放发送 · 正式环境开通后可在个人中心查看回复</span>
+            <b>在 Argi IM 发起站内沟通</b>
+            <span>自动携带当前条目上下文进入 Argi IM，支持同事与数字员工协同跟进</span>
           </span>
-        </button>
+          <ArrowUpRight size={15} style={{ marginLeft: "auto", flex: "none" }} />
+        </a>
+        {prefill && prefill.includes("/hardware/") ? (
+          <a
+            className="ct-channel on"
+            href={`/hardware/consultation?source=${encodeURIComponent(prefill)}`}
+            style={{ textDecoration: "none", color: "inherit", marginTop: 8 }}
+          >
+            <PenLine size={16} />
+            <span>
+              <b>提交硬件 / 实训 / 算力咨询单</b>
+              <span>填写场景与预算需求，进入后台运营受理队列并可随时在个人中心查看进度</span>
+            </span>
+            <ArrowUpRight size={15} style={{ marginLeft: "auto", flex: "none" }} />
+          </a>
+        ) : null}
         <div className="ct-channel off">
           <MessageSquare size={16} />
           <span>
@@ -1157,7 +1216,7 @@ export function ContactPanel({
             <span>该{roleLabel}未开启外部联系方式</span>
           </span>
         </div>
-        <p className="ct-note">留言会自动带入你的站内资料，只需补充想说的内容。</p>
+        <p className="ct-note">通过 Argi IM 发送时会自动带上当前页面来源，非好友默认最多发送 3 条招呼消息。</p>
       </div>
     </div>,
     document.body,
@@ -1423,6 +1482,48 @@ function actionOf(tmpl: TemplateId, item: V2CatalogItem): ActionConfig {
     };
   }
 
+  /* 数据需求墙不是招聘：禁止套用「发送简历」模板 */
+  if (item.route === "/capabilities/datasets/campus-needs" || /需求墙/.test(item.type || "")) {
+    return {
+      title: "对接或提交数据需求",
+      desc: "通过 Argi IM 站内私信与需求方确认数据字段、许可范围与合规边界，或直接发布新的数据资源需求。",
+      label: "联系需求方",
+      form: "contact",
+      receipt: "",
+    };
+  }
+  /* 免费公开课（如 D2L）有官网直链时直接跳转官方免费资源，避免套选课假表单 */
+  if (tmpl === "course" && /免费/.test(`${item.statusLabel || ""} ${(item.facts ?? []).join(" ")}`) && officialSiteOf(item)) {
+    return {
+      title: "免费开放课程",
+      desc: "本课程为公开免费资源，可直接前往官方站点在线学习，也可收藏到个人中心或用阿吉助理制定学习计划。",
+      label: "前往官方免费学习",
+      form: "external",
+      receipt: "",
+    };
+  }
+  /* 实验室与实训 / 共享算力：真实咨询或配额申请 */
+  if (item.route.startsWith("/hardware/labs/")) {
+    return {
+      title: "预约实验室与实训方案咨询",
+      desc: "填写院校/团队规模、实训目标与预算区间，平台协助整理设备清单与实施对接。",
+      label: "预约实训咨询",
+      form: "collect",
+      receipt: "",
+      link: { label: "填写实训方案咨询单", route: `/hardware/consultation?source=${encodeURIComponent(item.route)}` },
+    };
+  }
+  if (item.route.startsWith("/hardware/compute/")) {
+    return {
+      title: "申请算力配额 / 合作对接",
+      desc: "本板块提供第三方算力目录与教育/项目配额对接，资源所有权与实际计费归供给方所有。",
+      label: "申请配额或合作",
+      form: "collect",
+      receipt: "",
+      link: { label: "提交算力需求与配额申请", route: `/hardware/consultation?source=${encodeURIComponent(item.route)}` },
+    };
+  }
+
   /* v8.18（P1-4）：接龙不是招聘——不再套「投递合作意向/联系需求方」 */
   if (tmpl === "opportunity" && item.route.includes("/relay/")) {
     return {
@@ -1666,14 +1767,22 @@ export function WayDetail({
   const [cmsOverride, setCmsOverride] = React.useState<PublicCmsItem | null>(null);
 
   const handleShareLink = React.useCallback(() => {
-    try {
-      void navigator.clipboard?.writeText(window.location.href);
-    } catch {
-      /* ignore */
-    }
-    setSharedCopied(true);
-    window.setTimeout(() => setSharedCopied(false), 2000);
-  }, []);
+    void shareCommunityPage({
+      title: item ? normalize(item.title) : config.title,
+      summary: item ? normalize(item.summary) : config.summary,
+      kind: item ? normalize(item.type) : "",
+      url: `${window.location.origin}${config.route}`,
+    }).then(() => {
+      setSharedCopied(true);
+      window.setTimeout(() => setSharedCopied(false), 2200);
+    });
+  }, [item, config.title, config.summary, config.route]);
+
+  usePageShareMeta(
+    item ? normalize(item.title) : config.title,
+    item ? normalize(item.summary) : config.summary,
+    config.route,
+  );
 
   React.useEffect(() => {
     let alive = true;
@@ -1773,10 +1882,15 @@ export function WayDetail({
   const isHwProduct = tmpl === "product" && config.route.startsWith("/hardware/products/");
   const isHwVendor = tmpl === "product" && config.route.startsWith("/hardware/vendors/");
   const isHwReview = tmpl === "review" && config.route.startsWith("/hardware/reviews/");
-  const hwIm = isHwProduct || isHwVendor || isHwReview;
-  const hwSite = isHwProduct || isHwVendor ? officialSiteOf(item) : "";
+  const isHwLab = config.route.startsWith("/hardware/labs/");
+  const isHwCompute = config.route.startsWith("/hardware/compute/");
+  const isDataDemand = item.route === "/capabilities/datasets/campus-needs" || /需求墙/.test(item.type || "");
+  const hwIm = isHwProduct || isHwVendor || isHwReview || isHwLab || isHwCompute;
+  const hwSite = isHwProduct || isHwVendor || isHwCompute ? officialSiteOf(item) : "";
   const imPrefill = (() => {
     if (isHwProduct) return `咨询「${normalize(item.title)}」 · ${item.route}`;
+    if (isHwLab) return `咨询实验室与实训方案「${normalize(item.title)}」 · ${item.route}`;
+    if (isHwCompute) return `咨询共享算力资源「${normalize(item.title)}」 · ${item.route}`;
     if (isHwVendor) return `咨询厂商「${normalize(item.title)}」 · ${item.route}`;
     if (isHwReview) {
       const rp = capCross.find((x) => x.route.startsWith("/hardware/products/"));
@@ -1812,7 +1926,7 @@ export function WayDetail({
   const kbAuthor =
     (isKnowledge && kbDraft?.author.trim()) || providerLabel(normalize(item.provider), item);
   /* 课程：抽出目录章节做原生目录块，正文里不再重复 */
-  const { outline, secs } = tmpl === "course" ? CourseOutline({ body: fullBody }) : { outline: null, secs: fullBody.secs };
+  const { outline, secs } = tmpl === "course" ? CourseOutline({ body: fullBody, item }) : { outline: null, secs: fullBody.secs };
   const body: typeof fullBody = { ...fullBody, secs };
   /* v8.31：知识长文目录——3 章以上自动出现，点击滚动到对应章节 */
   const kbToc =
@@ -2120,23 +2234,36 @@ export function WayDetail({
 
         {/* 作品类保留自己的封面版式（v8.14.6：原纯渐变色块被指「没图」，垫官方图库照片打底） */}
         {tmpl === "work" ? (
-          <div
-            className="way-work-cover"
-            style={{
-              backgroundImage: `url(${
-                cmsOverride?.cover_url ||
-                (item.cover && (item.cover.startsWith("/img/") || item.cover.startsWith("/api/cms-media/"))
-                  ? item.cover
-                  : heroImage("work"))
-              })`,
-            }}
-          >
-            <div className="way-work-cover-in">
-              <div className="way-work-cover-kind">{normalize(item.type)}</div>
-              <div className="way-work-cover-title">{normalize(item.title)}</div>
-              <div className="way-work-cover-meta">作者：{normalize(item.provider)}</div>
+          <>
+            <div
+              className="way-work-cover"
+              style={{
+                backgroundImage: `url(${
+                  cmsOverride?.cover_url ||
+                  (item.cover && (item.cover.startsWith("/img/") || item.cover.startsWith("/api/cms-media/"))
+                    ? item.cover
+                    : heroImage("work"))
+                })`,
+              }}
+            >
+              <div className="way-work-cover-in">
+                <div className="way-work-cover-kind">{normalize(item.type)}</div>
+                <div className="way-work-cover-title">{normalize(item.title)}</div>
+                <div className="way-work-cover-meta">作者：{normalize(item.provider)}</div>
+              </div>
             </div>
-          </div>
+            {!item.video ? (
+              <div className="way-info-box" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
+                <span style={{ fontSize: 13.5, color: "var(--w-txt-2)" }}>
+                  本页当前提供作品图文设定与创作复盘，暂未上传站内成片视频；完整成片按社区放映排期观看或通过 Argi IM 联系作者获取授权观看方式。
+                </span>
+                <button type="button" className="way-btn way-btn-ghost" onClick={() => setContactOpen(true)}>
+                  <MessageSquare size={14} />
+                  联系作者咨询观看
+                </button>
+              </div>
+            ) : null}
+          </>
         ) : null}
 
         {isKnowledge ? kbToc : outline}
@@ -2227,6 +2354,34 @@ export function WayDetail({
                 </div>
               </div>
             ) : tmpl === "opportunity" ? (
+              isDataDemand ? (
+                <div className="way-action-card">
+                  <h3>对接或提交数据需求</h3>
+                  <div className="sub">
+                    通过 Argi IM 站内私信与需求方核对数据字段、脱敏要求与开源/授权协议；如需发布新数据集或发起合作，可直接提交需求单。
+                  </div>
+                  <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
+                    <button className="way-btn way-btn-purple way-btn-lg" onClick={() => setContactOpen(true)}>
+                      <MessageSquare size={16} />
+                      站内私信对接
+                    </button>
+                    <button
+                      className="way-btn way-btn-ghost way-btn-lg"
+                      onClick={() => onNavigate("/capabilities/datasets/publish")}
+                    >
+                      提交数据集 / 发布需求
+                    </button>
+                    <button className="way-btn way-btn-ghost way-btn-lg" onClick={() => setReportOpen(true)}>
+                      举报
+                    </button>
+                  </div>
+                  {reportOpen ? (
+                    <div className="sub" style={{ marginTop: 12 }}>
+                      已记录你的举报，运营将核验该需求方的合规授权与内容后处理。
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
               /* v8.32 点将台：站内 IM 联系发布方，可附简历；隐私与举报口径只说规则不编造结论 */
               <div className="way-action-card">
                 <h3>联系发布方</h3>
@@ -2251,6 +2406,7 @@ export function WayDetail({
                   </div>
                 ) : null}
               </div>
+              )
             ) : hwIm ? (
               /* v8.36：硬件产品/厂商——咨询走站内消息（自动带上名称与链接），
                  有官网就给官网入口；不再放咨询表单 */

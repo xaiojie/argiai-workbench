@@ -1357,3 +1357,155 @@ def decide_im_pack_approval_card(
         summary=f"IM 审批行业包样例 v{item['revision']} · {item['status']}", ip=get_client_ip(request),
     )
     return {"ok": True, "deliverable": item}
+
+
+# -------------------- 10. 行业工作区 / 项目关联 IM 群联动与实时查数报表 --------------------
+
+class EnsureContextGroupBody(BaseModel):
+    context_type: str = Field(..., pattern=r"^(pack_demo|pack_instance|project)$")
+    context_id: str = Field(..., min_length=1, max_length=120)
+    workspace_id: str = Field(default="", max_length=120)
+    scope_id: str = Field(default="", max_length=120)
+    title: str = Field(default="", max_length=120)
+
+
+class ContextDispatchBody(BaseModel):
+    channel_id: str = Field(..., min_length=1, max_length=120)
+    context_type: str = Field(..., pattern=r"^(pack_demo|pack_instance|project)$")
+    context_id: str = Field(..., min_length=1, max_length=120)
+    scope_id: str = Field(default="", max_length=120)
+    content: str = Field(..., min_length=1, max_length=4000)
+    auto_reply: bool = True
+    action_mode: str = Field(default="auto", pattern=r"^(auto|report|alerts|create_task|chat_only)$")
+
+
+class SyncContextApprovalsBody(BaseModel):
+    channel_id: str = Field(..., min_length=1, max_length=120)
+    pack_slug: str = Field(..., min_length=1, max_length=64)
+
+
+def _enrich_context_messages(ctn: Container, channel_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    raw = ctn.store.list_im_messages(channel_id, limit=limit)
+    return [enrich_task_card_message(ctn, m) for m in raw]
+
+
+@router.post("/context/ensure-group")
+def ensure_context_im_group(
+    body: EnsureContextGroupBody,
+    principal: Principal = Depends(require_feature("im_group_chat")),
+    ctn: Container = Depends(get_container),
+):
+    """自动绑定行业工作区（电商/工程/正式实例）或项目对应的唯一 Argi IM 协作群，返回群聊、最新消息及实时数据汇总。"""
+    from app.core.industry_im_bridge import build_context_live_summary, ensure_context_channel
+
+    ch = ensure_context_channel(
+        ctn,
+        principal,
+        context_type=body.context_type,
+        context_id=body.context_id,
+        workspace_id=body.workspace_id,
+        title=body.title,
+    )
+    msgs = _enrich_context_messages(ctn, ch["id"], limit=50)
+    live = build_context_live_summary(
+        ctn, principal, body.context_type, body.context_id, scope_id=body.scope_id,
+    )
+    return {
+        "channel": _enrich_channel_for_user(ctn, ch, principal.user_id),
+        "messages": msgs,
+        "live_summary": live,
+    }
+
+
+@router.post("/context/dispatch")
+def dispatch_context_im_message(
+    body: ContextDispatchBody,
+    request: Request,
+    principal: Principal = Depends(require_feature("im_group_chat")),
+    ctn: Container = Depends(get_container),
+):
+    """在行业/项目关联群发消息：实时经合规审核落库，机器人自动监听并输出连库报表或派发后台任务卡。"""
+    from app.core.industry_im_bridge import (
+        build_context_live_summary,
+        dispatch_context_bot_response,
+        verify_context_access,
+    )
+
+    verify_context_access(ctn, principal, body.context_type, body.context_id)
+    ch = ctn.store.get_im_channel(body.channel_id)
+    if not ch:
+        raise err("NOT_FOUND", "关联项目群不存在")
+    _assert_channel_access(ctn, principal, ch)
+    assert_user_can_speak_im(ctn, principal, ch)
+
+    text = body.content.strip()
+    mod = moderate_im_content(
+        ctn,
+        tenant_id=ch["tenant_id"],
+        user_id=principal.user_id,
+        channel_id=ch["id"],
+        text=text,
+        direction="input",
+        ip=get_client_ip(request),
+    )
+    if not mod.get("allowed", True):
+        raise err("CONTENT_BLOCKED", mod.get("reason") or "消息未通过合规审核，已拦截")
+
+    safe_text = mod.get("text") or text
+    user_msg = ctn.store.add_im_message(
+        tenant_id=ch["tenant_id"],
+        channel_id=ch["id"],
+        sender_type="user",
+        sender_id=principal.user_id,
+        sender_name=principal.display_name or principal.username,
+        sender_avatar="",
+        content=safe_text,
+        meta={"context_type": body.context_type, "context_id": body.context_id, "scope_id": body.scope_id},
+    )
+
+    bot_msg = None
+    created_task = None
+    should_reply = body.action_mode != "chat_only" and (body.auto_reply or "@" in safe_text or body.action_mode != "auto")
+    if should_reply:
+        bot_msg, created_task = dispatch_context_bot_response(
+            ctn,
+            principal,
+            channel=ch,
+            user_msg=user_msg,
+            context_type=body.context_type,
+            context_id=body.context_id,
+            scope_id=body.scope_id,
+            action_mode=body.action_mode,
+        )
+
+    msgs = _enrich_context_messages(ctn, ch["id"], limit=50)
+    live = build_context_live_summary(
+        ctn, principal, body.context_type, body.context_id, scope_id=body.scope_id,
+    )
+    return {
+        "user_message": user_msg,
+        "bot_message": enrich_task_card_message(ctn, bot_msg) if bot_msg else None,
+        "created_task": created_task,
+        "messages": msgs,
+        "live_summary": live,
+    }
+
+
+@router.post("/context/sync-approvals", dependencies=[Depends(require_feature("tasks"))])
+def sync_context_pending_approvals(
+    body: SyncContextApprovalsBody,
+    principal: Principal = Depends(require_feature("im_group_chat")),
+    ctn: Container = Depends(get_container),
+):
+    """将当前行业样例中待审批的单据一键同步推入当前项目群，便于团队直接在右侧群抽屉批单。"""
+    from app.core.industry_im_bridge import sync_pending_demo_approvals_to_channel
+
+    ch = ctn.store.get_im_channel(body.channel_id)
+    if not ch:
+        raise err("NOT_FOUND", "关联项目群不存在")
+    _assert_channel_access(ctn, principal, ch)
+    res = sync_pending_demo_approvals_to_channel(
+        ctn, principal, slug=body.pack_slug, channel_id=ch["id"],
+    )
+    msgs = _enrich_context_messages(ctn, ch["id"], limit=50)
+    return {**res, "messages": msgs}

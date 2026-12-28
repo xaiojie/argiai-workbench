@@ -8,6 +8,7 @@ import {
   Heart,
   MapPin,
   Play,
+  Share2,
   ThumbsDown,
   ThumbsUp,
   Ticket,
@@ -20,6 +21,7 @@ import { providerLabel } from "../data/dataNature";
 import { Crumb, Related, type Nav } from "./WayBits";
 import { MODULE_MENU, normalize, statusOf } from "./wayLang";
 import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
+import { shareCommunityPage, usePageShareMeta } from "./shareHelper";
 
 /* =============================================================
    活动详情（v8.29）
@@ -450,7 +452,20 @@ export function EventDetail({
   const kit = kitOf(item, config.route);
   const st = evStatus(kit);
   const host = providerLabel(kit.host, item);
-  const closed = kit.signup === "closed";
+  const closed = kit.signup === "closed" || st.text === "已结束";
+  const [sharedCopied, setSharedCopied] = React.useState(false);
+  usePageShareMeta(normalize(item.title), kit.theme || normalize(item.summary), config.route);
+  const handleShare = React.useCallback(() => {
+    void shareCommunityPage({
+      title: normalize(item.title),
+      summary: `${kit.when} · ${kit.where}｜${kit.theme}`,
+      kind: normalize(item.type) || "活动",
+      url: `${window.location.origin}${config.route}`,
+    }).then(() => {
+      setSharedCopied(true);
+      window.setTimeout(() => setSharedCopied(false), 2200);
+    });
+  }, [item.title, item.type, kit.when, kit.where, kit.theme, config.route]);
   const listRoute = MODULE_MENU.community.find((m) => config.route.startsWith(m.route))?.route ?? "/community/events";
   const listLabel = MODULE_MENU.community.find((m) => config.route.startsWith(m.route))?.label ?? "活动";
   const related = allItems.filter((it) => it.id !== item.id && it.type === item.type).slice(0, 4);
@@ -553,15 +568,26 @@ export function EventDetail({
           </div>
         ))}
       </dl>
-      {kit.signup === "open" ? (
+      {!closed ? (
         <div className="ev-join-cta">
           {signupBtn()}
           <span>
-            {feeText(kit.fee)} · {closed ? "报名已结束" : "报名后收到活动凭证"}
+            {feeText(kit.fee)} · 报名后收到活动凭证
           </span>
         </div>
       ) : (
-        <p className="ev-none">本场报名已结束</p>
+        <div className="ev-join-cta">
+          <p className="ev-none" style={{ margin: 0 }}>本场活动已结束，报名通道已关闭</p>
+          {kit.replay.kind !== "none" ? (
+            <button
+              type="button"
+              className="way-btn way-btn-ghost"
+              onClick={() => document.getElementById("ev-replay")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+            >
+              <Play size={14} /> 查看活动回放
+            </button>
+          ) : null}
+        </div>
       )}
     </section>
   );
@@ -605,7 +631,28 @@ export function EventDetail({
             {factsRow}
           </div>
           <div className="ev-head-act">
-            {signupBtn("ev-cta")}
+            {!closed ? (
+              signupBtn("ev-cta")
+            ) : kit.replay.kind !== "none" ? (
+              <button
+                type="button"
+                className="way-btn way-btn-ghost ev-cta"
+                onClick={() => document.getElementById("ev-replay")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+              >
+                <Play size={14} /> 查看活动回放
+              </button>
+            ) : (
+              <span className="ev-none" style={{ alignSelf: "center" }}>活动已结束</span>
+            )}
+            <button
+              type="button"
+              className="way-btn way-btn-ghost"
+              onClick={handleShare}
+              aria-label="分享活动"
+            >
+              <Share2 size={15} />
+              {sharedCopied ? "已复制" : "分享"}
+            </button>
             <button
               type="button"
               className="way-btn way-btn-ghost ev-fav"
@@ -632,7 +679,7 @@ export function EventDetail({
                   {seats && !closed ? ` · 剩 ${left} 位` : ""}
                 </span>
               </div>
-              {kit.signup === "open" ? signupBtn() : <span className="ev-none">报名已结束</span>}
+              {!closed ? signupBtn() : <span className="ev-none">报名已结束</span>}
               {kit.replay.kind !== "none" ? (
                 <button
                   type="button"

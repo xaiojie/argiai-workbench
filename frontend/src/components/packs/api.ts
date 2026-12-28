@@ -271,3 +271,78 @@ export const packs = {
 
 export const newActionKey = () =>
   'web-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+
+export interface ContextQuickPrompt {
+  id: string;
+  label: string;
+  mode: 'report' | 'alerts' | 'create_task';
+  text: string;
+}
+
+export interface ContextLiveSummary {
+  label: string;
+  metrics: { k: string; v: string }[];
+  pending_approvals: number;
+  alerts_count: number;
+  quick_prompts: ContextQuickPrompt[];
+}
+
+export interface ContextImMessage {
+  id: string;
+  channel_id: string;
+  sender_type: 'user' | 'bot' | 'system';
+  sender_id: string;
+  sender_name: string;
+  sender_avatar?: string;
+  content: string;
+  created_at: string;
+  msg_type?: string;
+  recalled?: boolean;
+  meta?: Record<string, any>;
+}
+
+export interface ContextImGroupResponse {
+  channel: { id: string; name: string; description?: string; member_ids?: string[]; bot_ids?: string[] };
+  messages: ContextImMessage[];
+  live_summary: ContextLiveSummary;
+}
+
+export const contextIm = {
+  ensureGroup: (body: {
+    context_type: 'pack_demo' | 'pack_instance' | 'project';
+    context_id: string;
+    workspace_id?: string;
+    scope_id?: string;
+    title?: string;
+  }) => post<ContextImGroupResponse>('/api/im/context/ensure-group', body),
+
+  dispatch: (body: {
+    channel_id: string;
+    context_type: 'pack_demo' | 'pack_instance' | 'project';
+    context_id: string;
+    scope_id?: string;
+    content: string;
+    auto_reply?: boolean;
+    action_mode?: 'auto' | 'report' | 'alerts' | 'create_task' | 'chat_only';
+  }) =>
+    post<{
+      user_message: ContextImMessage;
+      bot_message: ContextImMessage | null;
+      created_task: { id: string; title: string; status: string } | null;
+      messages: ContextImMessage[];
+      live_summary: ContextLiveSummary;
+    }>('/api/im/context/dispatch', body),
+
+  syncApprovals: (body: { channel_id: string; pack_slug: string }) =>
+    post<{ pushed: string[]; count: number; messages: ContextImMessage[] }>('/api/im/context/sync-approvals', body),
+
+  decideApproval: (body: {
+    pack_slug: string;
+    deliverable_id: string;
+    decision: 'approve' | 'reject';
+    payload_hash: string;
+    channel_id: string;
+    message_id: string;
+    note?: string;
+  }) => post<{ ok: boolean; deliverable: DemoDeliverable }>('/api/im/pack-approval/decide', body),
+};

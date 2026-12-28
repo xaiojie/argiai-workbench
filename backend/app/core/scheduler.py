@@ -200,7 +200,7 @@ class CronScheduler:
             kind="scheduled_push",
             title=f"定时推送：{job['name']}",
             body=reply_text[:280],
-            link=f"/workbench/?tab=im&channel={ch_id}" if ch_id else "/workbench/?tab=im",
+            link=f"/im/?channel={ch_id}" if ch_id else "/im/",
         )
 
         # 3. 推送至绑定的外部 IM 渠道（用户/租户配置的飞书/企微/钉钉/Telegram/Slack/Discord/自定义通道）

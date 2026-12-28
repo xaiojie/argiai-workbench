@@ -60,8 +60,10 @@ export function WayList({
   /** 筛选栏右侧的独立操作（不参与筛选，不置于筛选 chips 内） */
   const BAR_ACTION: Record<string, { label: string; route: string }> = {
     "/community/events": { label: "申请活动", route: "/community/events/apply" },
-    /* v8.21：硬件咨询从一级菜单降级为产品库页头按钮 */
+    /* v8.21：硬件咨询从一级菜单降级为产品库页头按钮；2026-12-28 实验室与实训/共享算力同步挂载咨询入口 */
     "/hardware/products": { label: "买前咨询", route: "/hardware/consultation" },
+    "/hardware/labs": { label: "预约实训方案咨询", route: "/hardware/consultation" },
+    "/hardware/compute": { label: "申请算力配额 / 合作", route: "/hardware/consultation" },
     /* v8.34：学习板块——讲师与机构合作、申请办赛 */
     "/learning/instructors": { label: "讲师与机构合作", route: "/learning/partner" },
     "/learning/institutions": { label: "讲师与机构合作", route: "/learning/partner" },
@@ -84,6 +86,8 @@ export function WayList({
     "/creation/columns": "有主理人的长期栏目：涵盖高校专区、签约专栏、作者专栏与系列专栏。",
     "/creation/authors": "汇集作者与制作团队的代表作品、擅长题材和合作方式。",
     "/creation/ips": "汇集角色设定、世界观与开放创作素材，使用边界以各条目授权说明为准。",
+    "/hardware/labs": "汇聚高校、职校与团队可落地的实验室与课程实训方案；设备由第三方供给，实施前需核对场地与安全要求。",
+    "/hardware/compute": "本栏目提供第三方算力目录、教育配额申请与自有算力 BYOK 接入指引，不自建重资产算力池；GPU 算力与模型积分严格分离。",
   };
   const listNote = LIST_NOTE[config.route];
   const initialQ =

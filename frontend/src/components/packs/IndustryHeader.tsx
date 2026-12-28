@@ -22,6 +22,7 @@ export function IndustryHeader({
   loading,
   setMenu,
   setSearch,
+  setImToggle,
   canInstall,
   openWizard,
 }: {
@@ -36,6 +37,7 @@ export function IndustryHeader({
   loading: boolean;
   setMenu: (el: HTMLDivElement | null) => void;
   setSearch: (el: HTMLDivElement | null) => void;
+  setImToggle?: (el: HTMLDivElement | null) => void;
   canInstall: boolean;
   openWizard: () => void;
 }) {
@@ -122,6 +124,7 @@ export function IndustryHeader({
       </nav>
       <div className="ml-auto flex items-center min-w-0 gap-1 sm:gap-2 lg:gap-3">
         <div ref={setSearch} className="shrink-0 empty:hidden" />
+        <div ref={setImToggle} className="shrink-0 empty:hidden" />
         <label
           className={
             'relative flex items-center rounded-md border gap-1.5 text-xs min-w-0 px-2 py-1.5 transition hover:bg-subtle ' +

@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Heart,
   MessageSquare,
+  Share2,
   Users,
 } from "lucide-react";
 import type { V2CatalogItem, V2PageConfig } from "../data/v2PageCatalog";
@@ -26,6 +27,7 @@ import { previousPath } from "../data/navTrail";
 import { Crumb, Related, type Nav } from "./WayBits";
 import { normalize } from "./wayLang";
 import { ArgiTryBanner, CmsRichBody, useCmsByRoute } from "./CmsRichBlock";
+import { shareCommunityPage, usePageShareMeta } from "./shareHelper";
 
 /* ============================================================
    圈子详情（v8.30 独立模板）
@@ -113,7 +115,27 @@ export function CircleDetail({
   const [imChannelId, setImChannelId] = React.useState<string>("");
   const [dmError, setDmError] = React.useState("");
   const [dmSending, setDmSending] = React.useState(false);
+  const [sharedCopied, setSharedCopied] = React.useState(false);
   const cmsOverride = useCmsByRoute(config.route, Boolean(item));
+
+  usePageShareMeta(
+    item ? normalize(item.title) : config.title,
+    item ? normalize(item.summary) : config.summary,
+    config.route,
+  );
+
+  const handleShare = React.useCallback(() => {
+    if (!item) return;
+    void shareCommunityPage({
+      title: normalize(item.title),
+      summary: normalize(item.summary),
+      kind: normalize(item.type) || "圈子",
+      url: `${window.location.origin}${config.route}`,
+    }).then(() => {
+      setSharedCopied(true);
+      window.setTimeout(() => setSharedCopied(false), 2200);
+    });
+  }, [item, config.route]);
 
   React.useEffect(() => {
     let alive = true;
@@ -253,6 +275,10 @@ export function CircleDetail({
             >
               <Heart size={15} fill={fav ? "currentColor" : "none"} />
               {fav ? "已收藏" : "收藏"}
+            </button>
+            <button type="button" className="way-btn way-btn-ghost way-btn-lg" onClick={handleShare}>
+              <Share2 size={15} />
+              {sharedCopied ? "已复制分享" : "分享"}
             </button>
             <button type="button" className="way-btn way-btn-ghost way-btn-lg" onClick={() => setDmOpen(true)}>
               <MessageSquare size={15} />

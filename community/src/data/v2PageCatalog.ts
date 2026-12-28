@@ -2670,19 +2670,6 @@ const products = [
     ],
   ),
   item(
-    "hardware-ai-lab",
-    "实验室方案",
-    "高校 AI 实践实验室方案",
-    "把算力、机器人、感知设备、开发环境、课程和安全运维组织成可比较的建设方案。",
-    "Argi 硬件方案编辑",
-    "/hardware/products/ai-lab-solution",
-    "方案资料",
-    ["其他", "实验室", "教育"],
-    "查看方案",
-    "方案资料",
-    ["按组件与数量比较", "实施前需确认场地和运维条件", "可发起方案咨询"],
-  ),
-  item(
     "hardware-smart-glasses",
     "智能穿戴",
     "AI 智能眼镜资料导览",
@@ -2699,6 +2686,90 @@ const products = [
     ],
   ),
   ...PACK.products,
+];
+
+const labs = [
+  item(
+    "hardware-ai-lab",
+    "实验室方案",
+    "高校 AI 实践实验室方案",
+    "把算力、机器人、感知设备、开发环境、课程和安全运维组织成可比较的建设方案。",
+    "Argi 硬件方案编辑",
+    "/hardware/labs/ai-lab-solution",
+    "方案资料",
+    ["实验室", "高校", "课程实训"],
+    "查看方案",
+    "方案资料",
+    ["分档：轻量档 / 标准档按课程目标选配", "组件：算力 + 套件/整机 + 感知 + 课程镜像", "实施前需核对场地安全与运维责任人"],
+  ),
+  item(
+    "hardware-embodied-lab",
+    "实训方案",
+    "具身智能与机器人实训室方案",
+    "面向本科及高职院校的分层实训建设方案：仿真入门 + 桌面套件 + 整机进阶，配套 ROS 2 实验指导。",
+    "Argi 实训方案组",
+    "/hardware/labs/embodied-training-lab",
+    "方案资料",
+    ["机器人", "实训室", "高校"],
+    "查看方案",
+    "方案资料",
+    ["适用：本科 / 高职机器人与自动化专业", "课程衔接：ROS 2 环境准备 · 视觉感知 · 运动控制", "设备由第三方厂商供给，支持预约方案咨询"],
+  ),
+  item(
+    "hardware-edge-vision-kit",
+    "实训套件",
+    "边缘 AI 与智能视觉课程实训套件",
+    "以 Jetson / 树莓派 5 与深度相机为核心的分组教学实训清单，适合 1–2 学期课程与社团工作坊。",
+    "Argi 实训方案组",
+    "/hardware/labs/edge-vision-kit",
+    "方案资料",
+    ["电脑与边缘算力", "实训套件", "工作坊"],
+    "查看方案",
+    "方案资料",
+    ["分组配置：每 2–3 人一套开发板 + 深度相机", "实验内容：图像分类 · 目标检测 · 视觉避障", "支持按教学大纲定制 BOM 清单"],
+  ),
+];
+
+const compute = [
+  item(
+    "compute-campus-quota",
+    "教育配额",
+    "高校社团与教学 GPU 算力配额申请",
+    "面向高校 AI 社团、共学小组与课程实训的第三方算力配额目录与申请入口，按合作额度审批发放。",
+    "第三方算力合作方（目录）",
+    "/hardware/compute/campus-gpu-quota",
+    "目录对接",
+    ["教育配额", "高校社团", "GPU"],
+    "查看配额",
+    "第三方合作资源",
+    ["供给方式：合作机构审批制教育配额（不自建重资产池）", "适用场景：课程实验 · 竞赛基线 · 社团工作坊", "计费边界：GPU 算力配额与平台模型积分严格分离"],
+  ),
+  item(
+    "compute-partner-directory",
+    "云算力目录",
+    "第三方推理与微调云算力目录",
+    "汇总合规第三方 GPU 算力供给方的显存规格、适用任务与官方计费口径，供团队比选直连。",
+    "Argi 资源目录编辑",
+    "/hardware/compute/partner-cloud-directory",
+    "资源目录",
+    ["云算力", "推理与微调", "第三方"],
+    "查看目录",
+    "官方公开信息",
+    ["覆盖规格：24GB 消费级卡 / 48GB–80GB 专业卡按需计费", "对接方式：直连官方控制台或通过工作台 BYOK 接入", "数据安全：算力账号与计费由对应供给方独立承担"],
+  ),
+  item(
+    "compute-edge-byok",
+    "本地接入",
+    "实验室自有服务器与边缘节点接入指引",
+    "帮助高校实验室或企业将自有 GPU 服务器 / Jetson 节点以标准 OpenAI 兼容 API（BYOK）接入 ArgiAI 工作台。",
+    "Argi 技术团队",
+    "/hardware/compute/edge-node-byok",
+    "接入指引",
+    ["自有算力", "BYOK", "零积分"],
+    "查看指引",
+    "平台接入规范",
+    ["所有权：硬件与内网访问权限完全归供给方所有", "计费方式：走企业/个人自有 API，不消耗平台模型积分", "推荐引擎：vLLM / Ollama / SGLang 标准兼容接口"],
+  ),
 ];
 
 const reviews = [
@@ -2875,6 +2946,10 @@ const HARDWARE_CROSS_LINKS: Record<string, string[]> = {
   "hardware-jetbot": ["tutorial-sim"],
   "hardware-esp32-s3": ["tutorial-esp32-voice", "circle-embodied"],
   "hardware-ai-lab": ["hardware-g1", "hardware-jetson", "course-robot", "circle-embodied"],
+  "hardware-embodied-lab": ["hardware-g1", "tutorial-ros2", "tutorial-sim", "circle-embodied"],
+  "hardware-edge-vision-kit": ["hardware-jetson", "hardware-rpi5", "hardware-realsense", "tutorial-jetson"],
+  "compute-campus-quota": ["hardware-ai-lab", "circle-campus-clubs"],
+  "compute-edge-byok": ["hardware-jetson", "tutorial-jetson"],
   "vendor-unitree": ["hardware-g1", "review-g1-campus"],
   "vendor-nvidia": ["hardware-jetson", "review-edge-ai"],
   "vendor-intel-realsense": ["hardware-realsense", "review-depth-camera"],
@@ -2895,7 +2970,7 @@ const HARDWARE_CROSS_LINKS: Record<string, string[]> = {
   "tutorial-robot-sim": ["circle-embodied"],
 };
 {
-  const hwPool = [...products, ...reviews, ...tutorials, ...vendors];
+  const hwPool = [...products, ...labs, ...compute, ...reviews, ...tutorials, ...vendors];
   for (const [id, ids] of Object.entries(HARDWARE_CROSS_LINKS)) {
     const it = hwPool.find((x) => x.id === id);
     if (it) it.crossIds = ids.filter((x) => x !== id);
@@ -3789,8 +3864,8 @@ export const V2_PAGE_CONFIGS: V2PageConfig[] = [
     note: "体验版演示：申请只保存在你的浏览器里，不会真实发送；正式版接入审核流程后按此口径执行。",
   },
 
-  /* v8.36：硬件首页四栏目对齐 43 项定稿价值标题与副句 */
-  landingPage("/hardware", "hardware", "把想法带到真实世界", "从认识设备到动手实践，探索智能硬件的更多可能。",
+  /* 2026-12-28：智能硬件板块统一调整为六个精简栏目 */
+  landingPage("/hardware", "hardware", "把想法带到真实世界", "从认识设备、建设实验室与实训到对接共享算力，探索智能硬件的完整落地路径。",
     [
       {
         title: "产品与方案",
@@ -3799,7 +3874,19 @@ export const V2_PAGE_CONFIGS: V2PageConfig[] = [
         items: products,
       },
       {
-        title: "测评",
+        title: "实验室与实训",
+        summary: "面向高校、职校与团队的实验室建设、课程实训与教学套件方案。",
+        route: "/hardware/labs",
+        items: labs,
+      },
+      {
+        title: "共享算力",
+        summary: "第三方 GPU 算力目录、教育配额申请与自有算力 BYOK 接入指引。",
+        route: "/hardware/compute",
+        items: compute,
+      },
+      {
+        title: "硬件测评",
         summary: "从体验出发，认识一件产品 · 关注优点，也诚实呈现限制与适用边界。",
         route: "/hardware/reviews",
         items: reviews,
@@ -3823,6 +3910,14 @@ export const V2_PAGE_CONFIGS: V2PageConfig[] = [
     ["机器人", "智能穿戴", "电脑与边缘算力", "开发板与套件", "传感器与配件", "其他"],
     products,
   ),
+  listPage("/hardware/labs", "hardware", "实验室与实训", "可落地的实验室与课程实训方案", "汇总高校与机构实验室建设分档、设备清单、安全检查与教学实训套件。",
+    ["实验室", "实训室", "实训套件"],
+    labs,
+  ),
+  listPage("/hardware/compute", "hardware", "共享算力", "第三方算力目录与教育配额对接", "汇聚合规算力资源目录、高校社团配额申请与自有服务器 BYOK 接入指引（不自建重资产池）。",
+    ["教育配额", "云算力", "自有算力"],
+    compute,
+  ),
   {
     route: "/hardware/compare",
     module: "hardware",
@@ -3833,7 +3928,7 @@ export const V2_PAGE_CONFIGS: V2PageConfig[] = [
     summary: "把关注点放回自己要做的事，找到更合适的选择。（注：并排参数对比开发中，当前提供产品目录与真实测评参考）",
     items: products,
   },
-  listPage("/hardware/reviews", "hardware", "测评", "从体验出发，认识一件产品", "关注优点，也诚实呈现限制与适用边界。",
+  listPage("/hardware/reviews", "hardware", "硬件测评", "从体验出发，认识一件产品", "关注优点，也诚实呈现限制与适用边界。",
     ["机器人", "智能穿戴", "电脑与边缘算力", "开发板与套件", "传感器与配件", "其他"],
     reviews,
   ),
@@ -3846,7 +3941,7 @@ export const V2_PAGE_CONFIGS: V2PageConfig[] = [
     vendors,
   ),
   ...detailPages(
-    [...products, ...reviews, ...tutorials, ...vendors],
+    [...products, ...labs, ...compute, ...reviews, ...tutorials, ...vendors],
     "hardware",
   ),
   {
@@ -4015,8 +4110,9 @@ const V2_ROUTE_ALIASES: Record<string, string> = {
   "/capabilities/tools/task/video": "/capabilities/islands/video",
   "/capabilities/tools/task/data": "/capabilities/islands/data",
   "/capabilities/tools/task/office": "/capabilities/islands/office",
-  /* v8.21：硬件板块收敛——对比并入测评；咨询页保留，入口降级为产品库页头按钮 */
+  /* v8.21：硬件板块收敛——对比并入测评；2026-12-28 实验室方案升级至独立栏目 /hardware/labs */
   "/hardware/compare": "/hardware/reviews",
+  "/hardware/products/ai-lab-solution": "/hardware/labs/ai-lab-solution",
   /* v8.22：内容创作板块改名「阿吉内容」并收敛——专题升级为专栏，素材并入 IP 世界观，
      团队并入作者，月赛并入社区活动，接龙并入社区共创；旧地址全部永久兼容 */
   "/creation/topics": "/creation/columns",
