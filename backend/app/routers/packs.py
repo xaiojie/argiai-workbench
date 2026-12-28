@@ -262,7 +262,7 @@ def context(instance_id: Identifier, request: Request, p: Reader, ctn: Store):
 
 
 # ============================================================
-# Batch 1 · 跨境电商行业包「一键体验 Demo」（免 6 步配置，显式标注体验样例）
+# 电商与工程行业包「一键体验 Demo」（免 6 步配置，显式标注体验样例）
 # ============================================================
 class DemoRunBody(PackModel):
     workflow_id: str = Field(default="sales_drop_diagnosis", min_length=2, max_length=64)
@@ -314,7 +314,7 @@ def get_pack_demo(pack_slug: Identifier, p: Reader, ctn: Store):
 
 @workbench.post("/demo/{pack_slug}/run")
 def run_pack_demo_workflow(pack_slug: Identifier, body: DemoRunBody, request: Request, p: Reader, ctn: Store):
-    from app.core.pack_demo import generate_demo_deliverable, validate_demo_request
+    from app.core.pack_demo import generate_demo_deliverable, supports_live_advice, validate_demo_request
     from app.core.pack_demo_model import request_demo_advice
 
     if not p.has_perm("task.write"):
@@ -327,6 +327,8 @@ def run_pack_demo_workflow(pack_slug: Identifier, body: DemoRunBody, request: Re
             raise err("NOT_FOUND", "项目不存在或已归档，请重新选择")
     live_text, generation, settle = "", {}, None
     if body.use_live_ai:
+        if not supports_live_advice(body.workflow_id):
+            raise err("CONFIG_INVALID", "当前流程仅提供样例模板")
         live_text, generation, settle = request_demo_advice(ctn, p, state, body.workflow_id, sku, body.custom_note)
 
     wf_obj = next((w for w in state.get("workflows", []) if w["id"] == body.workflow_id), None)
@@ -384,6 +386,9 @@ def push_pack_demo_to_im(pack_slug: Identifier, deliverable_id: str, body: DemoP
 
     assert_user_can_speak_im(ctn, p)
     cid = body.channel_id.strip()
+    if pack_slug == "engineering" and not cid:
+        # 旧版电商演示的自动建群会创建电商项目和样例卡，工程包只允许明确选择审批群。
+        raise err("CONFIG_INVALID", "请先在 IM 加入或创建工程审批群，再选择接收群聊")
     if not cid:
         groups = groups_for(ctn.store, p)
         if len(groups) > 1:

@@ -19,11 +19,15 @@ export function isSkuHeader(header?: string) {
   return /^(?:sku(?:id|code|编号|编码)?|商品(?:编号|编码|id)|货号)$/i.test(header?.replace(/[\s_-]/g, '') || '');
 }
 
+export function isWorkOrderHeader(header?: string) {
+  return /^(?:workorder(?:id|code|no)|(?:施工)?工单(?:编号|编码|号|id))$/i.test(header?.replace(/[\s_-]/g, '') || '');
+}
+
 export function defaultCsvColumn(headers: string[], bound?: string) {
   const previous = bound ? headers.indexOf(bound) : -1;
-  if (previous >= 0 && !isSkuHeader(bound)) return previous;
+  if (previous >= 0 && !isSkuHeader(bound) && !isWorkOrderHeader(bound)) return previous;
   const normalized = headers.map(h => h.toLowerCase());
-  for (const field of ['input', '正文', '任务输入', '商品资料', 'content', 'description']) {
+  for (const field of ['input', '正文', '任务输入', '商品资料', '工单内容', '施工内容', '工单描述', 'content', 'description']) {
     const index = normalized.indexOf(field);
     if (index >= 0) return index;
   }
@@ -125,6 +129,7 @@ export function CsvInput({ value, onChange, column, showFile = true, showMapping
         实例绑定列为「{column}」。{!value.rows[0].includes(column) && '当前文件中没有该列。'}本次选择仅用于当前任务，不修改实例配置。
       </p>}
       {isSkuHeader(csvHeader(value)) && <Alert>当前只会导入商品编号，商品正文和其他字段不会提交。需要商品资料时，请切换到正文列。</Alert>}
+      {isWorkOrderHeader(csvHeader(value)) && <Alert>当前只会导入工单编号，需要施工内容时请切换到正文列。</Alert>}
       {input && input.length <= 12000
         ? <pre className="bg-panel border border-line p-3 rounded-lg text-xs whitespace-pre-wrap break-words max-h-36 overflow-auto">{input}</pre>
         : <Alert>请选择 1 至 12000 个字符的非空单元格</Alert>}

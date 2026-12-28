@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from app.core.errors import err
 from app.core.pack_demo import (
+    DEMO_SLUGS,
     build_initial_demo_state,
     decide_demo_deliverable,
     refresh_demo_state,
@@ -65,7 +66,7 @@ def _available_cards(store, p, state, groups):
     if not items:
         return set()
     with store._conn() as conn:
-        sync = DemoSync(store, conn, p.tenant_id, "ai-hardware", state)
+        sync = DemoSync(store, conn, p.tenant_id, state["pack_slug"], state)
         return {row["id"] for row, meta in sync._pending_cards(items, lock=False)
                 if sync._current(row, meta, items[row["id"]])}
 
@@ -89,7 +90,11 @@ def demo_view(ctn, p, state, groups=None):
     if groups is None:
         groups = groups_for(ctn.store, p) if im_enabled else []
     active_cards = _available_cards(ctn.store, p, state, groups)
-    state.update(can_run=p.has_perm("task.write"), can_edit_facts=p.has_perm("task.write"), can_reset=can_reset(p))
+    state.update(
+        can_run=p.has_perm("task.write"),
+        can_edit_facts=state["pack_slug"] == "ai-hardware" and p.has_perm("task.write"),
+        can_reset=can_reset(p),
+    )
     for item in state["deliverables"]:
         item.update(_rights(p, item, active_cards, im_enabled))
     return state
@@ -97,10 +102,20 @@ def demo_view(ctn, p, state, groups=None):
 
 def demo_task_summaries(store, p, *, status, q, project_id, im_enabled):
     """仅展示本人发起、已处理或收到的审批。查询任务时不创建体验数据。"""
-    state = store.get_pack_demo_state(p.tenant_id, "ai-hardware")
-    if not state:
-        return []
-    active_cards = _available_cards(store, p, state, groups_for(store, p) if im_enabled else [])
+    result = []
+    groups = None
+    for slug in DEMO_SLUGS:
+        state = store.get_pack_demo_state(p.tenant_id, slug)
+        if not state or state.setdefault("pack_slug", slug) != slug:
+            continue
+        if groups is None:
+            groups = groups_for(store, p) if im_enabled else []
+        cards = _available_cards(store, p, state, groups)
+        result.extend(_task_rows(p, state, cards, im_enabled, status=status, q=q, project_id=project_id))
+    return result
+
+
+def _task_rows(p, state, active_cards, im_enabled, *, status, q, project_id):
     workspace, name = "体验样例", state["pack_name"]
     result = []
     for d in refresh_demo_state(state)["deliverables"]:
@@ -117,8 +132,8 @@ def demo_task_summaries(store, p, *, status, q, project_id, im_enabled):
             continue
         result.append({
             **{k: d[k] for k in ("id", "title", "status", "revision", "updated_at", "created_at")},
-            "is_demo_sample": True, "pack_slug": "ai-hardware", "project_id": d.get("project_id", ""),
-            "workspace_name": workspace, "workspace_id": "", "pack_id": "ai-hardware",
+            "is_demo_sample": True, "pack_slug": state["pack_slug"], "project_id": d.get("project_id", ""),
+            "workspace_name": workspace, "workspace_id": "", "pack_id": state["pack_slug"],
             "pack_instance_id": "", "pack_name": name, "version": "",
             "can_approve": approve, "is_initiator": initiated, "is_approver": processed or approve,
             "role": "approver" if approve or not initiated else "initiator",
@@ -126,8 +141,8 @@ def demo_task_summaries(store, p, *, status, q, project_id, im_enabled):
     return result
 
 
-def _initial():
-    state = build_initial_demo_state()
+def _initial(slug):
+    state = build_initial_demo_state(slug)
     state["seed_id"] = state["deliverables"][0]["id"]
     state["generation_id"] = uuid4().hex
     return state
@@ -136,7 +151,7 @@ def _initial():
 @contextmanager
 def demo_tx(store, tenant_id, slug):
     """模型调用不持锁。写入时再取最新状态并锁定，避免覆盖其他操作者的修改。"""
-    if slug != "ai-hardware":
+    if slug not in DEMO_SLUGS:
         raise err("NOT_FOUND", "该行业包尚未提供体验样例")
     with store.pack_task_tx() as conn:
         args = (tenant_id, slug)
@@ -149,7 +164,9 @@ def demo_tx(store, tenant_id, slug):
             store._exec(conn, insert, (f"PDEMO-{uuid4().hex}", *args, "{}", _v12_now())).close()
             row = store._fetchone(conn, sql, args)
         original = row["state_json"]
-        state = json.loads(original) or _initial()
+        state = json.loads(original) or _initial(slug)
+        if state.setdefault("pack_slug", slug) != slug:
+            raise conflict("体验数据与行业不匹配，请联系管理员")
         generation = state.get("generation_id")
         if not generation:
             state["generation_id"] = uuid4().hex
@@ -198,7 +215,7 @@ class DemoSync:
 
     def reset(self):
         self.state.clear()
-        self.state.update(_initial())
+        self.state.update(_initial(self.slug))
 
     def group(self, cid, uid, username):
         row = self.store._fetchone(

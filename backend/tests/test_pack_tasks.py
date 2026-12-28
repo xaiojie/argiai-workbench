@@ -217,10 +217,13 @@ def test_v10_tasks_migrate_without_changing_scope(tmp_path):
 
 def test_public_samples_respect_listing_and_do_not_grant_access(client, auth_headers):
     url = "/api/community/pack-samples"
-    item = client.get(url).json()["items"][0]
-    assert set(item) == {"slug", "name", "description"} and item["slug"] == "ai-hardware"
+    items = client.get(url).json()["items"]
+    assert all(set(item) == {"slug", "name", "description"} for item in items)
+    assert {item["slug"] for item in items} == {"ai-hardware", "engineering"}
     assert not client.get("/api/packs", headers=auth_headers).json()["entitlements"]
     post(client, auth_headers, "/api/admin/packs/ai-hardware/publish", version="1.0.0", listed=False)
+    assert [item["slug"] for item in client.get(url).json()["items"]] == ["engineering"]
+    post(client, auth_headers, "/api/admin/packs/engineering/publish", version="1.0.0", listed=False)
     assert client.get(url).json()["items"] == []
 
 
@@ -258,3 +261,32 @@ def test_pack_approval_integrity_and_timeout(client, auth_headers, base, monkeyp
             conn, "UPDATE pack_approval_intents SET payload_hash=? WHERE id=?", ("b" * 64, task["intent_id"])
         )
     assert client.get(url, headers=auth_headers).status_code == 409
+
+
+def test_engineering_trial_install_and_manual_receipt(client, auth_headers):
+    h = auth_headers
+    catalog = client.get("/api/packs", headers=h).json()
+    assert not catalog["entitlements"] and not catalog["instances"]
+    entitlement = post(client, h, "/api/packs/self-trial", pack_id="engineering", days=14, version="1.0.0")["entitlement"]
+    inst = post(
+        client, h, "/api/packs/instances", entitlement_id=entitlement["id"], workspace_id=catalog["workspaces"][0]["id"],
+        market="中国", currency="CNY", connectors=["csv", "manual"], mapping={"input": "工单"},
+        workflow_id="engineering-order", approver_id=client.get("/api/auth/me", headers=h).json()["user_id"],
+    )["instance"]
+    assert inst["pack_id"] == "engineering"
+    path = "/api/packs/instances/" + inst["id"] + "/tasks"
+    assert client.post(path, headers=h, json=draft()).status_code == 422
+    work = post(client, h, path, workflow_id="engineering-order", action_key="engineering-a01",
+                input="A 区桥架安装", csv_column="施工内容")["task"]
+    assert work["csv_column"] == "施工内容" and work["action"] == "preview"
+    approved = post(client, h, path + "/" + work["id"] + "/decide", **decision(work))["task"]
+    assert approved["status"] == "SUCCEEDED" and "A 区桥架安装" in approved["output"]
+    materials = post(client, h, path, workflow_id="engineering-material", action_key="engineering-a02",
+                     input="B 区缺少连接件")["task"]
+    endpoint = path + "/" + materials["id"]
+    pending = post(client, h, endpoint + "/decide", **decision(materials))["task"]
+    assert pending["status"] == "UNKNOWN_EXTERNAL_RESULT" and pending["can_reconcile"]
+    final = post(client, h, endpoint + "/reconcile", intent_id=materials["intent_id"],
+                 outcome="succeeded", evidence="材料组确认收到，回执单号 CL-001")["task"]
+    assert final["status"] == "SUCCEEDED" and "CL-001" in final["evidence"]
+    assert client.app.state.container.store.get_pack_demo_state("default", "engineering") is None

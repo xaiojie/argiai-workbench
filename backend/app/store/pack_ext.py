@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.core.errors import err
-from app.core.pack_manifest import SAMPLE_MANIFEST, PackManifest
+from app.core.pack_manifest import ENGINEERING_MANIFEST, SAMPLE_MANIFEST, PackManifest
 from app.core.rbac import Principal
 
 # 版本内容只允许新增。目录默认版本和已发放版本是两个独立指针。
@@ -101,6 +101,15 @@ class PackStoreMixin:
             SAMPLE_MANIFEST,
             seed=True,
         )
+        self._register_pack(
+            conn,
+            "engineering",
+            "工程管理",
+            "按项目整理工单、催料、进度和验收资料，以手工或 CSV 发起审批和人工交付。",
+            "1.0.0",
+            ENGINEERING_MANIFEST,
+            seed=True,
+        )
 
     def _register_pack(
         self,
@@ -123,7 +132,10 @@ class PackStoreMixin:
         )
         created = cur.rowcount
         cur.close()
-        if not created and not seed:
+        if not created:
+            # 升级前可能已有企业自建的同名包，不为其追加内置版本或更改套餐。
+            if seed:
+                return
             raise _conflict("行业包标识已存在")
         self._insert_version(conn, slug, version, manifest)
         for kind in ("trial", "contract"):

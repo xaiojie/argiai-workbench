@@ -1,0 +1,126 @@
+.industry-workspace:not(.dark *) {
+  --bg-panel: #f5f6fb;
+  --text-ink: #1c2337;
+  --text-muted: #64708b;
+  --border-line: #e3e7f0;
+  --brand-purple: #6841e9;
+  --brand-purple-soft: #f0ebff;
+  --color-panel: var(--bg-panel);
+  --color-ink: var(--text-ink);
+  --color-muted: var(--text-muted);
+  --color-line: var(--border-line);
+  --color-brand: var(--brand-purple);
+  --color-brand-soft: var(--brand-purple-soft);
+  color: var(--text-ink);
+}
+.industry-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+  padding: 0.63rem 0.75rem;
+  border-radius: 0.55rem;
+  font-size: 0.84rem;
+  line-height: 1.25rem;
+}
+.industry-nav-item:not([aria-current]) {
+  color: color-mix(in srgb, var(--text-ink) 55%, var(--text-muted));
+}
+.industry-workspace button:not(:disabled) {
+  cursor: pointer;
+}
+.industry-workspace button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.industry-workspace button:focus-visible,
+.industry-workspace form[role='search']:focus-within {
+  outline: 2px solid var(--brand-purple);
+  outline-offset: 2px;
+}
+.industry-drawer {
+  inset-block: 0;
+  margin: 0;
+  height: 100dvh;
+  max-height: none;
+  background: var(--bg-surface);
+  color: var(--text-ink);
+  overflow-y: auto;
+  box-shadow: 0 0 50px #15213c21;
+}
+.industry-drawer::backdrop {
+  background: #12193350;
+}
+.industry-table {
+  width: 100%;
+  text-align: left;
+  font-size: 0.8rem;
+}
+.industry-table th {
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.industry-table :is(th, td) {
+  padding: 0.88rem 1rem;
+  border-block: 1px solid var(--border-line);
+}
+.industry-table td {
+  font-variant-numeric: tabular-nums;
+}
+.industry-table tbody tr:hover {
+  background: var(--bg-panel);
+}
+.industry-table small {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+}
+.industry-table .number {
+  white-space: nowrap;
+}
+.industry-table .status {
+  font-size: 0.7rem;
+  font-weight: 500;
+  white-space: nowrap;
+  padding: 0.25rem 0.38rem;
+  border-radius: 0.35rem;
+}
+.industry-table .row-action {
+  white-space: nowrap;
+  text-align: right;
+  width: 1%;
+}
+@media (max-width: 1279px) {
+  .industry-table :is(th, td) {
+    padding-inline: 0.7rem;
+  }
+}
+@media (max-width: 639px) {
+  .industry-table {
+    font-size: 0.72rem;
+  }
+  .industry-table :is(th, td) {
+    padding: 0.8rem 0.45rem;
+  }
+  .industry-table th {
+    font-size: 0.67rem;
+  }
+  .industry-table small {
+    font-size: 0.61rem;
+  }
+  .industry-table :is(.status, .number) {
+    font-size: 0.66rem;
+  }
+  .industry-table :is(th, td):first-child {
+    padding-left: 0.85rem;
+  }
+  .industry-table :is(th, td):last-child {
+    padding-right: 0.85rem;
+  }
+}

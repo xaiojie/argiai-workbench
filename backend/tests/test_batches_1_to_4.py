@@ -31,7 +31,9 @@ def test_batch1_pack_demo_and_im_demo_org_bidirectional_approval(client: TestCli
     demo = r.json()["demo"]
     assert demo["is_demo_sample"] is True
     assert len(demo["skus"]) >= 4
-    assert len(demo["workflows"]) == 3
+    assert {w["id"] for w in demo["workflows"]} == {
+        "sales_drop_diagnosis", "short_video_pack", "daily_morning_brief", "sku-replenishment",
+    }
     assert len(demo["deliverables"]) >= 1
 
     # 2) 运行短视频分镜脚本工作流

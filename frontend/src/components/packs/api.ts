@@ -105,6 +105,7 @@ export interface DemoSku {
   name: string;
   category: string;
   price: string;
+  prior_7d_qty?: number | null;
   sales_7d_qty: number | null;
   sales_7d_cny: number | null;
   sales_change_pct: number | null;
@@ -153,7 +154,29 @@ export interface DemoDeliverable {
   history: Array<{ content?: string; revision: number; status: string; payload_hash: string; note: string; at: string }>;
 }
 
+export interface WorkOrder {
+  id: string;
+  name: string;
+  project_id: string;
+  project_name: string;
+  contract: string;
+  material: string;
+  drawing: string;
+  boq: string;
+  budget_cny: number;
+  planned_qty: number;
+  reported_qty: number;
+  accepted_qty: number;
+  unit: string;
+  team: string;
+  status: '待验收' | '材料未齐' | '施工中' | '已验收';
+  alert_title: string;
+  alert_reason: string;
+  workflow_id: string;
+}
+
 export interface PackDemoState {
+  work_orders?: WorkOrder[];
   can_run: boolean;
   can_reset: boolean;
   can_edit_facts: boolean;
@@ -171,7 +194,7 @@ export interface PackDemoState {
     channel: string;
     sku_id: string;
     qty: number;
-    refund_cny: number;
+    refund_cny?: number | null;
     net_cny: number;
     margin_cny: number;
     attribution: string;

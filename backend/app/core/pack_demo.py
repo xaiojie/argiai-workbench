@@ -1,4 +1,4 @@
-"""跨境电商行业包 · 一键体验 Demo 引擎（显式标注「体验样例数据」）。
+"""跨境电商及工程管理行业包 · 一键体验 Demo 引擎（显式标注「体验样例数据」）。
 
 核心设计目标（解决“行业包看不懂怎么用”）：
 1. 零配置一键进入：不需要先走完 6 步配置向导就能完整体验跨境电商行业包业务全链路；
@@ -20,10 +20,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.errors import ArgiError, err
+from app.core.pack_demo_engineering import (
+    engineering_template, initial_engineering_state, refresh_engineering_state, work_order,
+)
 from app.core.pack_demo_metrics import (
     HIGH_REFUND_PCT, LOW_STOCK_DAYS, SALES_DROP_PCT, money, pct, recompute_demo_metrics, units,
 )
-
 
 
 def _now() -> str:
@@ -34,6 +36,9 @@ def _sha256(payload: dict[str, Any]) -> str:
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+
+DEMO_SLUGS = ("ai-hardware", "engineering")
+_REPLENISHMENT = "sku-replenishment"
 
 DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
     "pack_slug": "ai-hardware",
@@ -184,6 +189,14 @@ DEFAULT_ECOMMERCE_DEMO: dict[str, Any] = {
             "summary": "确定性口径汇总全渠道净额、退款率与贡献毛利；发现可售天数 < 7 天 SKU 时自动建议暂停站外投流排期。",
             "steps": ["汇总近 7 日样例净额与毛利", "扫描退款率与可售天数异常", "生成停投排期与补货建议卡", "人工审批后导出报告"],
         },
+        {
+            "id": _REPLENISHMENT,
+            "name": "补货申请",
+            "owner_role": "经营分析师",
+            "badge": "库存与补货",
+            "summary": "按全店销量和库存估算可售天数，列明在途数量与采购周期等核对项。",
+            "steps": ["核查库存", "复核在途与交期", "起草补货申请", "审批后导出"],
+        },
     ],
     "deliverables": [],
 }
@@ -255,8 +268,11 @@ def refresh_demo_state(state: dict) -> dict:
     for item in state.get("deliverables") or []:
         if item.get("status") == "WAITING_APPROVAL" and "metrics_snapshot" not in item:
             _invalidate(item, "旧稿缺少来源快照，已停止审批，请重新生成。")
-    state["workflows"] = copy.deepcopy(DEFAULT_ECOMMERCE_DEMO["workflows"])
-    recompute_demo_metrics(state)
+    if state.get("pack_slug") == "engineering":
+        refresh_engineering_state(state)
+    else:
+        state["workflows"] = copy.deepcopy(DEFAULT_ECOMMERCE_DEMO["workflows"])
+        recompute_demo_metrics(state)
     return state
 
 
@@ -278,15 +294,22 @@ def _check_forbidden(text: str, card: dict) -> None:
                 raise err("CONTENT_BLOCKED", "内容命中商品事实卡禁用词，请修改文案或核对事实卡。")
 
 
+def supports_live_advice(workflow_id: str) -> bool:
+    return workflow_id in {_VIDEO, _MORNING, _DIAGNOSIS}
+
+
 def validate_demo_request(state: dict, workflow_id: str, sku_id: str, custom_note: str = "") -> dict:
-    if workflow_id not in {_VIDEO, _MORNING, _DIAGNOSIS}:
+    # 兼容 IM 与工作台的既有交付物协议，sku_id 在工程包中表示来源工单号。
+    if state.get("pack_slug") == "engineering":
+        return work_order(state, workflow_id, sku_id)
+    if not supports_live_advice(workflow_id) and workflow_id != _REPLENISHMENT:
         raise err("CONFIG_INVALID", "不支持的体验流程")
     sku = next((s for s in state.get("skus") or [] if s["sku_id"] == sku_id), None)
     if not sku:
         raise err("NOT_FOUND", "样例 SKU 不存在")
     if workflow_id != _MORNING:
         card = _ensure_card(sku)
-        if not card["verified_claims"]:
+        if workflow_id != _REPLENISHMENT and not card["verified_claims"]:
             raise err("CONFIG_INVALID", "缺少已验证卖点，请先完善商品事实卡。")
         if workflow_id == _VIDEO and not card["assets_ready"]:
             raise err("CONFIG_INVALID", "短视频缺少可用素材记录，请先完善事实卡。")
@@ -319,6 +342,8 @@ def _validate_suggestion(text: str, card: dict) -> None:
 
 
 def validate_demo_live_text(state: dict, workflow_id: str, sku_id: str, live_text: str) -> str:
+    if not supports_live_advice(workflow_id):
+        raise err("CONFIG_INVALID", "当前流程仅提供样例模板")
     sku = validate_demo_request(state, workflow_id, sku_id)
     text = live_text.strip()
     if not text or len(text) > 4000:
@@ -416,6 +441,24 @@ def _diagnosis(sku: dict) -> str:
 当前证据仅覆盖样例经营数据及商品事实卡。具体原因、费用与执行安排需另行核实，未发起外部操作。"""
 
 
+def _replenishment(sku: dict) -> str:
+    days = sku["dos_days"]
+    if days is None:
+        review = "库存或近七日销量不足以核算可售天数，请先补齐数据。"
+    elif days < LOW_STOCK_DAYS:
+        review = f"可售天数低于 {LOW_STOCK_DAYS} 天，请优先核实在途数量与最早到货日期。"
+    else:
+        review = "尚未触发缺货预警，请复核采购周期后决定是否需要补货。"
+    return f"""# 补货申请 · {sku['name']}（体验样例）
+
+- 商品编号 {sku['sku_id']} · 全店近 7 日销量 {units(sku['sales_7d_qty'])}
+- 库存 {units(sku.get('stock_qty'))} · 按近 7 日日均销量预计可售 {units(days, '天')}
+
+## 请采购负责人核对
+{review}
+在途数量、采购周期、安全库存、拟补数量和预算均待确认。尚未向供应商下单。"""
+
+
 def _morning(state: dict) -> str:
     metrics = state["metrics"]
     rows, actions = [], []
@@ -452,6 +495,8 @@ def _morning(state: dict) -> str:
 
 
 def _metrics_snapshot(state: dict, workflow_id: str, sku_id: str) -> dict:
+    if state.get("pack_slug") == "engineering":
+        return {"source": "样例项目工单", "work_order": copy.deepcopy(work_order(state, workflow_id, sku_id))}
     keys = ("sku_id", "name", "stock_qty", "prior_7d_qty", "sales_7d_qty", "sales_7d_cny",
             "margin_cny", "margin_pct", "refund_cny", "refund_rate_pct", "sales_change_pct",
             "dos_days", "order_count", "alerts", "status", "alert_title", "alert_reason", "missing")
@@ -466,8 +511,12 @@ def _metrics_snapshot(state: dict, workflow_id: str, sku_id: str) -> dict:
 
 def _template(item: dict) -> str:
     snapshot = item["metrics_snapshot"]
+    if "work_order" in snapshot:
+        return engineering_template(item)
     if item["workflow_id"] == _MORNING:
         return _morning(snapshot)
+    if item["workflow_id"] == _REPLENISHMENT:
+        return _replenishment(snapshot["skus"][0])
     sku = dict(snapshot["skus"][0], fact_card=item["fact_card_snapshot"])
     return _video(sku) if item["workflow_id"] == _VIDEO else _diagnosis(sku)
 
@@ -489,6 +538,12 @@ def _validate_content(state: dict | None, item: dict, content: str) -> None:
     template = _template(item)
     if content == template:
         return
+    if "work_order" in item["metrics_snapshot"] or item["workflow_id"] == _REPLENISHMENT:
+        # 可改跟进动作与备注，保留原始证据行，避免改稿变更工程量、库存或项目归属。
+        evidence = template.split("\n\n## ", 1)[0]
+        if not content.startswith(evidence + "\n"):
+            raise err("CONTENT_BLOCKED", "请完整保留体验样例标题和原始数据行，仅修改核对意见。")
+        return
     source = {line.strip() for line in template.splitlines()}
     changed = [line for line in content.splitlines() if line.strip() not in source]
     _validate_suggestion("\n".join(changed), card)
@@ -505,19 +560,31 @@ def validate_demo_deliverable(state: dict | None, item: dict) -> None:
     if not item.get("metrics_snapshot") or item.get("payload_hash") != _payload_hash(item):
         raise err("PACK_STATE_CONFLICT", "稿件内容或来源快照已变化，请重新生成。", status=409)
     if state is not None:
-        sku = validate_demo_request(state, item["workflow_id"], item["sku_id"])
+        source = validate_demo_request(state, item["workflow_id"], item["sku_id"])
         if _metrics_snapshot(state, item["workflow_id"], item["sku_id"]) != item["metrics_snapshot"]:
-            raise err("PACK_STATE_CONFLICT", "样例订单或库存已变化，请重新生成。", status=409)
-        if item["workflow_id"] != _MORNING and sku["fact_card"] != item["fact_card_snapshot"]:
+            raise err("PACK_STATE_CONFLICT", "样例业务数据已变化，请重新生成。", status=409)
+        if item["workflow_id"] != _MORNING and source.get("fact_card") != item["fact_card_snapshot"]:
             raise err("PACK_STATE_CONFLICT", "商品事实卡已变更，请重新生成。", status=409)
     _validate_content(state, item, item["content"])
 
 
-def build_initial_demo_state() -> dict[str, Any]:
-    state = copy.deepcopy(DEFAULT_ECOMMERCE_DEMO)
-    seed = generate_demo_deliverable(state=state, workflow_id=_DIAGNOSIS, actor_name="经营分析师 + 增长策划官")
-    state["deliverables"] = [seed]
-    state["updated_at"] = seed["created_at"]
+def build_initial_demo_state(slug: str = "ai-hardware") -> dict[str, Any]:
+    if slug == "engineering":
+        state = initial_engineering_state()
+        state["deliverables"] = [
+            generate_demo_deliverable(
+                state=state, workflow_id=row["workflow_id"], sku_id=row["id"], actor_name="项目助理",
+            )
+            for row in state["work_orders"] if row["status"] in ("材料未齐", "待验收")
+        ]
+    elif slug == "ai-hardware":
+        state = copy.deepcopy(DEFAULT_ECOMMERCE_DEMO)
+        state["deliverables"] = [generate_demo_deliverable(
+            state=state, workflow_id=_DIAGNOSIS, actor_name="经营分析师 + 增长策划官",
+        )]
+    else:
+        raise err("NOT_FOUND", "该行业包尚未提供体验样例")
+    state["updated_at"] = state["deliverables"][0]["created_at"]
     return state
 
 
@@ -531,21 +598,21 @@ def generate_demo_deliverable(
     live_ai_content: str = "",
 ) -> dict[str, Any]:
     refresh_demo_state(state)
-    sku = validate_demo_request(state, workflow_id, sku_id, custom_note)
+    source = validate_demo_request(state, workflow_id, sku_id, custom_note)
     workflow = next(w for w in state["workflows"] if w["id"] == workflow_id)
     now = _now()
     item = {
         "id": f"DEMO-TASK-{uuid.uuid4().hex[:16].upper()}",
         "workflow_id": workflow_id,
         "sku_id": sku_id,
-        "sku_name": sku["name"] if workflow_id != _MORNING else "全渠道商品",
+        "sku_name": source["name"] if workflow_id != _MORNING else "全渠道商品",
         "title": f"【体验样例】{sku_id + ' ' if workflow_id != _MORNING else ''}{workflow['name']}",
         "target": sku_id if workflow_id != _MORNING else f"全渠道经营看板 · {len(state['skus'])} SKU",
         "actor_name": actor_name,
         "status": "WAITING_APPROVAL",
         "revision": 1,
         "generation_mode": "live_ai" if live_ai_content.strip() else "template",
-        "fact_card_snapshot": copy.deepcopy(sku["fact_card"]) if workflow_id != _MORNING else None,
+        "fact_card_snapshot": copy.deepcopy(source.get("fact_card")) if workflow_id != _MORNING else None,
         "metrics_snapshot": _metrics_snapshot(state, workflow_id, sku_id),
         "custom_note": custom_note.strip(),
         "note": "",
@@ -558,6 +625,8 @@ def generate_demo_deliverable(
         "updated_at": now,
     }
     item["content"] = _template(item)
+    if item["custom_note"] and not supports_live_advice(workflow_id):
+        item["content"] += "\n\n## 发起人补充说明（待核对）\n" + item["custom_note"]
     if live_ai_content.strip():
         text = validate_demo_live_text(state, workflow_id, sku_id, live_ai_content)
         item["content"] += "\n\n## 模型策划建议\n" + text

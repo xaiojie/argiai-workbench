@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { ArrowRight, Check, ShieldCheck } from 'lucide-react';
 import { packs, newActionKey, type Catalog, type Connector, type Instance } from './api';
-import { CsvInput, csvHeader, csvValue, isSkuHeader, type CsvSelection } from './CsvInput';
+import { CsvInput, csvHeader, csvValue, isSkuHeader, isWorkOrderHeader, type CsvSelection } from './CsvInput';
 import { Alert, Dialog, Field, dateTime, errorMessage, field, methods, primary, secondary } from './ui';
 
 const steps = ['选择空间', '市场与币种', '数据来源', '映射校验', '模板与审批', '样例首跑'];
 export const sample = '【仅供试跑】演示商品 A-001，库存 12 件，待核对商品资料。';
+const engineeringSample = '【仅供试跑】示例项目 · 工单 WO-A02，B 区桥架计划安装 60 米，连接件尚未到齐，请核对到货时间。';
 const newSpace = '_create_private_workspace_';
 
 export function PackWizard({ catalog, userId, workspace, slug, open, onClose, onFinish }: {
@@ -28,7 +29,7 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
   const [step, setStep] = useState(0);
   const [method, setMethod] = useState<Connector>();
   const [csv, setCsv] = useState<CsvSelection>();
-  const [manual, setManual] = useState(sample);
+  const [manualInput, setManual] = useState<string>();
   const [workflowId, setWorkflowId] = useState('');
   const [approverId, setApproverId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,6 +41,7 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
 
   const grant = grants.find(g => g.id === grantId);
   const pack = catalog.packs.find(p => p.id === grant?.pack_id);
+  const manual = manualInput ?? (pack?.slug === 'engineering' ? engineeringSample : pack?.slug === 'ai-hardware' ? sample : '');
   const manifest = pack?.versions.find(v => v.version === grant?.version)?.manifest;
   const connector = method || (manifest?.connectors.includes('manual') ? 'manual' : manifest?.connectors[0]);
   const space = catalog.workspaces.find(w => w.id === spaceId);
@@ -113,7 +115,7 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
       {step === 0 && <>
         <Field title="已授权行业包">
           <select className={field} value={grantId} onChange={e => {
-            setGrantId(e.target.value); setMethod(undefined); setWorkflowId(''); setCsv(undefined); setManual(sample);
+            setGrantId(e.target.value); setMethod(undefined); setWorkflowId(''); setCsv(undefined); setManual(undefined);
           }}>
             <option value="" disabled>选择行业包</option>
             {grants.map(g => <option key={g.id} value={g.id}>
@@ -125,7 +127,7 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
         {grant && <p className="text-xs text-muted leading-5">{pack?.description} {grant.expires_at && <>· 到期时间 {dateTime(grant.expires_at)}</>}</p>}
         <Field title="工作空间">
           <select className={field} disabled={!!createdSpace} value={spaceId} onChange={e => {
-            setSpaceId(e.target.value); setApproverId(''); setCsv(undefined); setManual(sample);
+            setSpaceId(e.target.value); setApproverId(''); setCsv(undefined); setManual(undefined);
           }}>
             {catalog.workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
             <option value={newSpace}>＋ 新建私有工作空间</option>
@@ -189,6 +191,7 @@ export function PackWizard({ catalog, userId, workspace, slug, open, onClose, on
           {connector === 'csv' && <p>CSV 输入列「{column}」 · 数据行 {csv?.row}</p>}
         </div>
         {connector === 'csv' && isSkuHeader(column) && <Alert>本次任务仅包含商品编号。如需商品正文，请返回映射校验步骤重新选列。</Alert>}
+        {connector === 'csv' && isWorkOrderHeader(column) && <Alert>本次任务仅包含工单编号。如需施工内容，请返回映射校验步骤重新选列。</Alert>}
         <pre className="p-3 text-sm bg-panel rounded-xl whitespace-pre-wrap break-words max-h-44 overflow-auto">{workflow?.template.replaceAll('{input}', () => input)}</pre>
         <p className="flex items-start gap-2 text-xs text-muted leading-5"><ShieldCheck size={16} className="text-brand shrink-0"/>样例首跑仅生成待审批任务，不扣积分，不向外部系统发送数据。</p>
         {installed && <p className="text-xs text-brand">实例已创建，首跑任务尚未确认。</p>}

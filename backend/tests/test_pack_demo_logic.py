@@ -183,3 +183,41 @@ def test_old_pending_draft_without_snapshot_is_blocked_and_reset_has_new_hash(sa
     reset = build_initial_demo_state()["deliverables"][0]
     assert old["payload_hash"] != reset["payload_hash"]
     assert old["id"] != reset["id"]
+
+
+def test_engineering_templates_and_evidence():
+    sample = build_initial_demo_state("engineering")
+    for order in sample["work_orders"]:
+        for flow in (order["workflow_id"], "engineering-order"):
+            item = generate(sample, flow, order["id"])
+            assert order["project_name"] in item["content"] and order["name"] in item["content"]
+            assert item["metrics_snapshot"]["work_order"] == order and item["fact_card_snapshot"] is None
+            with pytest.raises(ArgiError):
+                revise_demo_deliverable(item, item["content"].replace(order["id"], "WO-OTHER"), state=sample)
+            revise_demo_deliverable(item, item["content"] + "\n交项目经理复核。", state=sample)
+            assert item["revision"] == 2
+            changed = deepcopy(sample)
+            next(row for row in changed["work_orders"] if row["id"] == order["id"])["reported_qty"] += 1
+            with pytest.raises(ArgiError, match="已变化"):
+                validate_demo_deliverable(changed, item)
+    with pytest.raises(ArgiError, match="不匹配"):
+        generate(sample, "engineering-acceptance", "WO-A02")
+    with pytest.raises(ArgiError, match="不存在"):
+        generate(sample, "engineering-order", "UNKNOWN")
+
+
+def test_replenishment_uses_source_and_keeps_legacy_data_missing(sample):
+    item = generate(sample, "sku-replenishment", "SKU-AM-BLADE6")
+    assert "库存 4 件" in item["content"] and "预计可售 5 天" in item["content"]
+    assert "尚未向供应商下单" in item["content"]
+    with pytest.raises(ArgiError):
+        revise_demo_deliverable(item, item["content"].replace("库存 4 件", "库存 40 件"), state=sample)
+    for sku in sample["skus"]:
+        sku.pop("stock_qty")
+        sku.pop("prior_7d_qty")
+    for row in sample["recent_orders"]:
+        row.pop("refund_cny")
+    old = generate(sample, "sku-replenishment", "SKU-AM-BLADE6")
+    assert "数据不足" in old["content"] and "预计可售 5 天" not in old["content"]
+    assert sample["kpis"][-1]["value"] == "待核对" and sample["metrics"]["incomplete_skus"] == 4
+    assert all("refund_cny" not in row for row in sample["recent_orders"])

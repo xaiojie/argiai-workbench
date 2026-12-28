@@ -73,3 +73,23 @@ SAMPLE_MANIFEST = PackManifest(
         ),
     ],
 )
+
+
+ENGINEERING_MANIFEST = PackManifest(
+    menus=["项目与合同", "图纸与预算", "施工工单", "材料与采购", "质量验收", "工程结算"],
+    roles=["项目经理", "施工员", "材料员", "质检员", "资料员", "商务员"],
+    knowledge_scopes=["site", "workspace", "instance"],
+    connectors=["csv", "manual"],
+    workflows=[
+        Workflow(id="engineering-order", name="施工工单草稿", action="preview",
+                 template="施工工单草稿\n{input}\n请核对项目、图纸版本、班组及开工条件。"),
+        Workflow(id="engineering-material", name="催料单", action="manual_handoff",
+                 template="待人工转交材料员的催料单\n{input}\n需核实缺料规格、数量、到货日期及领料记录。"),
+        Workflow(id="engineering-acceptance", name="验收申请", action="manual_handoff",
+                 template="待人工转交质检员的验收申请\n{input}\n请核对报工、现场照片与验收依据。"),
+        Workflow(id="engineering-progress", name="进度简报", action="preview",
+                 template="工程进度简报\n{input}\n请分别核对计划量、报工量和验收量。"),
+        Workflow(id="engineering-archive", name="归档清单", action="preview",
+                 template="工程归档清单\n{input}\n请复核验收单、图纸版本与工程量确认单。"),
+    ],
+)

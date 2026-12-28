@@ -126,6 +126,7 @@ def recompute_demo_metrics(state: dict[str, Any]) -> None:
     metrics["channel_count"] = len({order["channel"] for order in orders if order.get("channel")})
     metrics["incomplete_skus"] = sum(bool(sku["missing"]) for sku in skus)
     state["metrics"] = metrics
+    unresolved = bool(metrics["incomplete_skus"] and not metrics["alert_skus"])
     state["kpis"] = [
         {"id": "net_sales", "label": "近 7 日净销售额", "value": money(metrics["sales_7d_cny"]),
          "sub": f"样例订单 {len(orders)} 笔 · {units(metrics['sales_7d_qty'])}", "trend": "flat", "highlight": True},
@@ -133,7 +134,7 @@ def recompute_demo_metrics(state: dict[str, Any]) -> None:
          "sub": f"毛利率 {pct(metrics['margin_pct'])}", "trend": "flat"},
         {"id": "refund_rate", "label": "全渠道退款率", "value": pct(metrics["refund_rate_pct"]),
          "sub": f"退款额 {money(metrics['refund_cny'])} / 净销售额", "trend": "warn" if (metrics["refund_rate_pct"] or 0) > HIGH_REFUND_PCT else "flat"},
-        {"id": "alert_skus", "label": "触发预警的 SKU", "value": f"{metrics['alert_skus']} 个",
+        {"id": "alert_skus", "label": "触发预警的 SKU", "value": "待核对" if unresolved else f"{metrics['alert_skus']} 个",
          "sub": f"共 {len(skus)} 个 SKU · {metrics['incomplete_skus']} 个数据不全",
-         "trend": "alert" if metrics["alert_skus"] else "flat"},
+         "trend": "alert" if metrics["alert_skus"] else "warn" if unresolved else "flat"},
     ]

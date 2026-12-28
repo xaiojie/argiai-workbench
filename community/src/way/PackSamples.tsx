@@ -11,7 +11,7 @@ function searchable(value: string) {
 function matches(pack: PublicPack, query: string) {
   const aliases = pack.slug === "ai-hardware"
     ? "跨境电商行业包 AI 硬件电商 AI 硬件出海 零售电商 Demo 商品 订单 毛利 销量预警 短视频分镜脚本 经营报告"
-    : "";
+    : pack.slug === "engineering" ? "工程管理 施工工单 材料采购 催料 质量验收 项目 合同 图纸 Demo" : "";
   const text = searchable([pack.slug, pack.name, pack.description, "行业包", aliases].join(" "));
   return query.trim().split(/\s+/).every((word) => text.includes(searchable(word)));
 }
@@ -69,17 +69,18 @@ export function PackSamples({ catalog, showEmpty = false }: {
   return (
     <section aria-label="行业包" className="way-pack-samples">
       {catalog.items.map((pack) => {
-        const hasDemo = pack.slug === "ai-hardware";
+        const ecommerce = pack.slug === "ai-hardware";
+        const hasDemo = ecommerce || pack.slug === "engineering";
         return (
           <article className="way-pack-sample" key={pack.slug}>
             <div className="way-pack-label">{hasDemo ? "行业包 · 示例数据体验" : "行业包"}</div>
-            <h2>{hasDemo ? "跨境电商行业包（AI 硬件出海）" : pack.name}</h2>
-            <p>{hasDemo
+            <h2>{ecommerce ? "跨境电商行业包（AI 硬件出海）" : pack.name}</h2>
+            <p>{ecommerce
               ? "用预置商品和订单体验销量预警、原因分析、短视频分镜与审批，最后导出经营报告。体验数据与正式业务分开。"
-              : pack.description}</p>
+              : hasDemo ? "从项目查看施工工单，核对缺料与验收进度，起草催料单、送审并导出。体验数据与正式业务分开。" : pack.description}</p>
             <div className="way-pack-actions">
               {hasDemo && (
-                <a className="way-btn way-btn-primary" href="/workbench/?pack_demo=ai-hardware">
+                <a className="way-btn way-btn-primary" href={"/workbench/?pack_demo=" + encodeURIComponent(pack.slug)}>
                   一键进入体验 Demo（免配置）
                 </a>
               )}

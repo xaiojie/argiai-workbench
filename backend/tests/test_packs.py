@@ -62,7 +62,7 @@ def test_pack_manifest_enforcement_and_pinned_release(client, auth_headers):
         post("", {**base, "manifest": {**manifest, **invalid}}, 422)
     post("", base)
     post("", base, 409)
-    assert [p["slug"] for p in _catalog(client, auth_headers)["packs"]] == ["ai-hardware"]
+    assert [p["slug"] for p in _catalog(client, auth_headers)["packs"]] == ["ai-hardware", "engineering"]
     post("/grants", {**GRANT, "pack_id": "new-pack"}, 409)
     draft = {"version": "2.0.0", "manifest": {**manifest, "roles": ["新岗位"]}}
     post("/new-pack/versions", draft)
@@ -214,6 +214,21 @@ def test_pack_schema_upgrade_is_repeatable(tmp_path):
     upgraded.publish_pack("ai-hardware", "1.0.0", False)
     restored = SqliteStore(path)
     snapshot = restored.admin_packs(None)
-    assert len(snapshot["packs"]) == 1 and not snapshot["packs"][0]["listed"]
+    assert {p["slug"]: p["listed"] for p in snapshot["packs"]} == {"ai-hardware": False, "engineering": True}
     assert snapshot["entitlements"] == []
-    assert restored.table_counts()["pack_offer"] == 2
+    assert restored.table_counts()["pack_offer"] == 4
+
+
+def test_upgrade_preserves_custom_engineering_pack(tmp_path):
+    path = tmp_path / "custom-pack.db"
+    SqliteStore(path)
+    # 模拟升级前运营人员已使用 engineering 标识自行发布并下架一个私有版本。
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE pack_definition SET name='自有施工管理', listed=0, active_version='2.1.0' WHERE id='engineering'")
+        conn.execute("UPDATE pack_version SET version='2.1.0' WHERE pack_id='engineering'")
+        conn.execute("DELETE FROM pack_offer WHERE pack_id='engineering' AND kind='trial'")
+    restored = SqliteStore(path)
+    pack = next(p for p in restored.admin_packs(None)["packs"] if p["id"] == "engineering")
+    assert pack["name"] == "自有施工管理" and not pack["listed"] and pack["active_version"] == "2.1.0"
+    assert [v["version"] for v in pack["versions"]] == ["2.1.0"]
+    assert restored.table_counts()["pack_offer"] == 3

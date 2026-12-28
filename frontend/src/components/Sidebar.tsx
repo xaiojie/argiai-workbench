@@ -592,11 +592,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             window.dispatchEvent(new CustomEvent('argiai:open-pack', { detail: { mode: 'demo', slug: 'ai-hardware' } }));
           }}
           className="w-full px-3 py-2 rounded-2xl border border-brand/25 bg-brand-soft/60 hover:bg-brand-soft text-brand text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer"
-          title="免配置一键体验跨境电商行业包完整闭环"
+          title="进入行业工作区，顶部切换电商和工程"
         >
           <span className="flex items-center gap-2 truncate">
             <Rocket className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">跨境电商行业包 Demo</span>
+            <span className="truncate">行业工作区 · 电商与工程</span>
           </span>
           <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
         </button>

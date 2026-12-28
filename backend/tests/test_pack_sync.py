@@ -318,3 +318,80 @@ def test_recalled_card_cannot_be_approved_or_used_after_reissue(client, auth_hea
     assert fresh["message_id"] != card["message_id"] and fresh["deliverable"]["can_approve"]
     assert client.post(IM_DECIDE, headers=h, json=review(d, card)).status_code == 409
     post(client, h, IM_DECIDE, **review(d, fresh))
+
+
+ENGINEERING = "/api/packs/demo/engineering"
+
+
+def test_engineering_approval_across_im_projects_tasks_and_reset(client, auth_headers, org):
+    h = auth_headers
+    member = login(client, org["accounts"][0]["username"], org["demo_password"])
+    pid, cid = org["demo_project_id"], org["group_channel_id"]
+    commerce = client.get(DEMO, headers=h).json()["demo"]
+    demo = client.get(ENGINEERING, headers=h).json()["demo"]
+    assert len({wo["project_id"] for wo in demo["work_orders"]}) == 2
+    assert len(demo["work_orders"]) == 4 and not demo["skus"] and not demo["can_edit_facts"]
+    assert [kpi["value"] for kpi in demo["kpis"]] == ["4 单", "1 单", "1 单", "1 单"]
+    body = {"workflow_id": "engineering-material", "sku_id": "WO-A02", "project_id": pid}
+    first = post(client, h, ENGINEERING + "/run", **body, custom_note="复核到货日期")["deliverable"]
+    assert "复核到货日期" in first["content"] and first["metrics_snapshot"]["work_order"]["planned_qty"] == 60
+    base = f"{ENGINEERING}/deliverables/{first['id']}"
+    assert client.post(action(first, "decide"), headers=h, json={
+        "decision": "approve", "payload_hash": first["payload_hash"],
+    }).status_code == 404
+    rejected = post(client, h, base + "/decide", decision="reject", payload_hash=first["payload_hash"])["deliverable"]
+    assert rejected["status"] == "REJECTED"
+    revised = post(client, h, base + "/revise", payload_hash=first["payload_hash"],
+                   content=first["content"] + "\n请附送货清单。")["deliverable"]
+    assert revised["revision"] == 2 and revised["status"] == "WAITING_APPROVAL"
+    card = post(client, h, base + "/push-im", channel_id=cid, payload_hash=revised["payload_hash"])
+    review_body = {**review(revised, card), "pack_slug": "engineering"}
+    queue = client.get("/api/tasks", headers=member, params={
+        "include_my_packs": True, "q": first["id"], "status": "pending", "project_id": pid,
+    }).json()["pack_tasks"]
+    row, = queue
+    assert row["can_approve"] and row["revision"] == 2 and row["pack_slug"] == row["pack_id"] == "engineering"
+    assert client.post(IM_DECIDE, headers=member, json=review(revised, card)).status_code == 404
+    approved = post(client, member, IM_DECIDE, **review_body)["deliverable"]
+    assert approved["status"] == "APPROVED" and approved["project_version"] == 2
+    archived = next(d for d in archive(client, member, pid) if d["task_id"] == approved["id"])
+    assert archived["pack_source"]["pack_slug"] == "engineering" and archived["content"] == revised["content"]
+
+    pending = post(client, h, ENGINEERING + "/run", **body)["deliverable"]
+    im = post(client, h, f"{ENGINEERING}/deliverables/{pending['id']}/push-im", channel_id=cid,
+              payload_hash=pending["payload_hash"])
+    reset = post(client, h, ENGINEERING + "/reset")["demo"]
+    assert reset["pack_slug"] == "engineering" and reset["work_orders"] == demo["work_orders"]
+    assert all(d["id"] != pending["id"] for d in reset["deliverables"])
+    assert client.app.state.container.store.get_im_message(im["message_id"])["meta"]["status"] == "INVALIDATED"
+    assert client.get(DEMO, headers=h).json()["demo"] == commerce
+
+
+def test_demo_industry_permissions_and_tenant_separation(client, auth_headers):
+    h = auth_headers
+    post(client, h, "/api/admin/tenants", slug="pack-isolation", name="另一企业",
+         init_admin_username="pack_isolation", init_admin_password="pack-test-1")
+    other = login(client, "pack_isolation", "pack-test-1")
+    viewer = add_user(client, h, "viewer_gc", role="viewer")
+    body = {"workflow_id": "engineering-order", "sku_id": "WO-B01"}
+    draft = post(client, h, ENGINEERING + "/run", **body)["deliverable"]
+    assert client.post(f"{ENGINEERING}/deliverables/{draft['id']}/push-im", headers=h, json={
+        "payload_hash": draft["payload_hash"],
+    }).status_code == 422
+    assert client.app.state.container.store.get_pack_demo_state("default", "ai-hardware") is None
+    assert client.post(ENGINEERING + "/run", headers=viewer, json=body).status_code == 403
+    assert client.post(ENGINEERING + "/reset", headers=viewer, json={}).status_code == 403
+    assert not client.get(ENGINEERING, headers=viewer).json()["demo"]["can_run"]
+    assert client.post(f"{ENGINEERING}/deliverables/{draft['id']}/decide", headers=other, json={
+        "decision": "approve", "payload_hash": draft["payload_hash"],
+    }).status_code == 404
+    assert client.post(DEMO + "/run", headers=h, json=body).status_code == 422
+    assert client.post(ENGINEERING + "/run", headers=h, json={"workflow_id": "short_video_pack"}).status_code == 422
+    for path, request in [
+        (ENGINEERING, body),
+        (DEMO, {"workflow_id": "sku-replenishment", "sku_id": "SKU-AM-BLADE6"}),
+    ]:
+        assert client.post(path + "/run", headers=h, json={**request, "use_live_ai": True}).status_code == 422
+    saved = client.get(ENGINEERING, headers=h).json()["demo"]
+    assert saved["deliverables"][0]["id"] == draft["id"]
+    assert not client.get("/api/packs", headers=h).json()["entitlements"]
