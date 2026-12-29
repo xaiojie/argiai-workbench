@@ -382,6 +382,11 @@ def test_evo_lab_multiturn_same_sandbox_rollback_assets_and_health_cache(client,
     assert not (sbx_repo / ".env").exists()
     assert "欢迎来到沙箱第一版" in (sbx_repo / "frontend" / "src" / "Welcome.tsx").read_text("utf-8")
 
+    # 模拟 Turn 1 编译期间残留的 node_modules 软链场景：验证绝不会被 Turn 2 git diff / 红线误报
+    nm_dummy_target = tmp_path / "dummy_nm"
+    nm_dummy_target.mkdir(exist_ok=True)
+    (sbx_repo / "frontend" / "node_modules").symlink_to(nm_dummy_target, target_is_directory=True)
+
     # Turn 2：在同一 run_id 沙箱内继续追问，把「欢迎来到沙箱第一版」直接改成「第二轮定制标题」
     turn2_agent = _MockCodingAgentClient([
         {
@@ -408,6 +413,8 @@ def test_evo_lab_multiturn_same_sandbox_rollback_assets_and_health_cache(client,
     )
     assert run2["id"] == run1["id"]
     assert run2["status"] == "ready_for_review"
+    assert run2["redline_passed"] is True, run2.get("redline_findings")
+    assert "node_modules" not in run2["diff_text"]
     assert "+export const h = '第二轮定制标题';" in run2["diff_text"]
     assert "今天要处理什么工作？" in (fake_repo / "frontend" / "src" / "Welcome.tsx").read_text("utf-8")
 

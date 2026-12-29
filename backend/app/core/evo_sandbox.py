@@ -675,9 +675,9 @@ class EvoSandboxService:
 
         _copy_tree(base, repo_dir)
 
-        # 写入沙箱专用 .gitignore，避免 vite build 临时创建的 node_modules 软链或 dist 污染多轮 Git Diff 与 Checkpoints
+        # 写入沙箱专用 .gitignore（不带尾部斜杠，同时忽略目录与 node_modules 软链），避免污染多轮 Git Diff 与红线检查
         gi_path = repo_dir / ".gitignore"
-        gi_extra = "\n# evo-sandbox auto ignore\nnode_modules/\n**/node_modules/\ndist/\n**/dist/\n.DS_Store\n"
+        gi_extra = "\n# evo-sandbox auto ignore\nnode_modules\n**/node_modules\ndist\n**/dist\n.DS_Store\n"
         try:
             existing_gi = gi_path.read_text("utf-8", errors="replace") if gi_path.exists() else ""
             if "evo-sandbox auto ignore" not in existing_gi:
@@ -1809,6 +1809,10 @@ class EvoSandboxService:
                         "ms": int((time.time() - t0) * 1000),
                         "error": str(exc)[:300],
                     }
+                finally:
+                    # 构建完毕立即移除临时依赖软链，确保沙箱仓库始终纯净、绝不污染后续轮次 Git Diff 与红线扫描
+                    if nm_link.is_symlink():
+                        nm_link.unlink(missing_ok=True)
 
         meta = self._read_previews_meta(run_id)
         meta[portal] = res
