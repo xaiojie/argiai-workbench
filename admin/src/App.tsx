@@ -144,7 +144,10 @@ export const App: React.FC = () => {
     if (h === 'evolution' || h === 'lab') return 'evolution';
     return 'dashboard';
   });
-  const [labFullscreen, setLabFullscreen] = useState(false);
+  const [labFullscreen, setLabFullscreen] = useState(() => {
+    const h = window.location.hash.replace(/^#/, '');
+    return h === 'evolution' || h === 'lab';
+  });
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const [tenants, setTenants] = useState<TenantItem[]>([]);
@@ -479,7 +482,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Scrollable Content */}
-        <main className={`flex-1 overflow-y-auto ${immersiveLab ? 'p-3 lg:p-4' : 'p-4 lg:p-6'}`}>
+        <main className={`flex-1 ${immersiveLab ? 'overflow-hidden p-2 lg:p-3' : 'overflow-y-auto p-4 lg:p-6'}`}>
           <div className={immersiveLab ? 'w-full h-full' : 'max-w-7xl mx-auto'}>
             {activeNav === 'dashboard' && (
               <OverviewSection
