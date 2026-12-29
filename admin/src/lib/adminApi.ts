@@ -868,6 +868,8 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({ commit_sha }),
     }),
+  cancelEvoLabRun: (runId: string) =>
+    req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),
   reviewEvoLabRun: (runId: string, decision: 'approve' | 'discard') =>
     req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}/review`, {
       method: 'POST',

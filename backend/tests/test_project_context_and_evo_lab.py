@@ -444,6 +444,25 @@ def test_evo_lab_multiturn_same_sandbox_rollback_assets_and_health_cache(client,
     assert "+export const h = '欢迎来到沙箱第一版';" in rb_item["diff_text"]
     assert rb_item["turns"][1]["status"] == "rolled_back"
 
+    # 模拟服务重启遗留的孤儿 running 任务：新实例化 EvoSandboxService 时必须自动回收解除阻塞
+    from app.store.evo_lab_ext import create_evo_run, get_evo_run
+    orphan = create_evo_run(
+        ctn.store,
+        {"title": "重启中断僵尸任务", "goal": "test", "status": "running", "scope_paths": ["docs"]},
+    )
+    svc_rebooted = EvoSandboxService(ctn)
+    reaped = get_evo_run(ctn.store, orphan["id"])
+    assert reaped and reaped["status"] == "failed" and "中断" in reaped["error_text"]
+    assert svc_rebooted is not None
+
+    # 验证手动中止接口 POST /api/evo-lab/runs/{id}/cancel 可立即释放 running 任务
+    stuck = create_evo_run(
+        ctn.store,
+        {"title": "手动中止测试", "goal": "test", "status": "running", "scope_paths": ["docs"]},
+    )
+    can_r = client.post(f"/api/evo-lab/runs/{stuck['id']}/cancel", headers=auth_headers)
+    assert can_r.status_code == 200 and can_r.json()["item"]["status"] == "failed"
+
     # P0-2：验证 /health 的 Hermes 探活 5 秒内存缓存（连续调用两次仅触发一次底层探测）
     calls = {"n": 0}
     orig_maker = ctn.make_hermes_runner

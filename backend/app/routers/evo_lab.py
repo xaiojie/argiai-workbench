@@ -109,6 +109,7 @@ class RollbackLabRunBody(BaseModel):
 
 
 def _enrich_run(svc: EvoSandboxService, item: dict) -> dict:
+    item = svc.reconcile_if_orphan(item)
     out = dict(item)
     out["preview_info"] = svc.get_run_previews(item)
     out.update(svc.get_run_thread_info(item))
@@ -392,6 +393,27 @@ def rollback_lab_run(
         target_type="evo_lab_run",
         target_id=run_id,
         summary=f"沙箱撤回检查点：{updated['title']}",
+        ip=get_client_ip(request),
+    )
+    return {"item": _enrich_run(svc, updated)}
+
+
+@router.post("/runs/{run_id}/cancel")
+def cancel_lab_run(
+    run_id: str,
+    request: Request,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    """手动中止执行中或卡死的沙箱轮次，立即释放当前会话输入框。"""
+    svc = _svc(ctn)
+    updated = svc.cancel_run(run_id)
+    ctn.record_audit(
+        principal,
+        action="evo_lab.run.cancel",
+        target_type="evo_lab_run",
+        target_id=run_id,
+        summary=f"手动中止沙箱执行：{updated['title']}",
         ip=get_client_ip(request),
     )
     return {"item": _enrich_run(svc, updated)}

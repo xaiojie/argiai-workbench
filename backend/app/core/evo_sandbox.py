@@ -30,6 +30,7 @@ from app.store.evo_lab_ext import (
     ensure_default_evo_rules,
     get_evo_run,
     list_evo_rules,
+    list_evo_runs,
     update_evo_run,
 )
 
@@ -392,6 +393,80 @@ class EvoSandboxService:
         self.sandboxes_root.mkdir(parents=True, exist_ok=True)
         self._active_lock = threading.Lock()
         self._active_runs: set[str] = set()
+        self._cancel_flags: set[str] = set()
+        self._reap_orphan_runs()
+
+    def _reap_orphan_runs(self) -> int:
+        """容器启动/服务初始化时自动回收因重启中断的孤儿 queued/running 任务，防止永久锁死输入框。"""
+        reaped = 0
+        try:
+            for st in ("queued", "running"):
+                for item in list_evo_runs(self.store, tenant_id="*", status=st, limit=100):
+                    rid = str(item.get("id") or "")
+                    if not rid:
+                        continue
+                    with self._active_lock:
+                        if rid in self._active_runs:
+                            continue
+                    self._mark_run_interrupted(item, "后端服务重启导致该轮执行中断，可直接重新发送继续")
+                    reaped += 1
+        except Exception:
+            pass
+        return reaped
+
+    def _mark_run_interrupted(self, run: dict[str, Any], reason: str) -> dict[str, Any]:
+        rid = str(run.get("id") or "")
+        thread = self._read_thread(rid, run)
+        turns = list(thread.get("turns") or [])
+        has_prev_done = any(t.get("status") == "done" for t in turns[:-1]) if len(turns) > 1 else False
+        if turns and turns[-1].get("status") in ("queued", "running"):
+            turns[-1]["status"] = "failed"
+            turns[-1]["finished_at"] = _utcnow()
+            turns[-1]["error_text"] = reason
+            steps = list(turns[-1].get("steps") or [])
+            steps.append({"ts": _utcnow(), "phase": "interrupted", "detail": reason, "ok": False})
+            turns[-1]["steps"] = steps
+            thread["turns"] = turns
+            self._write_thread(rid, thread)
+        else:
+            steps = list(run.get("steps") or [])
+            steps.append({"ts": _utcnow(), "phase": "interrupted", "detail": reason, "ok": False})
+        next_status = "ready_for_review" if has_prev_done else "failed"
+        updated = update_evo_run(
+            self.store,
+            rid,
+            {"status": next_status, "steps": steps, "error_text": reason},
+        )
+        return updated or run
+
+    def reconcile_if_orphan(self, run: dict[str, Any]) -> dict[str, Any]:
+        """读取/续改时兜底校验：若数据库仍为 running/queued 但本进程无活跃线程且超 8 秒未更新，自动解除卡死。"""
+        if run.get("status") not in ("queued", "running"):
+            return run
+        rid = str(run.get("id") or "")
+        with self._active_lock:
+            if rid in self._active_runs:
+                return run
+        try:
+            upd = datetime.fromisoformat(str(run.get("updated_at") or "").replace("Z", "+00:00"))
+            age_s = (datetime.now(UTC) - upd).total_seconds()
+            if age_s < 8:
+                return run
+        except Exception:
+            pass
+        return self._mark_run_interrupted(run, "检测到该轮任务后台线程已退出（可能因重启中断），已自动解除阻塞，可重新发送")
+
+    def cancel_run(self, run_id: str) -> dict[str, Any]:
+        """用户手动中止卡住或耗时过长的沙箱任务，立即释放输入框。"""
+        run = get_evo_run(self.store, run_id)
+        if not run:
+            raise err("NOT_FOUND", "沙箱对话记录不存在")
+        with self._active_lock:
+            self._cancel_flags.add(run_id)
+            self._active_runs.discard(run_id)
+        if run.get("status") in ("queued", "running"):
+            return self._mark_run_interrupted(run, "已由管理员手动中止本轮执行，可直接修改指令重发")
+        return run
 
     # ------------------------------------------------------------------
     # 配置管理（外部模型 BYOK & 只读源码基线）
@@ -1518,8 +1593,16 @@ class EvoSandboxService:
             looks_like_edit = bool(_RE_EDIT_INTENT.search(user_message))
 
             for step_idx in range(1, max_steps + 1):
+                with self._active_lock:
+                    if run_id in self._cancel_flags:
+                        self._cancel_flags.discard(run_id)
+                        return
                 _push_step("agent_think", f"第 {step_idx}/{max_steps} 步：调用模型 {used_model} 分析代码并执行修改…")
                 resp = client.complete(messages, tools=SANDBOX_AGENT_TOOLS, temperature=0.15)
+                with self._active_lock:
+                    if run_id in self._cancel_flags:
+                        self._cancel_flags.discard(run_id)
+                        return
                 content = str(resp.get("content") or "").strip()
                 tcs = resp.get("tool_calls") or []
                 if content:
@@ -1681,6 +1764,7 @@ class EvoSandboxService:
         finally:
             with self._active_lock:
                 self._active_runs.discard(run_id)
+                self._cancel_flags.discard(run_id)
 
     def cleanup_sandbox_dir(self, run: dict[str, Any]) -> None:
         sdir = str(run.get("sandbox_dir") or "").strip()

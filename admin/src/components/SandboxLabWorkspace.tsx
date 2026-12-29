@@ -376,6 +376,18 @@ export const SandboxLabWorkspace: React.FC<{
     }
   };
 
+  const handleCancelRun = async () => {
+    if (!selectedRun?.id) return;
+    try {
+      const res = await adminApi.cancelEvoLabRun(selectedRun.id);
+      setSelectedRun(res.item);
+      onToast('已中止本轮执行，可直接重新发送');
+      await loadAll(true);
+    } catch (err: any) {
+      onToast(err?.message || '中止失败', false);
+    }
+  };
+
   const handleRollbackTurn = async () => {
     if (!selectedRun?.id || rollingBack) return;
     if (!window.confirm('确认撤回上一轮沙箱代码修改并自动刷新预览？')) return;
@@ -832,9 +844,21 @@ export const SandboxLabWorkspace: React.FC<{
                                   已撤回
                                 </span>
                               ) : isLatestTurn ? (
-                                <span className={`px-2 py-0.5 rounded-full font-medium ${(RUN_STATUS_META[selectedRun.status] || { cls: 'bg-panel text-muted' }).cls}`}>
-                                  {(RUN_STATUS_META[selectedRun.status] || { label: selectedRun.status }).label}
-                                </span>
+                                <>
+                                  <span className={`px-2 py-0.5 rounded-full font-medium ${(RUN_STATUS_META[selectedRun.status] || { cls: 'bg-panel text-muted' }).cls}`}>
+                                    {(RUN_STATUS_META[selectedRun.status] || { label: selectedRun.status }).label}
+                                  </span>
+                                  {tRunning && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCancelRun()}
+                                      className="px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-[10px] font-medium cursor-pointer"
+                                      title="手动中止当前执行并释放输入框"
+                                    >
+                                      中止
+                                    </button>
+                                  )}
+                                </>
                               ) : null}
                             </div>
                             <span className="text-muted font-mono text-[10px] truncate">{selectedRun.model_name || activeModelLabel}</span>
