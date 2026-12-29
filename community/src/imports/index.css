@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
+/* 移除外链 fonts.googleapis.com，避免国内无代理环境首屏阻塞 */
 @import "tailwindcss";
 
 @theme {

@@ -196,8 +196,11 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export async function checkBackendAuth(): Promise<AuthState> {
   const token = getAuthToken();
-  const headers: Record<string, string> = { "X-Argi-Lang": readUiLang() };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (!token) return EMPTY_AUTH;
+  const headers: Record<string, string> = {
+    "X-Argi-Lang": readUiLang(),
+    Authorization: `Bearer ${token}`,
+  };
   try {
     const resp = await fetch("/api/auth/me", { headers });
     if (!resp.ok) {

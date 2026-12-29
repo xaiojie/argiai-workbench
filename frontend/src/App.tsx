@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Menu } from 'lucide-react';
 import { api, setToken, setUnauthorizedHandler } from './lib/api';
 import type { HealthSummary, Session } from './types/api';
@@ -6,16 +6,68 @@ import { LoginView } from './components/LoginView';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { PackWorkspace } from './components/packs/PackWorkspace';
 import { WorkspaceChat } from './components/WorkspaceChat';
-import { ProjectsView } from './components/ProjectsView';
-import { ImWorkspaceView } from './components/ImWorkspaceView';
-import { TasksView } from './components/TasksView';
-import { BrainView } from './components/BrainView';
-import { EnterpriseAppsView } from './components/EnterpriseAppsView';
-import { SettingsView } from './components/SettingsView';
-import { ProfileView, type ProfileSubTab } from './components/ProfileView';
-import { RechargeModal } from './components/RechargeModal';
+import type { ProfileSubTab } from './components/ProfileView';
 import { BrandMark } from './components/BrandMark';
 import { I18nDomBridge } from './lib/i18n';
+
+// 非首屏重型视图全部按需懒加载，首屏仅加载侧栏 + 对话核心，大幅缩减初始 JS 体积
+const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })));
+const ImWorkspaceView = lazy(() => import('./components/ImWorkspaceView').then((m) => ({ default: m.ImWorkspaceView })));
+const TasksView = lazy(() => import('./components/TasksView').then((m) => ({ default: m.TasksView })));
+const BrainView = lazy(() => import('./components/BrainView').then((m) => ({ default: m.BrainView })));
+const EnterpriseAppsView = lazy(() => import('./components/EnterpriseAppsView').then((m) => ({ default: m.EnterpriseAppsView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const ProfileView = lazy(() => import('./components/ProfileView').then((m) => ({ default: m.ProfileView })));
+const RechargeModal = lazy(() => import('./components/RechargeModal').then((m) => ({ default: m.RechargeModal })));
+
+const ME_CACHE_KEY = 'argiai_me_cache_v1';
+
+function readStoredToken(): string {
+  try {
+    return (
+      localStorage.getItem('argiai_auth_token') ||
+      localStorage.getItem('argiai_token') ||
+      sessionStorage.getItem('argiai_auth_token') ||
+      ''
+    ).trim();
+  } catch {
+    return '';
+  }
+}
+
+function readCachedMe(): any | null {
+  try {
+    const tok = readStoredToken();
+    if (!tok) return null;
+    const raw = localStorage.getItem(ME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.tokTail === tok.slice(-16) && parsed.me?.authenticated && parsed.me?.subject) {
+      return parsed.me;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function writeCachedMe(me: any | null) {
+  try {
+    if (!me) {
+      localStorage.removeItem(ME_CACHE_KEY);
+      return;
+    }
+    const tok = readStoredToken();
+    if (!tok) return;
+    localStorage.setItem(ME_CACHE_KEY, JSON.stringify({ tokTail: tok.slice(-16), me }));
+  } catch {
+    // ignore
+  }
+}
+
+const TabLoadingFallback = (
+  <div className="flex-1 flex items-center justify-center text-xs text-muted">正在加载模块...</div>
+);
 
 const WORKBENCH_TITLES = {
   zh: 'ArgiAI · 智能工作台',
@@ -74,22 +126,31 @@ class ModuleErrorBoundary extends React.Component<
 }
 
 export const App: React.FC = () => {
-  const [authChecked, setAuthChecked] = useState(false);
-  const [subject, setSubject] = useState('');
-  const [packUser, setPackUser] = useState({ id: '', tenant: '' });
-  const [displayName, setDisplayName] = useState('');
-  const [avatarColor, setAvatarColor] = useState('#7C3AED');
-  const [avatarUrl, setAvatarUrl] = useState('');
-  const [roleTitle, setRoleTitle] = useState('ArgiAI 工作台成员');
-  const [canAutoApprove, setCanAutoApprove] = useState(false);
-  const [features, setFeatures] = useState<Record<string, boolean>>({});
-  const [permissions, setPermissions] = useState<string[]>([]);
+  // 零延迟首屏秒开：无 Token 直接跳过 /api/auth/me 401 探测；有匹配缓存则首帧即渲染工作台骨架，后台静默校验
+  const [initialCache] = useState<any | null>(() => readCachedMe());
+  const [authChecked, setAuthChecked] = useState<boolean>(() => Boolean(initialCache) || !readStoredToken());
+  const [subject, setSubject] = useState<string>(() => initialCache?.subject || '');
+  const [packUser, setPackUser] = useState(() => ({
+    id: initialCache?.user_id || initialCache?.subject || '',
+    tenant: initialCache?.tenant_id || '',
+  }));
+  const [displayName, setDisplayName] = useState<string>(() => initialCache?.display_name || initialCache?.subject || '');
+  const [avatarColor, setAvatarColor] = useState<string>(() => initialCache?.avatar_color || '#7C3AED');
+  const [avatarUrl, setAvatarUrl] = useState<string>(() => initialCache?.avatar_url || '');
+  const [roleTitle, setRoleTitle] = useState<string>(() => initialCache?.role_title || 'ArgiAI 工作台成员');
+  const [canAutoApprove, setCanAutoApprove] = useState<boolean>(() => Boolean(initialCache?.can_auto_approve));
+  const [features, setFeatures] = useState<Record<string, boolean>>(() => initialCache?.features || {});
+  const [permissions, setPermissions] = useState<string[]>(() => initialCache?.permissions || []);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>(readInitialTab);
   const [profileSubTab, setProfileSubTab] = useState<ProfileSubTab>(readInitialProfileSubTab);
-  const [creditsBalance, setCreditsBalance] = useState<number>(0);
-  const [billingEnabled, setBillingEnabled] = useState<boolean>(true);
-  const [creditsExempt, setCreditsExempt] = useState<boolean>(false);
+  const [creditsBalance, setCreditsBalance] = useState<number>(() =>
+    typeof initialCache?.credits_balance === 'number' ? initialCache.credits_balance : 0,
+  );
+  const [billingEnabled, setBillingEnabled] = useState<boolean>(() =>
+    typeof initialCache?.billing_enabled === 'boolean' ? initialCache.billing_enabled : true,
+  );
+  const [creditsExempt, setCreditsExempt] = useState<boolean>(() => Boolean(initialCache?.credits_exempt));
   const [rechargeOpen, setRechargeOpen] = useState<boolean>(() => new URLSearchParams(window.location.search).get('recharge') === '1');
   const [rechargeHint, setRechargeHint] = useState<string>('');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -123,6 +184,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      writeCachedMe(null);
       setSubject('');
       setPackUser({ id: '', tenant: '' });
       setSessions([]);
@@ -132,6 +194,7 @@ export const App: React.FC = () => {
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== 'argiai_auth_token' && ev.key !== 'argiai_token') return;
       if (!ev.newValue) {
+        writeCachedMe(null);
         setSubject('');
         setPackUser({ id: '', tenant: '' });
         setSessions([]);
@@ -148,22 +211,26 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  const applyMeProfile = (me: any) => {
+    if (!me?.authenticated) return;
+    writeCachedMe(me);
+    setPackUser({ id: me.user_id || me.subject, tenant: me.tenant_id || '' });
+    setDisplayName(me.display_name || me.subject);
+    setAvatarColor(me.avatar_color || '#7C3AED');
+    setAvatarUrl(me.avatar_url || '');
+    setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
+    setCanAutoApprove(Boolean(me.can_auto_approve));
+    setFeatures(me.features || {});
+    setPermissions(me.permissions || []);
+    if (typeof me.credits_balance === 'number') setCreditsBalance(me.credits_balance);
+    if (typeof me.billing_enabled === 'boolean') setBillingEnabled(me.billing_enabled);
+    if (typeof me.credits_exempt === 'boolean') setCreditsExempt(me.credits_exempt);
+  };
+
   const refreshProfileIdentity = async () => {
     try {
       const me = await api.me();
-      if (me.authenticated) {
-        setPackUser({ id: me.user_id || me.subject, tenant: me.tenant_id || '' });
-        setDisplayName(me.display_name || me.subject);
-        setAvatarColor(me.avatar_color || '#7C3AED');
-        setAvatarUrl(me.avatar_url || '');
-        setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
-        setCanAutoApprove(Boolean(me.can_auto_approve));
-        setFeatures(me.features || {});
-        setPermissions(me.permissions || []);
-        if (typeof me.credits_balance === 'number') setCreditsBalance(me.credits_balance);
-        if (typeof me.billing_enabled === 'boolean') setBillingEnabled(me.billing_enabled);
-        if (typeof me.credits_exempt === 'boolean') setCreditsExempt(me.credits_exempt);
-      }
+      applyMeProfile(me);
     } catch {
       // ignore
     }
@@ -235,7 +302,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const bootstrapAuthed = async (sub: string, fromFreshLogin = false) => {
+  const bootstrapAuthed = async (sub: string, fromFreshLogin = false, skipProfileFetch = false) => {
     const params = new URLSearchParams(window.location.search);
     const nextPath = params.get('next') || '';
     const requestedSession = params.get('session') || '';
@@ -261,13 +328,14 @@ export const App: React.FC = () => {
         // fallback to latest session
       }
     }
-    await Promise.all([
-      refreshProfileIdentity(),
-      refreshHealth(),
+    const jobs: Array<Promise<unknown>> = [
       refreshSessions(true, preferredSid, sub),
+      refreshHealth(),
       refreshApprovalsCount(),
       refreshUnreadNotifications(),
-    ]);
+    ];
+    if (!skipProfileFetch) jobs.unshift(refreshProfileIdentity());
+    await Promise.all(jobs);
     if (requestedSession || params.has('ask') || params.has('ref_route') || params.has('next') || params.has('tab') || params.has('channel')) {
       try {
         const retained = new URLSearchParams();
@@ -282,22 +350,22 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    const tok = readStoredToken();
+    if (!tok) {
+      setAuthChecked(true);
+      return;
+    }
+    // 若已有首帧缓存身份，立即并行拉取会话/健康/审批数据，同时静默校验最新 /api/auth/me（杜绝串行阻塞与重复请求）
+    if (initialCache?.subject) {
+      void bootstrapAuthed(initialCache.subject, false, false);
+      return;
+    }
     (async () => {
       try {
         const me = await api.me();
         if (me.authenticated) {
-          setPackUser({ id: me.user_id || me.subject, tenant: me.tenant_id || '' });
-          setDisplayName(me.display_name || me.subject);
-          setAvatarColor(me.avatar_color || '#7C3AED');
-          setAvatarUrl(me.avatar_url || '');
-          setRoleTitle(me.role_title || 'ArgiAI 工作台成员');
-          setCanAutoApprove(Boolean(me.can_auto_approve));
-          setFeatures(me.features || {});
-          setPermissions(me.permissions || []);
-          if (typeof me.credits_balance === 'number') setCreditsBalance(me.credits_balance);
-          if (typeof me.billing_enabled === 'boolean') setBillingEnabled(me.billing_enabled);
-          if (typeof me.credits_exempt === 'boolean') setCreditsExempt(me.credits_exempt);
-          await bootstrapAuthed(me.subject);
+          applyMeProfile(me);
+          await bootstrapAuthed(me.subject, false, true);
           return;
         }
       } catch {
@@ -368,6 +436,7 @@ export const App: React.FC = () => {
     } catch {
       // ignore
     }
+    writeCachedMe(null);
     setToken('');
     setPackUser({ id: '', tenant: '' });
     setSessionExpired(false);
@@ -518,6 +587,7 @@ export const App: React.FC = () => {
           )}
           {activeTab !== 'chat' && (
           <ModuleErrorBoundary resetKey={activeTab}>
+          <Suspense fallback={TabLoadingFallback}>
           {activeTab === 'projects' && isFeatOn('tasks') && (
             <ProjectsView
               initialProjectId={focusedProjectId}
@@ -586,22 +656,27 @@ export const App: React.FC = () => {
               </div>
             </div>
           )}
+          </Suspense>
           </ModuleErrorBoundary>
           )}
         </main>
       </PackWorkspace>
-      <RechargeModal
-        open={rechargeOpen}
-        hint={rechargeHint}
-        onClose={() => {
-          setRechargeOpen(false);
-          setRechargeHint('');
-        }}
-        onRecharged={(bal) => {
-          setCreditsBalance(bal);
-          refreshProfileIdentity();
-        }}
-      />
+      {rechargeOpen && (
+        <Suspense fallback={null}>
+          <RechargeModal
+            open={rechargeOpen}
+            hint={rechargeHint}
+            onClose={() => {
+              setRechargeOpen(false);
+              setRechargeHint('');
+            }}
+            onRecharged={(bal) => {
+              setCreditsBalance(bal);
+              refreshProfileIdentity();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

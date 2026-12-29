@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, FileCheck2 } from 'lucide-react';
 import { IndustryHeader, isSample } from './IndustryHeader';
 import { IndustryToolbar } from './IndustryLayout';
 import { packs, type Catalog, type Instance } from './api';
-import { PackWizard } from './PackWizard';
-import { PackBoard } from './PackBoard';
-import { PackDemoView } from './PackDemoView';
 import { Alert, access, errorMessage, secondary } from './ui';
+
+// 行业 ERP 工作区与向导仅在进入行业包时按需懒加载，不拖慢默认 AI 工作台首屏
+const PackWizard = lazy(() => import('./PackWizard').then((m) => ({ default: m.PackWizard })));
+const PackBoard = lazy(() => import('./PackBoard').then((m) => ({ default: m.PackBoard })));
+const PackDemoView = lazy(() => import('./PackDemoView').then((m) => ({ default: m.PackDemoView })));
 
 export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canRun, canApprove, sidebar, children }: {
   userId: string; tenantId: string; canRead: boolean; canUseKnowledge: boolean; canRun: boolean; canApprove: boolean;
@@ -187,9 +189,11 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
         </div>
       )}
       {!scoped ? children : demoSlug ? (
-        <PackDemoView key={JSON.stringify([demoSlug, visit])} slug={demoSlug} onOpenFormalSetup={settings}
-          history={demoHistory.current.get(historyKey)} remember={state => demoHistory.current.set(historyKey, state)}
-          guard={guard} refresh={refresh}/>
+        <Suspense fallback={<div className="p-6 text-sm text-muted">正在加载行业体验样例…</div>}>
+          <PackDemoView key={JSON.stringify([demoSlug, visit])} slug={demoSlug} onOpenFormalSetup={settings}
+            history={demoHistory.current.get(historyKey)} remember={state => demoHistory.current.set(historyKey, state)}
+            guard={guard} refresh={refresh}/>
+        </Suspense>
       ) : catalogOpen && catalog ? (
         <main className="overflow-y-auto flex-1 p-5 sm:p-8 bg-panel">
           <div className="mx-auto max-w-5xl space-y-6">
@@ -306,15 +310,21 @@ export function PackWorkspace({ userId, tenantId, canRead, canUseKnowledge, canR
           </div>
         </main>
       ) : instance && catalog ? (
-        <PackBoard history={boardHistory.current} key={JSON.stringify([instance.id, instance.version, instance.status, grant?.grant_id])}
-          instance={instance} catalog={catalog} canRun={canRun} canApprove={canApprove} canUseKnowledge={canUseKnowledge} initialTask={taskId} refresh={refresh} onSettings={settings} />
+        <Suspense fallback={<div className="p-6 text-sm text-muted">正在加载行业工作区…</div>}>
+          <PackBoard history={boardHistory.current} key={JSON.stringify([instance.id, instance.version, instance.status, grant?.grant_id])}
+            instance={instance} catalog={catalog} canRun={canRun} canApprove={canApprove} canUseKnowledge={canUseKnowledge} initialTask={taskId} refresh={refresh} onSettings={settings} />
+        </Suspense>
       ) : (
         loading && <div className="p-6 text-sm text-muted">正在加载行业包…</div>
       )}
       </IndustryToolbar.Provider>
     </div>
-    {wizard && catalog && canInstall && <PackWizard key={JSON.stringify([wizard.slug, catalog.entitlements.map(g => g.grant_id)])} catalog={catalog} userId={userId}
-      workspace={currentSpace} slug={wizard.slug} open={wizard.open}
-      onClose={() => setWizard({ ...wizard, open: false })} onFinish={(id, task) => change(id, '', false, task)}/>}
+    {wizard && catalog && canInstall && (
+      <Suspense fallback={null}>
+        <PackWizard key={JSON.stringify([wizard.slug, catalog.entitlements.map(g => g.grant_id)])} catalog={catalog} userId={userId}
+          workspace={currentSpace} slug={wizard.slug} open={wizard.open}
+          onClose={() => setWizard({ ...wizard, open: false })} onFinish={(id, task) => change(id, '', false, task)}/>
+      </Suspense>
+    )}
   </>;
 }

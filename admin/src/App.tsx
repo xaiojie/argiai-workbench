@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Briefcase,
@@ -35,26 +35,67 @@ import {
   type AuthMe,
   type TenantItem,
 } from './lib/adminApi';
-import { SolutionRequestsSection } from './components/SolutionRequestsSection';
-import { CommunityOpsSection } from './components/CommunityOpsSection';
 import { AdminLogin } from './components/AdminLogin';
 import { BrandMark } from './components/BrandMark';
 import { InfraIcon } from './components/EcosystemIcons';
-import { OverviewSection } from './components/OverviewSection';
-import { TenantsSection } from './components/TenantsSection';
-import { RolesSection, UsersSection } from './components/UsersRolesSection';
-import { FeaturesPolicySection } from './components/FeaturesPolicySection';
-import { CapabilitiesSection } from './components/CapabilitiesSection';
-import { ApprovalsSection, RecordsSection } from './components/RecordsApprovalsSection';
-import { AuditLogsSection, DataAssetsSection, SystemSection } from './components/DataSystemAuditSection';
-import { CmsSection } from './components/CmsSection';
-import { PlatformSwitchesSection } from './components/PlatformSwitchesSection';
-import { ImOpsSection } from './components/ImOpsSection';
-import { IndustryToolsSection } from './components/IndustryToolsSection';
-import { PacksSection } from './components/PacksSection';
-import { EvolutionLabSection } from './components/EvolutionLabSection';
-import { BillingSection } from './components/BillingSection';
 import { I18nDomBridge, LangSwitcher } from './lib/i18n';
+
+// 所有后台重型业务模块按需懒加载（TipTap 富文本、进化实验室、计费、IM 等均从首屏剥离）
+const OverviewSection = lazy(() => import('./components/OverviewSection').then((m) => ({ default: m.OverviewSection })));
+const TenantsSection = lazy(() => import('./components/TenantsSection').then((m) => ({ default: m.TenantsSection })));
+const UsersSection = lazy(() => import('./components/UsersRolesSection').then((m) => ({ default: m.UsersSection })));
+const RolesSection = lazy(() => import('./components/UsersRolesSection').then((m) => ({ default: m.RolesSection })));
+const FeaturesPolicySection = lazy(() => import('./components/FeaturesPolicySection').then((m) => ({ default: m.FeaturesPolicySection })));
+const CapabilitiesSection = lazy(() => import('./components/CapabilitiesSection').then((m) => ({ default: m.CapabilitiesSection })));
+const ApprovalsSection = lazy(() => import('./components/RecordsApprovalsSection').then((m) => ({ default: m.ApprovalsSection })));
+const RecordsSection = lazy(() => import('./components/RecordsApprovalsSection').then((m) => ({ default: m.RecordsSection })));
+const AuditLogsSection = lazy(() => import('./components/DataSystemAuditSection').then((m) => ({ default: m.AuditLogsSection })));
+const DataAssetsSection = lazy(() => import('./components/DataSystemAuditSection').then((m) => ({ default: m.DataAssetsSection })));
+const SystemSection = lazy(() => import('./components/DataSystemAuditSection').then((m) => ({ default: m.SystemSection })));
+const CmsSection = lazy(() => import('./components/CmsSection').then((m) => ({ default: m.CmsSection })));
+const PlatformSwitchesSection = lazy(() => import('./components/PlatformSwitchesSection').then((m) => ({ default: m.PlatformSwitchesSection })));
+const ImOpsSection = lazy(() => import('./components/ImOpsSection').then((m) => ({ default: m.ImOpsSection })));
+const CommunityOpsSection = lazy(() => import('./components/CommunityOpsSection').then((m) => ({ default: m.CommunityOpsSection })));
+const SolutionRequestsSection = lazy(() => import('./components/SolutionRequestsSection').then((m) => ({ default: m.SolutionRequestsSection })));
+const IndustryToolsSection = lazy(() => import('./components/IndustryToolsSection').then((m) => ({ default: m.IndustryToolsSection })));
+const PacksSection = lazy(() => import('./components/PacksSection').then((m) => ({ default: m.PacksSection })));
+const EvolutionLabSection = lazy(() => import('./components/EvolutionLabSection').then((m) => ({ default: m.EvolutionLabSection })));
+const BillingSection = lazy(() => import('./components/BillingSection').then((m) => ({ default: m.BillingSection })));
+
+const ADMIN_ME_CACHE_KEY = 'argiai_me_cache_v1';
+function readAdminToken(): string {
+  try {
+    return (
+      localStorage.getItem('argiai_auth_token') ||
+      localStorage.getItem('argiai_token') ||
+      sessionStorage.getItem('argiai_auth_token') ||
+      ''
+    ).trim();
+  } catch {
+    return '';
+  }
+}
+function readAdminCachedMe(): AuthMe | null {
+  try {
+    const tok = readAdminToken();
+    if (!tok) return null;
+    const raw = localStorage.getItem(ADMIN_ME_CACHE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (p && p.tokTail === tok.slice(-16) && p.me?.authenticated) return p.me as AuthMe;
+  } catch {}
+  return null;
+}
+function writeAdminCachedMe(me: AuthMe | null) {
+  try {
+    if (!me) {
+      localStorage.removeItem(ADMIN_ME_CACHE_KEY);
+      return;
+    }
+    const tok = readAdminToken();
+    if (tok) localStorage.setItem(ADMIN_ME_CACHE_KEY, JSON.stringify({ tokTail: tok.slice(-16), me }));
+  } catch {}
+}
 
 const ADMIN_TITLES = {
   zh: 'ArgiAI · 企业级管理后台',
@@ -136,8 +177,9 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 export const App: React.FC = () => {
-  const [authChecked, setAuthChecked] = useState(false);
-  const [me, setMe] = useState<AuthMe | null>(null);
+  const [initialAdminMe] = useState<AuthMe | null>(() => readAdminCachedMe());
+  const [authChecked, setAuthChecked] = useState<boolean>(() => Boolean(initialAdminMe) || !readAdminToken());
+  const [me, setMe] = useState<AuthMe | null>(() => initialAdminMe);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [activeNav, setActiveNav] = useState<NavKey>(() => {
     const h = window.location.hash.replace(/^#/, '');
@@ -151,7 +193,12 @@ export const App: React.FC = () => {
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const [tenants, setTenants] = useState<TenantItem[]>([]);
-  const [scopeTenant, setScopeTenant] = useState<string>('*');
+  const [scopeTenant, setScopeTenant] = useState<string>(() => {
+    if (!initialAdminMe) return '*';
+    const initScope = initialAdminMe.is_super_admin ? '*' : initialAdminMe.tenant_id;
+    setAdminScopeTenant(initScope);
+    return initScope;
+  });
   const [dbBadge, setDbBadge] = useState<string>('MySQL');
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
@@ -169,6 +216,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      writeAdminCachedMe(null);
       setMe(null);
       setSessionExpired(true);
     });
@@ -176,6 +224,7 @@ export const App: React.FC = () => {
       if (e.key === 'argiai_auth_token' || e.key === 'argiai_token' || e.key === null) {
         const hasTok = Boolean(localStorage.getItem('argiai_auth_token') || sessionStorage.getItem('argiai_auth_token'));
         if (!hasTok) {
+          writeAdminCachedMe(null);
           setMe(null);
           setSessionExpired(false);
         } else {
@@ -214,6 +263,7 @@ export const App: React.FC = () => {
   };
 
   const initSession = async (user: AuthMe) => {
+    writeAdminCachedMe(user);
     setMe(user);
     if (!user.is_super_admin) setActiveNav((current) => ['packs', 'solutions'].includes(current) ? 'dashboard' : current);
     setSessionExpired(false);
@@ -227,6 +277,19 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    const tok = readAdminToken();
+    if (!tok) {
+      setAuthChecked(true);
+      return;
+    }
+    const cached = readAdminCachedMe();
+    if (cached) {
+      setMe(cached);
+      const initScope = cached.is_super_admin ? '*' : cached.tenant_id;
+      setScopeTenant(initScope);
+      setAdminScopeTenant(initScope);
+      setAuthChecked(true);
+    }
     (async () => {
       try {
         const cur = await adminApi.me();
@@ -237,6 +300,8 @@ export const App: React.FC = () => {
       } catch {
         // not logged in
       }
+      writeAdminCachedMe(null);
+      setMe(null);
       setAuthChecked(true);
     })();
   }, []);
@@ -252,6 +317,7 @@ export const App: React.FC = () => {
     } catch {
       // ignore
     }
+    writeAdminCachedMe(null);
     setToken('');
     setMe(null);
     setSessionExpired(false);
@@ -484,6 +550,7 @@ export const App: React.FC = () => {
         {/* Scrollable Content */}
         <main className={`flex-1 ${immersiveLab ? 'overflow-hidden p-2 lg:p-3' : 'overflow-y-auto p-4 lg:p-6'}`}>
           <div className={immersiveLab ? 'w-full h-full' : 'max-w-7xl mx-auto'}>
+            <Suspense fallback={<div className="py-16 text-center text-xs text-muted">正在加载管理模块...</div>}>
             {activeNav === 'dashboard' && (
               <OverviewSection
                 me={me}
@@ -565,6 +632,7 @@ export const App: React.FC = () => {
             {activeNav === 'audit' && (
               <AuditLogsSection scopeTenant={scopeTenant} onToast={showToast} />
             )}
+            </Suspense>
           </div>
         </main>
       </div>

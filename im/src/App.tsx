@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   BellOff,
@@ -25,11 +25,60 @@ import { UserAvatar } from './components/UserAvatar';
 import { BotRoleAvatar } from './components/BotRoleAvatar';
 import { ImLoginView } from './components/ImLoginView';
 import { ChatPane } from './components/ChatPane';
-import { ContactsPane } from './components/ContactsPane';
-import { DigitalEmployeesPane } from './components/DigitalEmployeesPane';
 import { RightDrawer } from './components/RightDrawer';
-import { ImRechargeModal } from './components/ImRechargeModal';
 import { I18nDomBridge, LangSwitcher } from './lib/i18n';
+
+const ContactsPane = lazy(() => import('./components/ContactsPane').then((m) => ({ default: m.ContactsPane })));
+const DigitalEmployeesPane = lazy(() =>
+  import('./components/DigitalEmployeesPane').then((m) => ({ default: m.DigitalEmployeesPane })),
+);
+const ImRechargeModal = lazy(() =>
+  import('./components/ImRechargeModal').then((m) => ({ default: m.ImRechargeModal })),
+);
+
+const IM_ME_CACHE_KEY = 'argiai_me_cache_v1';
+
+function readImToken(): string {
+  try {
+    return (
+      localStorage.getItem('argiai_auth_token') ||
+      localStorage.getItem('argiai_token') ||
+      sessionStorage.getItem('argiai_auth_token') ||
+      ''
+    ).trim();
+  } catch {
+    return '';
+  }
+}
+
+function readImCachedMe(): AuthMe | null {
+  try {
+    const tok = readImToken();
+    if (!tok) return null;
+    const raw = localStorage.getItem(IM_ME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.tokTail === tok.slice(-16) && parsed.me?.authenticated && parsed.me?.subject) {
+      return parsed.me as AuthMe;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function writeImCachedMe(me: AuthMe | null) {
+  try {
+    if (!me) {
+      localStorage.removeItem(IM_ME_CACHE_KEY);
+      return;
+    }
+    const tok = readImToken();
+    if (tok) localStorage.setItem(IM_ME_CACHE_KEY, JSON.stringify({ tokTail: tok.slice(-16), me }));
+  } catch {
+    // ignore
+  }
+}
 
 const IM_TITLES = {
   zh: 'Argi IM · 人机协作沟通主阵地',
@@ -41,8 +90,9 @@ type RailTab = 'messages' | 'contacts' | 'employees' | 'tasks';
 type FilterKind = 'all' | 'group' | 'dm' | 'bot_dm';
 
 export const App: React.FC = () => {
-  const [authChecked, setAuthChecked] = useState(false);
-  const [me, setMe] = useState<AuthMe | null>(null);
+  const [initialImMe] = useState<AuthMe | null>(() => readImCachedMe());
+  const [authChecked, setAuthChecked] = useState<boolean>(() => Boolean(initialImMe) || !readImToken());
+  const [me, setMe] = useState<AuthMe | null>(() => initialImMe);
   const [tenantPolicy, setTenantPolicy] = useState<any>(null);
   const [rail, setRail] = useState<RailTab>(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
@@ -67,8 +117,12 @@ export const App: React.FC = () => {
   const [drawerTick, setDrawerTick] = useState(0);
   const [highlightMid, setHighlightMid] = useState('');
   const [copiedId, setCopiedId] = useState(false);
-  const [creditsBalance, setCreditsBalance] = useState<number>(0);
-  const [billingEnabled, setBillingEnabled] = useState<boolean>(true);
+  const [creditsBalance, setCreditsBalance] = useState<number>(() =>
+    typeof initialImMe?.credits_balance === 'number' ? initialImMe.credits_balance : 0,
+  );
+  const [billingEnabled, setBillingEnabled] = useState<boolean>(() =>
+    typeof initialImMe?.billing_enabled === 'boolean' ? initialImMe.billing_enabled : true,
+  );
   const [rechargeOpen, setRechargeOpen] = useState(false);
   const [rechargeHint, setRechargeHint] = useState('');
   const [demoModalOpen, setDemoModalOpen] = useState(false);
@@ -130,6 +184,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      writeImCachedMe(null);
       setMe(null);
       setChannels([]);
       setActiveChannelId('');
@@ -137,6 +192,7 @@ export const App: React.FC = () => {
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== 'argiai_auth_token' && ev.key !== 'argiai_token') return;
       if (!ev.newValue) {
+        writeImCachedMe(null);
         setMe(null);
         setChannels([]);
         setActiveChannelId('');
@@ -169,13 +225,21 @@ export const App: React.FC = () => {
   };
 
   const bootstrap = async () => {
+    const tok = readImToken();
+    if (!tok) {
+      setMe(null);
+      setAuthChecked(true);
+      return;
+    }
     try {
       const user = await imApi.me();
       if (!user?.authenticated) {
+        writeImCachedMe(null);
         setMe(null);
         setAuthChecked(true);
         return;
       }
+      writeImCachedMe(user);
       setMe(user);
       if (typeof user.credits_balance === 'number') setCreditsBalance(user.credits_balance);
       if (typeof user.billing_enabled === 'boolean') setBillingEnabled(user.billing_enabled);
@@ -393,6 +457,7 @@ export const App: React.FC = () => {
             type="button"
             onClick={async () => {
               await imApi.logout().catch(() => {});
+              writeImCachedMe(null);
               setToken('');
               setMe(null);
             }}
@@ -572,16 +637,20 @@ export const App: React.FC = () => {
       )}
 
       {rail === 'contacts' && (
-        <ContactsPane me={me} onOpenChannel={openAndSelectChannel} onToast={showToast} />
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-muted">正在加载通讯录...</div>}>
+          <ContactsPane me={me} onOpenChannel={openAndSelectChannel} onToast={showToast} />
+        </Suspense>
       )}
 
       {rail === 'employees' && (
-        <DigitalEmployeesPane
-          me={me}
-          onOpenChannel={openAndSelectChannel}
-          onBotsChanged={() => refreshData(activeChannelId)}
-          onToast={showToast}
-        />
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-muted">正在加载数字员工...</div>}>
+          <DigitalEmployeesPane
+            me={me}
+            onOpenChannel={openAndSelectChannel}
+            onBotsChanged={() => refreshData(activeChannelId)}
+            onToast={showToast}
+          />
+        </Suspense>
       )}
 
       {rail === 'tasks' && (
@@ -684,18 +753,22 @@ export const App: React.FC = () => {
           </a>
         </nav>
       )}
-      <ImRechargeModal
-        open={rechargeOpen}
-        hint={rechargeHint}
-        onClose={() => {
-          setRechargeOpen(false);
-          setRechargeHint('');
-        }}
-        onRecharged={(bal) => {
-          setCreditsBalance(bal);
-          showToast(`积分充值成功，当前余额 ${bal} 积分`);
-        }}
-      />
+      {rechargeOpen && (
+        <Suspense fallback={null}>
+          <ImRechargeModal
+            open={rechargeOpen}
+            hint={rechargeHint}
+            onClose={() => {
+              setRechargeOpen(false);
+              setRechargeHint('');
+            }}
+            onRecharged={(bal) => {
+              setCreditsBalance(bal);
+              showToast(`积分充值成功，当前余额 ${bal} 积分`);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Batch 1 · Argi IM 演示组织与测试账号面板 */}
       {demoModalOpen && (

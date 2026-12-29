@@ -1,4 +1,4 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import {
   V2_PAGE_CONFIGS,
   resolveV2Page,
@@ -11,29 +11,34 @@ import { moduleOf, WayShell } from "./WayShell";
 import { WayHome } from "./WayHome";
 import { WayLanding } from "./WayLanding";
 import { WayList } from "./WayList";
-import { WayDetail } from "./WayDetail";
-import { WayForm } from "./WayForm";
-import { WayProfile } from "./WayProfile";
-import { OpsBoard, OpsGate } from "./Ops";
-import { CircleJoinPage } from "./CircleJoin";
-import { CircleDetail } from "./CircleDetail";
-import { CoCreationDetail } from "./CoCreationDetail";
-import { ContestDetail } from "./ContestDetail";
-import { CircleGuide } from "./CircleGuide";
-import { MessagesPage } from "./Messages";
-import { GuideStudio } from "./GuideStudio";
-import { EventStudio } from "./EventStudio";
-import { KnowledgeStudio } from "./KnowledgeStudio";
-import { WaySearchPage } from "./WaySearch";
-import { DailyEntryPage, DailyPastIssuePage, DailyPastPage } from "./Daily";
 import { normalize } from "./wayLang";
 import { consumeOpsUnlockFromUrl, isOpsUnlocked } from "./wayOpsGate";
 import { installConsoleApi, trackPage } from "./wayAnalytics";
 import { recordVisit } from "../data/navTrail";
 import { AuthModal } from "./AuthModal";
-import { AssistantDrawer } from "./AssistantDrawer";
-import { WayCmsArticle } from "./WayCmsArticle";
 import { CommunityI18nBridge } from "./LangSwitcher";
+
+// 非首页的二级/工具/后台页面按需懒加载，大幅缩减阿吉社区首屏 JS 体积
+const WayDetail = lazy(() => import("./WayDetail").then((m) => ({ default: m.WayDetail })));
+const WayForm = lazy(() => import("./WayForm").then((m) => ({ default: m.WayForm })));
+const WayProfile = lazy(() => import("./WayProfile").then((m) => ({ default: m.WayProfile })));
+const OpsBoard = lazy(() => import("./Ops").then((m) => ({ default: m.OpsBoard })));
+const OpsGate = lazy(() => import("./Ops").then((m) => ({ default: m.OpsGate })));
+const CircleJoinPage = lazy(() => import("./CircleJoin").then((m) => ({ default: m.CircleJoinPage })));
+const CircleDetail = lazy(() => import("./CircleDetail").then((m) => ({ default: m.CircleDetail })));
+const CoCreationDetail = lazy(() => import("./CoCreationDetail").then((m) => ({ default: m.CoCreationDetail })));
+const ContestDetail = lazy(() => import("./ContestDetail").then((m) => ({ default: m.ContestDetail })));
+const CircleGuide = lazy(() => import("./CircleGuide").then((m) => ({ default: m.CircleGuide })));
+const MessagesPage = lazy(() => import("./Messages").then((m) => ({ default: m.MessagesPage })));
+const GuideStudio = lazy(() => import("./GuideStudio").then((m) => ({ default: m.GuideStudio })));
+const EventStudio = lazy(() => import("./EventStudio").then((m) => ({ default: m.EventStudio })));
+const KnowledgeStudio = lazy(() => import("./KnowledgeStudio").then((m) => ({ default: m.KnowledgeStudio })));
+const WaySearchPage = lazy(() => import("./WaySearch").then((m) => ({ default: m.WaySearchPage })));
+const DailyEntryPage = lazy(() => import("./Daily").then((m) => ({ default: m.DailyEntryPage })));
+const DailyPastIssuePage = lazy(() => import("./Daily").then((m) => ({ default: m.DailyPastIssuePage })));
+const DailyPastPage = lazy(() => import("./Daily").then((m) => ({ default: m.DailyPastPage })));
+const AssistantDrawer = lazy(() => import("./AssistantDrawer").then((m) => ({ default: m.AssistantDrawer })));
+const WayCmsArticle = lazy(() => import("./WayCmsArticle").then((m) => ({ default: m.WayCmsArticle })));
 import {
   buildCmsSnapshot,
   EMPTY_CMS_SNAPSHOT,
@@ -291,20 +296,30 @@ export default function WayApp() {
   }, [path, config, cms]);
 
   const shell = (children: React.ReactNode, m?: V2Module) => {
-    const content = <div key={path} className="way-page-in">{children}</div>;
+    const content = (
+      <div key={path} className="way-page-in">
+        <Suspense fallback={<div style={{ padding: "80px 0", textAlign: "center", fontSize: 13, color: "var(--w-txt-2)" }}>正在加载页面...</div>}>
+          {children}
+        </Suspense>
+      </div>
+    );
     const overlays = (
       <>
         <CommunityI18nBridge />
-        <AssistantDrawer
-          open={assistantOpen}
-          onClose={() => setAssistantOpen(false)}
-          currentPath={path}
-          module={m}
-          onNavigate={navigate}
-          auth={auth}
-          onOpenLogin={openLogin}
-          onAuthExpired={() => setAuth(EMPTY_AUTH)}
-        />
+        {assistantOpen && (
+          <Suspense fallback={null}>
+            <AssistantDrawer
+              open={assistantOpen}
+              onClose={() => setAssistantOpen(false)}
+              currentPath={path}
+              module={m}
+              onNavigate={navigate}
+              auth={auth}
+              onOpenLogin={openLogin}
+              onAuthExpired={() => setAuth(EMPTY_AUTH)}
+            />
+          </Suspense>
+        )}
         <AuthModal
           open={authModalOpen}
           hint={authModalHint}
