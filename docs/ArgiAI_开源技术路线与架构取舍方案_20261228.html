@@ -1,0 +1,2113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ArgiAI 开源技术路线与架构取舍方案 · 2026-12-28</title>
+<style>
+  :root {
+    --bg-page: #f7f8fa;
+    --bg-surface: #ffffff;
+    --bg-panel: #f7f8fa;
+    --bg-subtle: #eef0f4;
+    --text-ink: #111318;
+    --text-secondary: #374151;
+    --text-muted: #646b7a;
+    --border-line: #e4e6ec;
+    --border-strong: #cfd4df;
+    --cta-solid: #111318;
+    --cta-text: #ffffff;
+    --brand-primary: #1d4ed8;
+    --brand-soft: rgba(29, 78, 216, 0.08);
+    --brand-border: rgba(29, 78, 216, 0.24);
+    --ok-dot: #15803d;
+    --ok-bg: rgba(21, 128, 61, 0.08);
+    --ok-text: #166534;
+    --next-dot: #1d4ed8;
+    --next-bg: rgba(29, 78, 216, 0.08);
+    --next-text: #1e40af;
+    --warn-dot: #b45309;
+    --warn-bg: rgba(180, 83, 9, 0.09);
+    --warn-text: #92400e;
+    --hold-dot: #646b7a;
+    --hold-bg: #eef0f4;
+    --hold-text: #475569;
+    --danger-dot: #be123c;
+    --danger-bg: rgba(190, 18, 60, 0.08);
+    --danger-text: #9f1239;
+    --shadow-xs: 0 1px 2px rgba(17, 19, 24, 0.04);
+    --shadow-sm: 0 2px 8px rgba(17, 19, 24, 0.05);
+  }
+
+  [data-theme="dark"] {
+    --bg-page: #0f1115;
+    --bg-surface: #15181f;
+    --bg-panel: #181c25;
+    --bg-subtle: #1e222c;
+    --text-ink: #eef0f4;
+    --text-secondary: #cbd2de;
+    --text-muted: #8b93a5;
+    --border-line: #262b36;
+    --border-strong: #373f50;
+    --cta-solid: #f1f3f7;
+    --cta-text: #111318;
+    --brand-primary: #60a5fa;
+    --brand-soft: rgba(96, 165, 250, 0.12);
+    --brand-border: rgba(96, 165, 250, 0.30);
+    --ok-dot: #4ade80;
+    --ok-bg: rgba(74, 222, 128, 0.12);
+    --ok-text: #86efac;
+    --next-dot: #60a5fa;
+    --next-bg: rgba(96, 165, 250, 0.13);
+    --next-text: #93c5fd;
+    --warn-dot: #fbbf24;
+    --warn-bg: rgba(251, 191, 36, 0.12);
+    --warn-text: #fcd34d;
+    --hold-dot: #8b93a5;
+    --hold-bg: #1e222c;
+    --hold-text: #aeb6c7;
+    --danger-dot: #fb7185;
+    --danger-bg: rgba(251, 113, 133, 0.13);
+    --danger-text: #fda4af;
+    --shadow-xs: none;
+    --shadow-sm: none;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-size: 15px;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    background: var(--bg-page);
+    color: var(--text-ink);
+    line-height: 1.65;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, .mono {
+    font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    font-size: 0.86em;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+
+  a {
+    color: var(--brand-primary);
+    text-decoration: none;
+  }
+
+  /* ---------- Sticky Top Navigation ---------- */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-line);
+  }
+
+  .topbar-inner {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 24px;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 14px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: var(--cta-solid);
+    color: var(--cta-text);
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .brand-sub {
+    color: var(--text-muted);
+    font-weight: 400;
+    font-size: 12.5px;
+    padding-left: 10px;
+    border-left: 1px solid var(--border-line);
+  }
+
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nav-links::-webkit-scrollbar { display: none; }
+
+  .nav-links a {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    padding: 5px 10px;
+    border-radius: 6px;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+  }
+
+  .nav-links a:hover,
+  .nav-links a.active {
+    background: var(--bg-subtle);
+    color: var(--text-ink);
+  }
+  .nav-links a.active {
+    color: var(--brand-primary);
+    background: var(--brand-soft);
+    font-weight: 500;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: opacity 0.15s, background 0.15s, border-color 0.15s;
+  }
+
+  .btn-ghost {
+    border: 1px solid var(--border-line);
+    background: var(--bg-surface);
+    color: var(--text-ink);
+  }
+  .btn-ghost:hover {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+  }
+
+  .btn-solid {
+    background: var(--cta-solid);
+    color: var(--cta-text);
+    border: 1px solid var(--cta-solid);
+  }
+  .btn-solid:hover {
+    opacity: 0.88;
+  }
+
+  .btn-brand {
+    background: var(--brand-primary);
+    color: #ffffff;
+    border: 1px solid var(--brand-primary);
+  }
+  .btn-brand:hover {
+    opacity: 0.92;
+  }
+
+  /* ---------- Main Container ---------- */
+  .page {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 28px 24px 72px;
+  }
+
+  /* ---------- Document Header & KPI Strip ---------- */
+  .doc-hero {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 12px;
+    padding: 28px 30px 24px;
+    box-shadow: var(--shadow-xs);
+  }
+
+  .doc-meta-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 5px;
+    border: 1px solid var(--border-line);
+    background: var(--bg-panel);
+    color: var(--text-muted);
+  }
+
+  .tag-brand {
+    border-color: var(--brand-border);
+    background: var(--brand-soft);
+    color: var(--brand-primary);
+  }
+
+  .doc-hero h1 {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.28;
+    color: var(--text-ink);
+  }
+
+  .doc-lead {
+    margin-top: 10px;
+    font-size: 14px;
+    color: var(--text-secondary);
+    max-width: 880px;
+  }
+  .doc-lead strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .kpi-strip {
+    margin-top: 20px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border-line);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .kpi-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding-right: 12px;
+    border-right: 1px solid var(--border-line);
+  }
+  .kpi-item:last-child {
+    border-right: 0;
+    padding-right: 0;
+  }
+
+  .kpi-label {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .kpi-value {
+    font-size: 17px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    color: var(--text-ink);
+  }
+
+  .kpi-desc {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  /* ---------- Section Headings ---------- */
+  section {
+    margin-top: 32px;
+    scroll-margin-top: 72px;
+  }
+
+  .sec-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+
+  .sec-kicker {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--brand-primary);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+  }
+
+  .sec-head h2 {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--text-ink);
+  }
+
+  .sec-sub {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-top: 3px;
+  }
+
+  /* ---------- Section 1: 3 Principles ---------- */
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 10px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow-xs);
+  }
+
+  .principle-num {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--brand-primary);
+    margin-bottom: 8px;
+  }
+
+  .principle-card h3 {
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    margin-bottom: 10px;
+    color: var(--text-ink);
+  }
+
+  .principle-card p,
+  .principle-card li {
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.65;
+  }
+
+  .principle-card ul {
+    padding-left: 16px;
+    display: grid;
+    gap: 6px;
+  }
+
+  .principle-card strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .principle-foot {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--border-line);
+    font-size: 12px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* ---------- Section 2: Interactive Layered Architecture ---------- */
+  .arch-wrap {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 12px;
+    padding: 20px 22px;
+    box-shadow: var(--shadow-xs);
+  }
+
+  .arch-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+
+  .arch-hint {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .arch-legend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .legend-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    border: 1px solid var(--border-strong);
+  }
+
+  .arch-tier {
+    border: 1px solid var(--border-line);
+    border-radius: 10px;
+    padding: 14px 16px 16px;
+    background: var(--bg-panel);
+  }
+
+  .arch-tier.tier-core {
+    border-color: var(--brand-border);
+    background: color-mix(in srgb, var(--brand-soft) 45%, var(--bg-surface));
+  }
+
+  .tier-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 11px;
+    flex-wrap: wrap;
+  }
+
+  .tier-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-ink);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tier-badge {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 5px;
+    padding: 1px 7px;
+  }
+
+  .tier-core .tier-badge {
+    border-color: var(--brand-border);
+    color: var(--brand-primary);
+  }
+
+  .arch-nodes {
+    display: grid;
+    gap: 10px;
+  }
+  .arch-nodes.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .arch-nodes.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+  .arch-node {
+    text-align: left;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 8px;
+    padding: 11px 12px;
+    transition: border-color 0.16s, transform 0.16s, opacity 0.16s, background 0.16s;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .arch-node:hover {
+    border-color: var(--brand-primary);
+    transform: translateY(-1px);
+  }
+
+  .arch-node.is-selected {
+    border-color: var(--brand-primary);
+    background: var(--brand-soft);
+    box-shadow: 0 0 0 1px var(--brand-primary);
+  }
+
+  .arch-node.is-related {
+    border-color: var(--brand-border);
+    background: color-mix(in srgb, var(--brand-soft) 50%, var(--bg-surface));
+  }
+
+  .arch-node.is-dim {
+    opacity: 0.42;
+  }
+
+  .node-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .node-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-ink);
+    line-height: 1.3;
+  }
+
+  .node-path {
+    font-size: 11px;
+    color: var(--brand-primary);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  .node-desc {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+
+  .arch-connector {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    gap: 8px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
+  }
+
+  .flow-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    background: var(--bg-surface);
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    padding: 3px 9px;
+  }
+  .flow-chip.is-active {
+    border-style: solid;
+    border-color: var(--brand-primary);
+    color: var(--brand-primary);
+    background: var(--brand-soft);
+    font-weight: 500;
+  }
+
+  .arch-detail-bar {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border-line);
+    background: var(--bg-panel);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+  }
+
+  .arch-detail-bar strong {
+    color: var(--text-ink);
+  }
+
+  .arch-detail-meta {
+    color: var(--text-secondary);
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* ---------- Section 3: Tech Matrix & Filters ---------- */
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg-subtle);
+    padding: 3px;
+    border-radius: 8px;
+    flex-wrap: wrap;
+  }
+
+  .seg-btn {
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .seg-btn:hover {
+    color: var(--text-ink);
+  }
+  .seg-btn.active {
+    background: var(--bg-surface);
+    color: var(--text-ink);
+    box-shadow: var(--shadow-xs);
+  }
+
+  .seg-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .group-block {
+    margin-bottom: 18px;
+  }
+
+  .group-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-ink);
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .group-title .group-num {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--brand-primary);
+    background: var(--brand-soft);
+    border-radius: 5px;
+    padding: 1px 7px;
+  }
+
+  .table-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--shadow-xs);
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    min-width: 720px;
+  }
+
+  thead th {
+    text-align: left;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--bg-panel);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-line);
+    white-space: nowrap;
+  }
+
+  tbody td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-line);
+    vertical-align: top;
+    color: var(--text-secondary);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  tbody tr:hover td {
+    background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+  }
+
+  td.col-domain {
+    font-weight: 600;
+    color: var(--text-ink);
+    white-space: nowrap;
+    width: 150px;
+  }
+
+  td.col-solution {
+    width: 245px;
+  }
+  td.col-solution strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  td.col-license {
+    width: 155px;
+    font-size: 12px;
+  }
+
+  td.col-status {
+    width: 135px;
+    white-space: nowrap;
+  }
+
+  td.col-reason strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+  }
+
+  .st-live { background: var(--ok-bg); color: var(--ok-text); }
+  .st-live .status-dot { background: var(--ok-dot); }
+
+  .st-next { background: var(--next-bg); color: var(--next-text); }
+  .st-next .status-dot { background: var(--next-dot); }
+
+  .st-demand { background: var(--warn-bg); color: var(--warn-text); }
+  .st-demand .status-dot { background: var(--warn-dot); }
+
+  .st-boundary { background: var(--hold-bg); color: var(--hold-text); }
+  .st-boundary .status-dot { background: var(--hold-dot); }
+
+  .commit-chip {
+    display: inline-block;
+    margin-top: 4px;
+    font-size: 11px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    color: var(--text-muted);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-line);
+    border-radius: 4px;
+    padding: 0 5px;
+  }
+
+  /* ---------- External 4 Boundaries Grid ---------- */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .boundary-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    box-shadow: var(--shadow-xs);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .boundary-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .boundary-card h4 {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--text-ink);
+  }
+
+  .boundary-box {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    padding: 10px 12px;
+    border-radius: 7px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-line);
+  }
+
+  .boundary-box .label {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+
+  .boundary-why {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    line-height: 1.6;
+  }
+  .boundary-why strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  /* ---------- Section 4: 3-Stage Roadmap ---------- */
+  .roadmap-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .stage-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 10px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow-xs);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: relative;
+  }
+
+  .stage-card.stage-done {
+    border-top: 3px solid var(--ok-dot);
+  }
+  .stage-card.stage-next {
+    border-top: 3px solid var(--brand-primary);
+  }
+  .stage-card.stage-later {
+    border-top: 3px solid var(--border-strong);
+  }
+
+  .stage-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-period {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stage-card h3 {
+    font-size: 15.5px;
+    font-weight: 600;
+    color: var(--text-ink);
+  }
+
+  .stage-list {
+    padding-left: 16px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    display: grid;
+    gap: 6px;
+  }
+
+  .stage-accept {
+    margin-top: auto;
+    padding: 10px 12px;
+    border-radius: 7px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-line);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .stage-accept strong {
+    display: block;
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+
+  /* ---------- Section 5: Interactive Client Decisions ---------- */
+  .decision-wrap {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-line);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: var(--shadow-xs);
+  }
+
+  .decision-bar {
+    padding: 14px 18px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .decision-progress {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .progress-track {
+    width: 110px;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--brand-primary);
+    transition: width 0.2s ease;
+  }
+
+  .decision-row {
+    display: grid;
+    grid-template-columns: 60px 190px 1fr 220px;
+    gap: 14px;
+    align-items: start;
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border-line);
+  }
+
+  .decision-row:last-child {
+    border-bottom: 0;
+  }
+
+  .d-code {
+    font-size: 12.5px;
+    font-weight: 700;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    color: var(--brand-primary);
+    background: var(--brand-soft);
+    border: 1px solid var(--brand-border);
+    border-radius: 6px;
+    text-align: center;
+    padding: 4px 0;
+  }
+
+  .d-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-ink);
+    line-height: 1.4;
+  }
+
+  .d-rec {
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.6;
+  }
+  .d-rec strong {
+    color: var(--text-ink);
+    font-weight: 600;
+  }
+
+  .d-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .d-toggle {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .d-opt {
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-line);
+    background: var(--bg-panel);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: center;
+    transition: all 0.15s;
+  }
+  .d-opt:hover {
+    border-color: var(--border-strong);
+    color: var(--text-ink);
+  }
+  .d-opt.selected-ok {
+    background: var(--ok-bg);
+    border-color: var(--ok-dot);
+    color: var(--ok-text);
+    font-weight: 600;
+  }
+  .d-opt.selected-adj {
+    background: var(--warn-bg);
+    border-color: var(--warn-dot);
+    color: var(--warn-text);
+    font-weight: 600;
+  }
+
+  .d-note {
+    width: 100%;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-line);
+    background: var(--bg-surface);
+    color: var(--text-ink);
+    font-size: 12px;
+    outline: none;
+  }
+  .d-note:focus {
+    border-color: var(--brand-primary);
+  }
+
+  .footer-note {
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* ---------- Toast ---------- */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translate(-50%, 16px);
+    background: var(--cta-solid);
+    color: var(--cta-text);
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    z-index: 80;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .hidden-row {
+    display: none !important;
+  }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 960px) {
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-item:nth-child(2) { border-right: 0; }
+    .grid-3, .roadmap-grid { grid-template-columns: 1fr; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .arch-nodes.cols-4, .arch-nodes.cols-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .decision-row { grid-template-columns: 56px 1fr; }
+    .d-rec, .d-controls { grid-column: 1 / -1; }
+    .brand-sub { display: none; }
+  }
+
+  @media (max-width: 640px) {
+    .topbar-inner { padding: 0 12px; gap: 8px; }
+    .nav-links { display: none; }
+    .btn { padding: 5px 9px; font-size: 12px; }
+    .page { padding: 14px 12px 52px; }
+    .doc-hero { padding: 18px 16px; }
+    .doc-hero h1 { font-size: 20px; }
+    .tag { max-width: 100%; white-space: normal; }
+    .kpi-strip { grid-template-columns: 1fr; gap: 10px; }
+    .kpi-item { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--border-line); padding-bottom: 10px; }
+    .kpi-item:last-child { border-bottom: 0; padding-bottom: 0; }
+    .arch-wrap { padding: 14px 12px; }
+    .arch-nodes.cols-4, .arch-nodes.cols-5 { grid-template-columns: 1fr; }
+    .card, .boundary-card, .stage-card { padding: 14px; min-width: 0; }
+    .decision-bar { padding: 12px 14px; }
+    .decision-row { padding: 14px; gap: 10px; }
+  }
+
+  /* ---------- Print / PDF Export ---------- */
+  @media print {
+    body { background: #ffffff; color: #111318; font-size: 12px; }
+    .topbar, .top-actions, .filter-bar, .arch-toolbar .arch-hint, .decision-bar .top-actions, .toast, #copyReceiptBtn, #selectAllOkBtn { display: none !important; }
+    .page { max-width: none; padding: 0; }
+    .doc-hero, .card, .arch-wrap, .table-card, .boundary-card, .stage-card, .decision-wrap {
+      box-shadow: none !important;
+      break-inside: avoid;
+    }
+    .hidden-row { display: table-row !important; }
+    .arch-node.is-dim { opacity: 1 !important; }
+    table { min-width: 0; font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark">A</span>
+      <span>ArgiAI</span>
+      <span class="brand-sub">开源技术路线与架构取舍方案</span>
+    </div>
+    <nav class="nav-links" aria-label="章节导航">
+      <a href="#principles" class="active">架构原则</a>
+      <a href="#architecture">分层架构</a>
+      <a href="#matrix">开源选型</a>
+      <a href="#boundaries">外部边界</a>
+      <a href="#roadmap">2–3个月路线</a>
+      <a href="#decisions">拍板确认</a>
+    </nav>
+    <div class="top-actions">
+      <button class="btn btn-ghost" id="themeToggle" onclick="toggleTheme()" title="切换浅色/深色模式">深色模式</button>
+      <button class="btn btn-solid" onclick="window.print()">打印 / 存 PDF</button>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+
+  <!-- Executive Header -->
+  <section class="doc-hero" style="margin-top:0">
+    <div class="doc-meta-row">
+      <span class="tag tag-brand">技术评审定稿 · 2026-12-28</span>
+      <span class="tag">适用对象：产品负责人（甄真）、技术与业务评审组</span>
+      <span class="tag mono">Git main · 63e58a6</span>
+    </div>
+    <h1>ArgiAI 开源技术路线与架构取舍方案</h1>
+    <p class="doc-lead">
+      对齐 2026-12-28 讨论共识，梳理前期资料中涉及的全部开源项目与业务边界，明确
+      <strong>「哪些自建轻核心、哪些走可插拔 MCP / 连接器、哪些接成熟三方、哪些明确暂缓」</strong>，
+      作为未来 2–3 个月真实数据验证与系统打磨的统一技术基准。
+    </p>
+
+    <div class="kpi-strip">
+      <div class="kpi-item">
+        <span class="kpi-label">当前线上基线</span>
+        <span class="kpi-value">双服同步运行</span>
+        <span class="kpi-desc">测试服 + 客户生产服 · Schema v13（71 表）</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">质量验证</span>
+        <span class="kpi-value">94 / 94 全绿</span>
+        <span class="kpi-desc">后端 pytest + 双服实机浏览器全链路通过</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">底座选型分布</span>
+        <span class="kpi-value">9 已上线 · 4 待推进</span>
+        <span class="kpi-desc">另明确 4 大外部边界 · 核心与双向 MCP 均已就位</span>
+      </div>
+      <div class="kpi-item">
+        <span class="kpi-label">待拍板决策</span>
+        <span class="kpi-value">5 项（D1–D5）</span>
+        <span class="kpi-desc">页面底部可直接勾选并一键复制确认回执</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 1: Three Principles -->
+  <section id="principles">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">Section 01</div>
+        <h2>一、三项核心架构原则（定调共识）</h2>
+        <p class="sec-sub">先定底线与边界，再谈技术选型——避免被重型系统与商业条款拖慢主线。</p>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <article class="card principle-card">
+        <div class="principle-num">01 · 核心差异化</div>
+        <h3>轻核心 + 强连接 + 严审批</h3>
+        <p>
+          ArgiAI 的价值不是重造一套 ERP、商城或电子签，而是做
+          <strong>「AI 驱动的业务资料整理 + 人–机器人–系统联动协作群 + 统一任务与人工审批门」</strong>。
+          耗时拆解沉在后台，关键节点通过行业右侧项目群让人即时介入：
+          把传统软件里 <strong>70%–85%</strong> 的手工录入、整理与查数交给 AI，把拍板权牢牢留给人。
+        </p>
+        <div class="principle-foot">
+          <span class="status-dot" style="background:var(--ok-dot)"></span>
+          <span>后台跑队列 · 前台群交互 · 写回必经人工审批</span>
+        </div>
+      </article>
+
+      <article class="card principle-card">
+        <div class="principle-num">02 · 实施轻量化</div>
+        <h3>松耦合可插拔，绝不绑死重型 ERP</h3>
+        <p>
+          企业客户普遍已有各自 ERP 或暂不需要重型 ERP。ArgiAI 采用三档平滑承接：
+        </p>
+        <ul style="margin-top:6px">
+          <li><strong>无外部 ERP</strong>：默认以内置 MySQL 8.4 轻量业务表独立开箱运行；</li>
+          <li><strong>有外部 ERP</strong>：通过租户级双向 MCP 或 ERPNext / Odoo 标准连接器接入；</li>
+          <li><strong>无 API 老系统</strong>：用 AI 自动字段映射 + 导出标准导入 CSV 兜底，避免陷入漫长重实施泥潭。</li>
+        </ul>
+      </article>
+
+      <article class="card principle-card">
+        <div class="principle-num">03 · 合规红线</div>
+        <h3>严守开源协议与商业合规边界</h3>
+        <ul>
+          <li><strong>主干商业可控</strong>：不把受限许可组件（如 n8n Sustainable Use、Dify 商业条款）绑为核心执行引擎；</li>
+          <li><strong>GPL 协议隔离</strong>：对 GPL-3.0 外部系统（如 ERPNext）坚持独立部署 + HTTP REST / MCP 协议通信，不合库、不直写底表、不侵入改源码；</li>
+          <li><strong>强监管接持牌方</strong>：电子签、灵工结算开票、第三方支付坚持接持牌三方，不自建资金池、不做灰产模拟登录。</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <!-- Section 2: Interactive Layered Architecture -->
+  <section id="architecture">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">Section 02</div>
+        <h2>二、总体分层架构图</h2>
+        <p class="sec-sub">四端统一入口 → 轻量化自研核心 → 可插拔外部系统与三方专业服务，数据主账唯一且权责隔离。</p>
+      </div>
+    </div>
+
+    <div class="arch-wrap">
+      <div class="arch-toolbar">
+        <span class="arch-hint">提示：点击任意模块节点，可高亮查看上下游连接协议与职责边界（再次点击恢复全景）。</span>
+        <div class="arch-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--bg-surface)"></span>用户入口 / 外部插件</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--brand-soft);border-color:var(--brand-primary)"></span>ArgiAI 轻量化自研核心</span>
+        </div>
+      </div>
+
+      <!-- Tier 1: Portals -->
+      <div class="arch-tier">
+        <div class="tier-header">
+          <div class="tier-title">表现与协作层 · 四端统一入口</div>
+          <span class="tier-badge">同源 HS256 JWT · 前台三端严格零 /admin 入口</span>
+        </div>
+        <div class="arch-nodes cols-4">
+          <button class="arch-node" data-node="portal-community" onclick="selectNode('portal-community')">
+            <div class="node-top"><span class="node-title">阿吉社区</span><span class="node-path">/</span></div>
+            <div class="node-desc">内容、课程、圈子、场景方案与智能硬件 6 栏目获客入口</div>
+          </button>
+          <button class="arch-node" data-node="portal-im" onclick="selectNode('portal-im')">
+            <div class="node-top"><span class="node-title">Argi IM 独立端</span><span class="node-path">/im/</span></div>
+            <div class="node-desc">全生态唯一沟通协作中枢 · 真人/数字员工群聊 + 1v1 音视频</div>
+          </button>
+          <button class="arch-node" data-node="portal-wb" onclick="selectNode('portal-wb')">
+            <div class="node-top"><span class="node-title">AI 智能工作台</span><span class="node-path">/workbench/</span></div>
+            <div class="node-desc">项目、对话、任务、交付物版本、BYOK 路由与外部连接设置</div>
+          </button>
+          <button class="arch-node" data-node="portal-ind" onclick="selectNode('portal-ind')">
+            <div class="node-top"><span class="node-title">行业工作区</span><span class="node-path">ERP 视图</span></div>
+            <div class="node-desc">电商经营 / 工程管理双工作区 + 右侧可伸缩项目关联 IM 群</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Connector 1 -> 2 -->
+      <div class="arch-connector">
+        <span class="flow-chip" data-flow="f-jwt">↓ 同源认证 + 多租户权限隔离</span>
+        <span class="flow-chip" data-flow="f-im">⇅ 项目群消息 ↔ 后台任务队列 ↔ 实时连库报表</span>
+        <span class="flow-chip" data-flow="f-shop">⇣ 社区与独立成交商城单点跳转（Argi ID）</span>
+      </div>
+
+      <!-- Tier 2: Core -->
+      <div class="arch-tier tier-core">
+        <div class="tier-header">
+          <div class="tier-title">核心底座层 · ArgiAI 轻量化自研核心</div>
+          <span class="tier-badge">FastAPI + MySQL 8.4.13（Schema v13 · 71 表）</span>
+        </div>
+        <div class="arch-nodes cols-5">
+          <button class="arch-node" data-node="core-id" onclick="selectNode('core-id')">
+            <div class="node-top"><span class="node-title">身份与计费路由</span></div>
+            <div class="node-desc">统一 Argi ID、多租户 RBAC、平台积分与个人/企业 BYOK 解耦</div>
+          </button>
+          <button class="arch-node" data-node="core-task" onclick="selectNode('core-task')">
+            <div class="node-top"><span class="node-title">任务主账与审批门</span></div>
+            <div class="node-desc">全站唯一 tasks 主账 + 版本哈希锁人工确认门（写回/外发必审）</div>
+          </button>
+          <button class="arch-node" data-node="core-data" onclick="selectNode('core-data')">
+            <div class="node-top"><span class="node-title">轻量业务关系与报表</span></div>
+            <div class="node-desc">MySQL 轻量对象关系 + 跨实体连库即时 Markdown 经营报表</div>
+          </button>
+          <button class="arch-node" data-node="core-agent" onclick="selectNode('core-agent')">
+            <div class="node-top"><span class="node-title">Agent 执行引擎</span></div>
+            <div class="node-desc">Hermes Agent v1.0.8（无 Key 内网代理）+ DirectAgentRunner</div>
+          </button>
+          <button class="arch-node" data-node="core-mcp" onclick="selectNode('core-mcp')">
+            <div class="node-top"><span class="node-title">双向 MCP 网关</span></div>
+            <div class="node-desc">租户隔离 HTTP/SSE 网关 · 只读直出 · 写回强审 · 防 SSRF</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Connector 2 -> 3 -->
+      <div class="arch-connector">
+        <span class="flow-chip" data-flow="f-erp">⇅ REST / MCP / 标准 CSV 映射</span>
+        <span class="flow-chip" data-flow="f-tools">⇅ 独立解析微服务 / MCP</span>
+        <span class="flow-chip" data-flow="f-esign">↓ 审批通过后触发签署 &amp; Webhook 回档</span>
+        <span class="flow-chip" data-flow="f-xly">⇄ 版本化交接包 Ref（不双写、不泄密）</span>
+      </div>
+
+      <!-- Tier 3: External -->
+      <div class="arch-tier">
+        <div class="tier-header">
+          <div class="tier-title">外部生态层 · 可插拔系统与三方专业服务</div>
+          <span class="tier-badge">按需启用 · 协议解耦 · 合规隔离</span>
+        </div>
+        <div class="arch-nodes cols-5">
+          <button class="arch-node" data-node="ext-erp" onclick="selectNode('ext-erp')">
+            <div class="node-top"><span class="node-title">ERPNext / Odoo / 自有 ERP</span></div>
+            <div class="node-desc">标准可插拔连接器，与核心轻表松耦合，严禁合库双写</div>
+          </button>
+          <button class="arch-node" data-node="ext-tools" onclick="selectNode('ext-tools')">
+            <div class="node-top"><span class="node-title">行业解析工具 MCP</span></div>
+            <div class="node-desc">Docling / PaddleOCR 资料提取 · IfcOpenShell BIM · FFmpeg</div>
+          </button>
+          <button class="arch-node" data-node="ext-esign" onclick="selectNode('ext-esign')">
+            <div class="node-top"><span class="node-title">三方电子签</span></div>
+            <div class="node-desc">e签宝 / 法大大 / 上上签 API，保障 CA 证书与司法存证效力</div>
+          </button>
+          <button class="arch-node" data-node="ext-shop" onclick="selectNode('ext-shop')">
+            <div class="node-top"><span class="node-title">独立成交商城</span></div>
+            <div class="node-desc">单列独立子系统规划（或 MedusaJS/WooCommerce），订单账分离</div>
+          </button>
+          <button class="arch-node" data-node="ext-xly" onclick="selectNode('ext-xly')">
+            <div class="node-top"><span class="node-title">小蓝云外包发单</span></div>
+            <div class="node-desc">复用统一身份与 IM，独立隔离发包企业 / 外包团队 / 个人三方</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="arch-detail-bar" id="archDetail">
+        <div class="arch-detail-meta">
+          <strong>全景说明：</strong>
+          所有核心业务与任务统一收口在中间层「ArgiAI 轻量化自研核心」，外部 ERP、解析工具、电子签、商城与小蓝云一律通过标准化协议与审批门松耦合对接。
+        </div>
+        <button class="btn btn-ghost" id="archResetBtn" style="display:none" onclick="resetArchSelection()">恢复全景</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: Open-Source Selection Matrix -->
+  <section id="matrix">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">Section 03</div>
+        <h2>三、开源组件与技术路线取舍总表</h2>
+        <p class="sec-sub">对照前期方案、V4.1 68 项工具表与 12/28 最新诉求，按落地状态清晰归类。</p>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <div class="seg-group" role="tablist" aria-label="按状态筛选">
+        <button class="seg-btn active" data-filter="all" onclick="filterMatrix('all', this)">全部 <span class="seg-count">13</span></button>
+        <button class="seg-btn" data-filter="live" onclick="filterMatrix('live', this)">已上线 <span class="seg-count">9</span></button>
+        <button class="seg-btn" data-filter="next" onclick="filterMatrix('next', this)">下一批接入 <span class="seg-count">1</span></button>
+        <button class="seg-btn" data-filter="demand" onclick="filterMatrix('demand', this)">二期 / 待素材 <span class="seg-count">3</span></button>
+      </div>
+      <span class="sec-sub" style="margin:0">协议与合规字段均按商业可交付标准核验</span>
+    </div>
+
+    <!-- Group 1 -->
+    <div class="group-block" data-group="core">
+      <div class="group-title"><span class="group-num">3.1</span>平台核心与 AI 自动化底座</div>
+      <div class="table-card">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>能力域</th>
+                <th>选型方案</th>
+                <th>开源协议 / 合规</th>
+                <th>当前状态</th>
+                <th>架构取舍理由</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-status="live">
+                <td class="col-domain">Agent 执行引擎</td>
+                <td class="col-solution"><strong>Hermes Agent v1.0.8</strong>（无 Key 内网代理）+ 自研 <code>DirectAgentRunner</code></td>
+                <td class="col-license">开源可控 + 自研</td>
+                <td class="col-status"><span class="status-pill st-live"><span class="status-dot"></span>已上线</span></td>
+                <td class="col-reason">支持工具调用、沙箱执行与个人/企业 BYOK 0 积分直连，免密钥泄露风险。</td>
+              </tr>
+              <tr data-status="live">
+                <td class="col-domain">多模型与计费路由</td>
+                <td class="col-solution">自研三层模型架构（平台积分 / 企业 API / 个人 BYOK + 6 策略 + 6 多模态槽位）</td>
+                <td class="col-license">自研</td>
+                <td class="col-status"><span class="status-pill st-live"><span class="status-dot"></span>已上线</span></td>
+                <td class="col-reason">彻底解耦积分与个人 API，个人 API 失效绝不静默切回平台扣费。</td>
+              </tr>
+              <tr data-status="live">
+                <td class="col-domain">流程编排与自动化</td>
+                <td class="col-solution"><strong>Hermes Agent + Skill/MCP + 统一任务状态机</strong>（老 n8n 仅留 Webhook 兼容）</td>
+                <td class="col-license">自研（零商业条款绑定）</td>
+                <td class="col-status"><span class="status-pill st-live"><span class="status-dot"></span>已上线</span></td>
+                <td class="col-reason"><strong>放弃重依赖 n8n / Coze / Dify</strong>：Agent 调工具 + 确定性审批门远比手工拖线灵活且无许可隐患；未来如确需低代码流，优先评估 <code>Activepieces CE</code>（MIT）或 <code>Node-RED</code>（Apache-2.0）。</td>
+              </tr>
+              <tr data-status="live">
+                <td class="col-domain">双向外部工具接入</td>
+                <td class="col-solution"><strong>租户隔离标准 MCP 网关</strong>（Streamable HTTP / SSE）</td>
+                <td class="col-license">开放标准协议</td>
+                <td class="col-status">
+                  <span class="status-pill st-live"><span class="status-dot"></span>已上线</span><br />
+                  <span class="commit-chip">63e58a6</span>
+                </td>
+                <td class="col-reason">解决「外部非标数据整理并自动输入提交」：只读直出，写回工具强走人工审批门；非超管禁本地 <code>stdio</code> 并防云元数据 SSRF。</td>
+              </tr>
+              <tr data-status="live">
+                <td class="col-domain">协作与前后台联动</td>
+                <td class="col-solution"><strong>Argi IM 独立端 + 行业右侧可伸缩项目群 + 实时连库报表</strong></td>
+                <td class="col-license">自研</td>
+                <td class="col-status">
+                  <span class="status-pill st-live"><span class="status-dot"></span>已上线</span><br />
+                  <span class="commit-chip">9f9c122</span>
+                </td>
+                <td class="col-reason">治好「后台自己跑、前台没交互」痛点；靠数据关系直接问出报表，不依赖每个报表都先做前端页。</td>
+              </tr>
+              <tr data-status="live">
+                <td class="col-domain">实时音视频通话</td>
+                <td class="col-solution"><strong>1v1 原生 WebRTC</strong> → 多人/弱网演进选 <strong>LiveKit</strong> 或 <strong>腾讯云 TRTC</strong></td>
+                <td class="col-license">Apache-2.0 / 商业云</td>
+                <td class="col-status"><span class="status-pill st-live"><span class="status-dot"></span>1v1 已上线</span><div class="kpi-desc" style="margin-top:3px">待生产 HTTPS</div></td>
+                <td class="col-reason">首期零额外依赖跑通 1v1 音视频；后续多人会议与高并发优先 LiveKit 或 TRTC，绝不从零重写音视频媒体引擎。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Group 2 -->
+    <div class="group-block" data-group="industry">
+      <div class="group-title"><span class="group-num">3.2</span>行业数据、ERP、文档图纸与业务工具</div>
+      <div class="table-card">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>能力域</th>
+                <th>选型方案</th>
+                <th>开源协议 / 合规</th>
+                <th>当前状态</th>
+                <th>架构取舍理由</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-status="live">
+                <td class="col-domain">默认轻量业务库</td>
+                <td class="col-solution"><strong>ArgiAI 现有 MySQL 8.4.13</strong>（Schema v13 · 71 表）</td>
+                <td class="col-license">GPL-2.0（独立数据库服务）</td>
+                <td class="col-status"><span class="status-pill st-live"><span class="status-dot"></span>已上线</span></td>
+                <td class="col-reason"><strong>不再另建独立 PG16 数仓</strong>，降低双库运维成本；中小客户零配置开箱即用。</td>
+              </tr>
+              <tr data-status="live">
+                <td class="col-domain">ERPNext / Frappe</td>
+                <td class="col-solution"><strong>标准可插拔外部连接器</strong>（REST Token + 10 核心 DocType + 报表自动映射与审批写回）</td>
+                <td class="col-license">ERPNext GPL-3.0 / Frappe MIT（协议松耦合）</td>
+                <td class="col-status">
+                  <span class="status-pill st-live"><span class="status-dot"></span>已上线</span><br />
+                  <span class="commit-chip">63e58a6</span>
+                </td>
+                <td class="col-reason"><strong>不重耦合绑死 ERPNext</strong>。需要完整招采/仓库/多币种财务流的重度客户独立部署后一键连入；未部署客户照常使用内置轻表或导出标准 CSV。</td>
+              </tr>
+              <tr data-status="live">
+                <td class="col-domain">Odoo Community</td>
+                <td class="col-solution"><strong>平行可插拔连接器</strong>（与 ERPNext 互斥按需启用）</td>
+                <td class="col-license">LGPL-3.0（仅接社区版公开接口）</td>
+                <td class="col-status"><span class="status-pill st-live"><span class="status-dot"></span>已上线</span></td>
+                <td class="col-reason">照顾已有 Odoo 的存量客户；严禁合库、严禁双写同一账套；后续新增适配优先走 Odoo 19 JSON-2。</td>
+              </tr>
+              <tr data-status="next">
+                <td class="col-domain">合同 / 报价 / 图纸解析</td>
+                <td class="col-solution"><strong>Docling（MIT）+ PaddleOCR（Apache-2.0）</strong> 封装为独立解析 MCP 服务</td>
+                <td class="col-license">MIT / Apache-2.0（商业友好）</td>
+                <td class="col-status"><span class="status-pill st-next"><span class="status-dot"></span>下一批接入</span></td>
+                <td class="col-reason">解决工程「资料与图纸混乱」的核心痛点：PDF、扫描件、Excel/BOQ 丢进工作区或项目群，AI 自动抽取结构化台账、成本项与版本对比，人工确认后入库。</td>
+              </tr>
+              <tr data-status="demand">
+                <td class="col-domain">工程图纸 / BIM 轻量化</td>
+                <td class="col-solution"><strong>IfcOpenShell</strong>（独立服务按需提取构件清单）</td>
+                <td class="col-license">LGPL-3.0</td>
+                <td class="col-status"><span class="status-pill st-demand"><span class="status-dot"></span>二期按需</span></td>
+                <td class="col-reason">一期先管好图纸文件库、版本索引与工单关联；待有真实 IFC/CAD 工程客户试跑时再挂独立构件解析工具。</td>
+              </tr>
+              <tr data-status="demand">
+                <td class="col-domain">电商短视频合成（CC-01）</td>
+                <td class="col-solution"><strong>FFmpeg</strong>（独立命令行渲染容器）+ SKU 事实卡合规红线校验</td>
+                <td class="col-license">LGPL / 独立 CLI</td>
+                <td class="col-status"><span class="status-pill st-demand"><span class="status-dot"></span>待素材激活</span></td>
+                <td class="col-reason">离线渲染 POC 已验证；收到甲方脱敏 SKU 与授权素材后，直接挂入工作台短视频审批发布流水线。</td>
+              </tr>
+              <tr data-status="demand">
+                <td class="col-domain">电商店铺官方同步</td>
+                <td class="col-solution"><strong>WooCommerce REST</strong>、抖店 / Amazon SP-API / YouTube 官方 OAuth</td>
+                <td class="col-license">官方 API</td>
+                <td class="col-status"><span class="status-pill st-demand"><span class="status-dot"></span>待授权账号</span></td>
+                <td class="col-reason">仅走官方开放 API 只读拉单与草稿包回执，<strong>绝不做模拟登录、爬 Cookie 或绕风控发帖</strong>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3.3: 4 External Boundaries -->
+  <section id="boundaries">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">Section 03 · 3.3</div>
+        <h2>四大外部商业边界（不揉进主核心，保持独立演进）</h2>
+        <p class="sec-sub">明确「为什么不全部手搓」，守住合规红线与研发聚焦度。</p>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <article class="boundary-card">
+        <div class="boundary-top">
+          <h4>1. 电子签（合同 / 验收单 / 签证）</h4>
+          <span class="status-pill st-boundary"><span class="status-dot"></span>接持牌三方 API</span>
+        </div>
+        <div class="boundary-box">
+          <span class="label">推荐技术边界</span>
+          审批门通过后调用 <strong>e签宝 / 法大大 / 上上签</strong>（海外 DocuSign）标准 API，发起签署并接收 Webhook 回调归档已签 PDF 与存证哈希。
+        </div>
+        <div class="boundary-why">
+          <strong>为什么不自研：</strong>电子签涉及 CA 数字证书与司法出证效力，自研图片盖章无法律效力且风险极高，接成熟三方最快最稳。
+        </div>
+      </article>
+
+      <article class="boundary-card">
+        <div class="boundary-top">
+          <h4>2. 产品成交商城</h4>
+          <span class="status-pill st-boundary"><span class="status-dot"></span>单列独立子系统</span>
+        </div>
+        <div class="boundary-box">
+          <span class="label">推荐技术边界</span>
+          单列独立子系统规划（轻量可用自研精简订单闭环，或独立部署 <strong>MedusaJS (MIT) / WooCommerce</strong>），与阿吉社区共享 <code>Argi ID</code> 单点跳转与商品引用，订单账与工作台任务账分离。
+        </div>
+        <div class="boundary-why">
+          <strong>为什么不强揉进工作台：</strong>商城涉及 SKU/库存锁、购物车、优惠券、支付分账、售后退款与开票，强揉会拖垮主线；待有明确上架商品时再开交易闭环。
+        </div>
+      </article>
+
+      <article class="boundary-card">
+        <div class="boundary-top">
+          <h4>3. 小蓝云（灵活用工与外包发单）</h4>
+          <span class="status-pill st-boundary"><span class="status-dot"></span>复用底座 · 独立边界</span>
+        </div>
+        <div class="boundary-box">
+          <span class="label">推荐技术边界</span>
+          复用 ArgiAI 统一身份、Argi IM 与任务状态机，但业务表与视图严格隔离三类身份：<strong>发包企业 / 外包团队 / 个人接单者</strong>；行业工单通过版本化交接包（<code>WorkOrderRef ↔ ServiceOrderRef ↔ AcceptanceReceiptRef</code>）发单并签名回写。
+        </div>
+        <div class="boundary-why">
+          <strong>两条硬红线：</strong>① <strong>商业机密隔离</strong>（绝不向市场侧暴露企业未授权图纸、内部底价与自有班组工资）；② <strong>资金税务合规</strong>（灵工结算与代征开票走持牌三方/银行分账，绝不自建资金池）。
+        </div>
+      </article>
+
+      <article class="boundary-card">
+        <div class="boundary-top">
+          <h4>4. 阿吉社区重运营项（明确暂缓）</h4>
+          <span class="status-pill st-boundary"><span class="status-dot"></span>务实修补已完成</span>
+        </div>
+        <div class="boundary-box">
+          <span class="label">当前范围与边界</span>
+          已完成 3 项务实修补（清假动作与过期状态、补外部分享与社团进群、智能硬件重构为 6 精简栏目并独立「实验室与实训」）。<strong>暂缓自建 GPU 共享算力调度市场、复杂「吉序」游戏化等级、付费圈子与旧页面复刻</strong>。
+        </div>
+        <div class="boundary-why">
+          <strong>为什么暂缓：</strong>在缺乏真实算力供给方和专职运营团队前，做重调度池只会产出空壳页面；共享算力先以目录、教育配额申请与自有节点 BYOK 务实承接。
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Section 4: 2-3 Months Roadmap -->
+  <section id="roadmap">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">Section 04</div>
+        <h2>四、未来 2–3 个月分阶段落地与验证路线</h2>
+        <p class="sec-sub">先定框架，再留两三个月连续跑真实数据，做到真正「可用、好用」。</p>
+      </div>
+    </div>
+
+    <div class="roadmap-grid">
+      <article class="stage-card stage-done">
+        <div class="stage-meta">
+          <span class="status-pill st-live"><span class="status-dot"></span>已完成 · 63e58a6</span>
+          <span class="stage-period">阶段 1</span>
+        </div>
+        <h3>轻量框架定型</h3>
+        <ul class="stage-list">
+          <li>四端主干与 BYOK 0 积分彻底解耦；</li>
+          <li>电商 + 工程双行业 ERP 工作区上线；</li>
+          <li>右侧可伸缩项目 IM 群 + 实时连库报表；</li>
+          <li>租户级双向 MCP + ERPNext / Odoo 连接器；</li>
+          <li>社区 3 项务实修补与智能硬件 6 栏目。</li>
+        </ul>
+        <div class="stage-accept">
+          <strong>验收结果</strong>
+          94 / 94 自动化测试通过 + 测试服与客户生产服实机浏览器全绿（已交付）。
+        </div>
+      </article>
+
+      <article class="stage-card stage-next">
+        <div class="stage-meta">
+          <span class="status-pill st-next"><span class="status-dot"></span>下一阶段</span>
+          <span class="stage-period">阶段 2 · 第 1 个月</span>
+        </div>
+        <h3>资料解析 + 真实单据跑数</h3>
+        <ul class="stage-list">
+          <li>接入 <strong>Docling / PaddleOCR</strong> 资料与图纸解析 MCP；</li>
+          <li>补齐工程「图纸台账 / 招采成本草算 / 材料库存」与电商「多店商品/订单/财务」细粒度数据模型；</li>
+          <li>拿甲方真实脱敏单据（报价单、BOQ、订单 CSV）连续跑数，打磨「外部报表 → AI 整理 → 审批写回 / 导表」准确率。</li>
+        </ul>
+        <div class="stage-accept">
+          <strong>验收标准（用真实数据说话）</strong>
+          至少跑通 1 套真实电商单据流 + 1 套真实工程项目单据流，无人工二次手抄，报表与业务台账零误差。
+        </div>
+      </article>
+
+      <article class="stage-card stage-later">
+        <div class="stage-meta">
+          <span class="status-pill st-demand"><span class="status-dot"></span>联调深化</span>
+          <span class="stage-period">阶段 3 · 第 2–3 个月</span>
+        </div>
+        <h3>外部系统联调与小蓝云衔接</h3>
+        <ul class="stage-list">
+          <li>择一真实 ERP（ERPNext 独立沙箱或客户现役 ERP MCP）做真实双向读写压测；</li>
+          <li>接入 1 家三方电子签沙箱跑通合同/验收单签署回档；</li>
+          <li>待定稿三方身份关系后，落地小蓝云最小「工单发单 → 接单报价 → 验收回写」闭环；</li>
+          <li>绑定生产正式域名与 HTTPS（解锁 WebRTC）并按需启动独立商城子模块。</li>
+        </ul>
+        <div class="stage-accept">
+          <strong>验收标准</strong>
+          客户团队可在生产环境用真实账号持续日常办公 2 周以上，关键单据全链路留痕可追溯。
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Section 5: Interactive Decisions -->
+  <section id="decisions">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">Section 05</div>
+        <h2>五、需甲方拍板确认的 5 项决策（D1–D5）</h2>
+        <p class="sec-sub">可直接在下方逐项勾选结论与补充说明，点击右上角「一键复制拍板结果」即可发回微信确认。</p>
+      </div>
+    </div>
+
+    <div class="decision-wrap">
+      <div class="decision-bar">
+        <div class="decision-progress">
+          <span>已确认 <strong id="doneCount">0</strong> / 5 项</span>
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+        <div class="top-actions">
+          <button class="btn btn-ghost" id="selectAllOkBtn" onclick="approveAll()">全部勾选推荐方案</button>
+          <button class="btn btn-brand" id="copyReceiptBtn" onclick="copyReceipt()">一键复制拍板结果</button>
+        </div>
+      </div>
+
+      <div class="decision-row" data-id="D1" data-name="ERP 底座策略">
+        <div class="d-code">D1</div>
+        <div class="d-title">ERP 底座策略</div>
+        <div class="d-rec">
+          保持 ArgiAI 内置 MySQL 轻表为默认底座，不重耦合绑死 ERPNext；通过已上线的 ERPNext / Odoo 连接器与双向 MCP 按客户需要插拔接入（<strong>正式取代 12/24 独立 PG16 数仓方案</strong>）。
+        </div>
+        <div class="d-controls">
+          <div class="d-toggle">
+            <button class="d-opt" onclick="pickDecision('D1','同意',true,this)">同意推荐</button>
+            <button class="d-opt" onclick="pickDecision('D1','需调整',false,this)">需调整</button>
+          </div>
+          <input class="d-note" type="text" placeholder="选填备注 / 调整意见…" oninput="setNote('D1', this.value)" />
+        </div>
+      </div>
+
+      <div class="decision-row" data-id="D2" data-name="工程资料图纸与招采仓储深化顺序">
+        <div class="d-code">D2</div>
+        <div class="d-title">工程资料图纸与招采仓储深化顺序</div>
+        <div class="d-rec">
+          下一批优先落地 <strong>Docling + PaddleOCR 资料图纸解析 MCP</strong> 与工程成本/招采/材料库轻模型，电子签接三方（如 e签宝 / 法大大），重仓储总账走 ERP 连接器。
+        </div>
+        <div class="d-controls">
+          <div class="d-toggle">
+            <button class="d-opt" onclick="pickDecision('D2','同意',true,this)">同意推荐</button>
+            <button class="d-opt" onclick="pickDecision('D2','需调整',false,this)">需调整</button>
+          </div>
+          <input class="d-note" type="text" placeholder="选填备注 / 调整意见…" oninput="setNote('D2', this.value)" />
+        </div>
+      </div>
+
+      <div class="decision-row" data-id="D3" data-name="真实测试数据与外部沙箱供给">
+        <div class="d-code">D3</div>
+        <div class="d-title">真实测试数据与外部沙箱供给</div>
+        <div class="d-rec">
+          请甲方在 <strong>1–2 周内</strong>提供 1 组脱敏电商订单/SKU 样表与 1 组脱敏工程合同/BOQ/图纸样例，用于阶段 2 连续跑数验证。
+        </div>
+        <div class="d-controls">
+          <div class="d-toggle">
+            <button class="d-opt" onclick="pickDecision('D3','确认排期',true,this)">确认排期</button>
+            <button class="d-opt" onclick="pickDecision('D3','另行约定',false,this)">另行约定</button>
+          </div>
+          <input class="d-note" type="text" placeholder="可填预计提供日期…" oninput="setNote('D3', this.value)" />
+        </div>
+      </div>
+
+      <div class="decision-row" data-id="D4" data-name="小蓝云发单范围与三方身份隔离">
+        <div class="d-code">D4</div>
+        <div class="d-title">小蓝云发单范围与三方身份隔离</div>
+        <div class="d-rec">
+          复用 ArgiAI 底座，独立建小蓝云业务边界；待甲方与刘总梳理完「发包企业 / 外包团队 / 个人接单者」身份与报价隔离规则后启动最小闭环，灵工结算走持牌三方。
+        </div>
+        <div class="d-controls">
+          <div class="d-toggle">
+            <button class="d-opt" onclick="pickDecision('D4','同意',true,this)">同意推荐</button>
+            <button class="d-opt" onclick="pickDecision('D4','需补充',false,this)">需补充</button>
+          </div>
+          <input class="d-note" type="text" placeholder="选填备注 / 补充边界…" oninput="setNote('D4', this.value)" />
+        </div>
+      </div>
+
+      <div class="decision-row" data-id="D5" data-name="交易商城与全站 UI 二期排期">
+        <div class="d-code">D5</div>
+        <div class="d-title">交易商城与全站 UI 二期排期</div>
+        <div class="d-rec">
+          交易商城单列独立模块排期（待商品清单与交易模式明确后启动）；全站 UI Wave 2（IM / 社区 / 后台风格统一）在核心业务跑通后再择机收口。
+        </div>
+        <div class="d-controls">
+          <div class="d-toggle">
+            <button class="d-opt" onclick="pickDecision('D5','同意',true,this)">同意推荐</button>
+            <button class="d-opt" onclick="pickDecision('D5','需调整',false,this)">需调整</button>
+          </div>
+          <input class="d-note" type="text" placeholder="选填备注 / 排期建议…" oninput="setNote('D5', this.value)" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer-note">
+    <span>ArgiAI 开源技术路线与架构取舍方案 · 可视化单文件版（支持离线直接打开与 PDF 打印）</span>
+    <span>基线：Git main (63e58a6) · MySQL 8.4.13 · Schema v13 · 94/94 pytest</span>
+  </footer>
+
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+  // ---------- Theme Toggle ----------
+  function toggleTheme() {
+    const root = document.documentElement;
+    const isDark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    document.getElementById('themeToggle').textContent = isDark ? '深色模式' : '浅色模式';
+  }
+
+  // ---------- Toast Helper ----------
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  // ---------- Interactive Architecture Graph ----------
+  const ARCH_MAP = {
+    'portal-community': {
+      title: '阿吉社区（/）',
+      desc: '公开内容与生态获客入口：5 大板块、智能硬件 6 精简栏目、动态 OG 外部分享与社团审核自动入 IM 主群；通过 Argi ID 单点跳转独立成交商城。',
+      related: ['core-id', 'core-data', 'ext-shop'],
+      flows: ['f-jwt', 'f-shop']
+    },
+    'portal-im': {
+      title: 'Argi IM 独立端（/im/）',
+      desc: '全生态唯一沟通协作中枢（PWA）：真人单聊/群聊、数字员工 @ 协作、群内交办任务卡与 1v1 WebRTC 音视频，不再在其它端重复建第二套聊天库。',
+      related: ['core-id', 'core-task', 'core-agent', 'ext-xly'],
+      flows: ['f-jwt', 'f-im']
+    },
+    'portal-wb': {
+      title: 'AI 智能工作台（/workbench/）',
+      desc: '企业与个人的深度执行工作台：项目、对话、任务、交付物版本管理、三层模型与 BYOK 0 积分设置、外部行业 MCP 与 ERPNext 连接器配置。',
+      related: ['core-id', 'core-task', 'core-agent', 'core-mcp'],
+      flows: ['f-jwt', 'f-im']
+    },
+    'portal-ind': {
+      title: '行业工作区（电商 / 工程 + 右侧可伸缩项目群）',
+      desc: 'ERP 式行业操作台，内置右侧可伸缩项目关联 IM 群抽屉：后台跑异步任务，前台群内随时连库问数出 Markdown 报表、直接批准/驳回待审单并实时回刷左侧数据。',
+      related: ['core-task', 'core-data', 'core-mcp'],
+      flows: ['f-jwt', 'f-im']
+    },
+    'core-id': {
+      title: '统一身份 / 多租户 RBAC / 积分与 BYOK 路由',
+      desc: '四端同源 HS256 JWT + 多租户隔离；平台积分、企业自有 API 与个人 BYOK 彻底解耦，个人 0 积分也能正常使用自有 API，失效绝不静默切回平台扣费。',
+      related: ['portal-community', 'portal-im', 'portal-wb', 'core-task', 'ext-shop', 'ext-xly'],
+      flows: ['f-jwt', 'f-shop']
+    },
+    'core-task': {
+      title: '唯一任务主账 + 版本哈希锁人工确认门',
+      desc: '全平台仅有一张 tasks 任务主账，所有写回外部 ERP/MCP、公开外发、电子签与小蓝云验收回写均强制经人工确认门留痕，杜绝越权自动化。',
+      related: ['portal-im', 'portal-wb', 'portal-ind', 'core-id', 'core-data', 'ext-esign', 'ext-xly'],
+      flows: ['f-im', 'f-esign', 'f-xly']
+    },
+    'core-data': {
+      title: '轻量化业务对象关系 + 实时连库报表引擎',
+      desc: '基于现有 MySQL 8.4（Schema v13 · 71 表）承载默认轻量业务数据，不建独立 PG16 数仓；按跨实体关系即时聚合报表，无需每张报表都单写前端页。',
+      related: ['portal-community', 'portal-ind', 'core-task', 'core-mcp'],
+      flows: ['f-im']
+    },
+    'core-agent': {
+      title: 'Hermes Agent v1.0.8 + 无 Key 代理 + DirectRunner',
+      desc: '核心执行引擎采用无 Key 内网代理与最小权限容器，彻底剥离上游明文密钥；替代重耦合 n8n / Coze / Dify，无商业条款绑定风险。',
+      related: ['portal-im', 'portal-wb', 'core-mcp', 'core-task'],
+      flows: ['f-im']
+    },
+    'core-mcp': {
+      title: '租户隔离双向 MCP 网关（已上线 · 63e58a6）',
+      desc: '支持租户管理员自助接入 HTTP/SSE 外部工具与 ERPNext / Odoo 连接器：只读直出，写回工具强走人工确认门；非超管禁用本地 stdio 并阻断云元数据 SSRF。',
+      related: ['portal-wb', 'portal-ind', 'core-agent', 'core-data', 'ext-erp', 'ext-tools'],
+      flows: ['f-erp', 'f-tools']
+    },
+    'ext-erp': {
+      title: 'ERPNext v16 / Odoo CE 19 / 客户自有 ERP',
+      desc: '标准可插拔外部连接器：与核心 MySQL 轻表松耦合，严禁合库与双写；无 API 的老旧系统可通过 AI 自动字段映射 + 导出标准导入 CSV 兜底。',
+      related: ['core-mcp'],
+      flows: ['f-erp']
+    },
+    'ext-tools': {
+      title: '行业解析工具 MCP（Docling / PaddleOCR / BIM / FFmpeg）',
+      desc: '全部封装为独立微服务/MCP 按需插拔：下一批优先接入 Docling（MIT）+ PaddleOCR（Apache-2.0）解决工程图纸、合同与非标单据解析痛点。',
+      related: ['core-mcp'],
+      flows: ['f-tools']
+    },
+    'ext-esign': {
+      title: '三方电子签（e签宝 / 法大大 / 上上签）',
+      desc: '审批门通过后经标准 API 发起签署并由 Webhook 回档已签 PDF 与存证哈希，确保 CA 证书与司法出证法律效力。',
+      related: ['core-task'],
+      flows: ['f-esign']
+    },
+    'ext-shop': {
+      title: '独立成交商城（单列模块规划）',
+      desc: '订单账与工作台任务账分离，通过统一 Argi ID 与阿吉社区跳转引用；避免 SKU 库存锁、分账售后等重电商逻辑拖垮核心工作台主线。',
+      related: ['portal-community', 'core-id'],
+      flows: ['f-shop']
+    },
+    'ext-xly': {
+      title: '小蓝云灵工外包发单（复用底座 · 独立边界）',
+      desc: '复用统一身份、Argi IM 与任务状态机，严格隔离「发包企业 / 外包团队 / 个人接单者」三方权限与商业机密；通过版本化交接包 Ref 双向回执，灵工结算走持牌三方。',
+      related: ['portal-im', 'core-id', 'core-task'],
+      flows: ['f-xly']
+    }
+  };
+
+  let activeNodeId = null;
+
+  function selectNode(id) {
+    if (activeNodeId === id) {
+      resetArchSelection();
+      return;
+    }
+    activeNodeId = id;
+    const info = ARCH_MAP[id];
+    const allNodes = document.querySelectorAll('.arch-node');
+    const allFlows = document.querySelectorAll('.flow-chip');
+
+    allNodes.forEach(btn => {
+      const nid = btn.getAttribute('data-node');
+      btn.classList.remove('is-selected', 'is-related', 'is-dim');
+      if (nid === id) {
+        btn.classList.add('is-selected');
+      } else if (info.related.includes(nid)) {
+        btn.classList.add('is-related');
+      } else {
+        btn.classList.add('is-dim');
+      }
+    });
+
+    allFlows.forEach(chip => {
+      const fid = chip.getAttribute('data-flow');
+      chip.classList.toggle('is-active', info.flows.includes(fid));
+    });
+
+    const bar = document.getElementById('archDetail');
+    bar.querySelector('.arch-detail-meta').innerHTML =
+      '<strong>' + info.title + '：</strong>' + info.desc;
+    document.getElementById('archResetBtn').style.display = 'inline-flex';
+  }
+
+  function resetArchSelection() {
+    activeNodeId = null;
+    document.querySelectorAll('.arch-node').forEach(btn => {
+      btn.classList.remove('is-selected', 'is-related', 'is-dim');
+    });
+    document.querySelectorAll('.flow-chip').forEach(chip => {
+      chip.classList.remove('is-active');
+    });
+    const bar = document.getElementById('archDetail');
+    bar.querySelector('.arch-detail-meta').innerHTML =
+      '<strong>全景说明：</strong>所有核心业务与任务统一收口在中间层「ArgiAI 轻量化自研核心」，外部 ERP、解析工具、电子签、商城与小蓝云一律通过标准化协议与审批门松耦合对接。';
+    document.getElementById('archResetBtn').style.display = 'none';
+  }
+
+  // ---------- Matrix Filter ----------
+  function filterMatrix(status, btn) {
+    document.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+
+    document.querySelectorAll('.group-block').forEach(group => {
+      let visibleInGroup = 0;
+      group.querySelectorAll('tbody tr').forEach(row => {
+        const st = row.getAttribute('data-status');
+        const show = status === 'all' || st === status;
+        row.classList.toggle('hidden-row', !show);
+        if (show) visibleInGroup++;
+      });
+      group.style.display = visibleInGroup > 0 ? '' : 'none';
+    });
+  }
+
+  // ---------- Interactive Client Decisions ----------
+  const decisions = {
+    D1: { name: 'ERP 底座策略', choice: '', note: '' },
+    D2: { name: '工程资料图纸与招采仓储深化顺序', choice: '', note: '' },
+    D3: { name: '真实测试数据与外部沙箱供给', choice: '', note: '' },
+    D4: { name: '小蓝云发单范围与三方身份隔离', choice: '', note: '' },
+    D5: { name: '交易商城与全站 UI 二期排期', choice: '', note: '' }
+  };
+
+  function pickDecision(id, choice, isPositive, el) {
+    decisions[id].choice = choice;
+    const row = el.closest('.decision-row');
+    row.querySelectorAll('.d-opt').forEach(b => b.classList.remove('selected-ok', 'selected-adj'));
+    el.classList.add(isPositive ? 'selected-ok' : 'selected-adj');
+    updateDecisionProgress();
+  }
+
+  function setNote(id, value) {
+    decisions[id].note = value.trim();
+  }
+
+  function approveAll() {
+    const defaults = { D1: '同意', D2: '同意', D3: '确认排期', D4: '同意', D5: '同意' };
+    Object.keys(defaults).forEach(id => {
+      const row = document.querySelector('.decision-row[data-id="' + id + '"]');
+      const firstBtn = row.querySelector('.d-opt');
+      pickDecision(id, defaults[id], true, firstBtn);
+    });
+    showToast('已全部勾选推荐方案，可点击「一键复制拍板结果」发回微信');
+  }
+
+  function updateDecisionProgress() {
+    const done = Object.values(decisions).filter(d => d.choice).length;
+    document.getElementById('doneCount').textContent = done;
+    document.getElementById('progressFill').style.width = (done / 5 * 100) + '%';
+  }
+
+  function copyReceipt() {
+    const lines = ['【ArgiAI 开源技术路线与架构取舍 · 拍板确认回执】'];
+    Object.keys(decisions).forEach(id => {
+      const d = decisions[id];
+      const status = d.choice || '待确认';
+      const note = d.note ? '（备注：' + d.note + '）' : '';
+      lines.push(id + ' ' + d.name + '：' + status + note);
+    });
+    const text = lines.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        showToast('已复制 5 项拍板结果，可直接粘贴到微信发送');
+      }).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('已复制 5 项拍板结果，可直接粘贴到微信发送');
+    } catch (e) {
+      showToast('复制失败，请手动截图或打印本页');
+    }
+    document.body.removeChild(ta);
+  }
+
+  // ---------- Scroll-Spy Active Nav ----------
+  const navLinks = Array.from(document.querySelectorAll('.nav-links a'));
+  const sections = navLinks.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY + 120;
+    let current = sections[0];
+    for (const sec of sections) {
+      if (sec.offsetTop <= y) current = sec;
+    }
+    if (!current) return;
+    navLinks.forEach(a => {
+      a.classList.toggle('active', a.getAttribute('href') === '#' + current.id);
+    });
+  }, { passive: true });
+</script>
+</body>
+</html>
