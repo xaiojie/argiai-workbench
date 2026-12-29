@@ -16,7 +16,6 @@ from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 _AUTH_PATHS = frozenset({
@@ -266,32 +265,72 @@ class SecurityGuard:
             }
 
 
+def _headers_from_scope(scope: dict[str, Any]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in scope.get("headers") or ():
+        key = k.decode("latin-1").lower()
+        val = v.decode("latin-1")
+        if key not in out:
+            out[key] = val
+    return out
+
+
+def _client_ip_from_scope(scope: dict[str, Any], headers: dict[str, str]) -> str:
+    xff = (headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first[:64]
+    xri = (headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri[:64]
+    client = scope.get("client")
+    if client and len(client) >= 1 and client[0]:
+        return str(client[0])[:64]
+    return "127.0.0.1"
+
+
+def _is_enforced_scope(guard: SecurityGuard, scope: dict[str, Any]) -> bool:
+    flag = (os.environ.get("ARGI_RATE_LIMIT") or "").strip().lower()
+    if flag in ("off", "0", "false", "no"):
+        return False
+    if flag in ("on", "1", "true", "yes"):
+        return True
+    client = scope.get("client")
+    if client and len(client) >= 1 and str(client[0]) == "testclient":
+        return False
+    return True
+
+
 def _apply_security_headers(response) -> None:
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
 
 
-class SecurityGuardMiddleware(BaseHTTPMiddleware):
-    """FastAPI 入口级限流、异常大包拦截与安全响应头中间件。"""
+class SecurityGuardMiddleware:
+    """纯 ASGI 零缓冲入口级限流、异常大包拦截与安全响应头中间件（对 SSE 流式与 WebSocket 零干扰）。"""
 
     def __init__(self, app, guard: SecurityGuard):
-        super().__init__(app)
+        self.app = app
         self.guard = guard
 
-    async def dispatch(self, request, call_next):
-        path = request.url.path
-        method = request.method.upper()
-        if method == "OPTIONS":
-            resp = await call_next(request)
-            _apply_security_headers(resp)
-            return resp
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
 
-        ip = extract_client_ip(request)
-        if self.guard.is_enforced(request):
+        path = scope.get("path") or ""
+        method = (scope.get("method") or "GET").upper()
+        extra_headers: list[tuple[bytes, bytes]] = []
+
+        if method != "OPTIONS" and _is_enforced_scope(self.guard, scope):
+            headers = _headers_from_scope(scope)
+            ip = _client_ip_from_scope(scope, headers)
+
             # 1. 请求体大小前置保护（按 Content-Length 毫秒级拦截）
-            cl_hdr = request.headers.get("content-length")
-            if cl_hdr and cl_hdr.isdigit():
+            cl_hdr = headers.get("content-length", "")
+            if cl_hdr.isdigit():
                 cl_val = int(cl_hdr)
                 is_upload = any(m in path for m in _UPLOAD_PATH_MARKERS)
                 max_bytes = self.guard.max_upload_body_bytes if is_upload else self.guard.max_json_body_bytes
@@ -306,7 +345,8 @@ class SecurityGuardMiddleware(BaseHTTPMiddleware):
                         status_code=413,
                     )
                     _apply_security_headers(resp)
-                    return resp
+                    await resp(scope, receive, send)
+                    return
 
             # 2. 分级滑动窗口限流
             tier = self.guard.classify_request(method, path)
@@ -327,13 +367,28 @@ class SecurityGuardMiddleware(BaseHTTPMiddleware):
                         },
                     )
                     _apply_security_headers(resp)
-                    return resp
-                resp = await call_next(request)
-                resp.headers["X-RateLimit-Limit"] = str(limit)
-                resp.headers["X-RateLimit-Remaining"] = str(remaining)
-                _apply_security_headers(resp)
-                return resp
+                    await resp(scope, receive, send)
+                    return
+                extra_headers.append((b"x-ratelimit-limit", str(limit).encode("ascii")))
+                extra_headers.append((b"x-ratelimit-remaining", str(remaining).encode("ascii")))
 
-        resp = await call_next(request)
-        _apply_security_headers(resp)
-        return resp
+        async def send_with_headers(message):
+            if message.get("type") == "http.response.start":
+                raw_headers = list(message.get("headers") or [])
+                existing = {k.lower() for k, _ in raw_headers}
+                for k, v in extra_headers:
+                    if k not in existing:
+                        raw_headers.append((k, v))
+                        existing.add(k)
+                for k, v in (
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"SAMEORIGIN"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                ):
+                    if k not in existing:
+                        raw_headers.append((k, v))
+                        existing.add(k)
+                message = {**message, "headers": raw_headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
