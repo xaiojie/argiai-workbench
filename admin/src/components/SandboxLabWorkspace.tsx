@@ -640,7 +640,7 @@ export const SandboxLabWorkspace: React.FC<{
                   )}
 
                   {/* Quick Clickable Changed Files & Redline Pill */}
-                  {selectedRun.status !== 'queued' && selectedRun.status !== 'running' && (
+                  {(selectedRun.status === 'ready_for_review' || selectedRun.status === 'approved' || selectedRun.status === 'discarded') && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <button
                         type="button"

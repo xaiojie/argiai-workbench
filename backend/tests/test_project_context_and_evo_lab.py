@@ -237,6 +237,12 @@ def test_evo_lab_rbac_rules_baseline_and_isolated_sandbox_patch(client, tmp_path
     assert s2.status_code == 200
     assert svc.get_config(mask=False)["external_api_key"] == "sk-test-external-key-99887766"
 
+    # 5b. 验证平台模型客户端构建支持 override_model 且不触发参数签名错误
+    plat_client, plat_src, plat_model = svc._make_llm_client(
+        tenant_id="default", model_source="platform", override_model="deepseek-chat"
+    )
+    assert plat_src == "platform" and plat_model and plat_client is not None
+
     # 6. 正向演进：在隔离沙箱内合法修改 docs/guide.md，不改原仓库，产出真 Diff 与可下载补丁
     good_agent = _MockCodingAgentClient([
         {

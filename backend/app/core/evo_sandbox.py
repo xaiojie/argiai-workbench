@@ -427,11 +427,18 @@ class EvoSandboxService:
             client = OpenAICompatClient(base_url=base_url, api_key=api_key, default_model=mdl or "gpt-4o-mini", timeout_s=120)
             return client, "external", client.default_model
 
-        # 平台已有模型（支持显式传 model_key 或租户默认模型）
+        # 平台已有模型（支持传 model_key、模型名或租户默认模型）
+        override: dict[str, Any] | None = None
         if override_model:
-            mc = self.ctn.make_model_client(tenant_id=tenant_id, model_key=override_model)
-            return mc, "platform", mc.default_model
-        mc = self.ctn.make_model_client(tenant_id=tenant_id)
+            try:
+                resolved = self.ctn.resolve_model_selection(override_model, tenant_id=tenant_id)
+                if resolved and resolved.get("base_url"):
+                    override = resolved
+                else:
+                    override = {"model": override_model}
+            except Exception:
+                override = {"model": override_model}
+        mc = self.ctn.make_model_client(override=override, tenant_id=tenant_id)
         return mc, "platform", mc.default_model
 
     def probe_model(self, patch: dict[str, Any] | None = None, *, tenant_id: str) -> dict[str, Any]:
