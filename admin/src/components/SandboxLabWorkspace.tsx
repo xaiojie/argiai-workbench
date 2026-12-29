@@ -840,37 +840,41 @@ export const SandboxLabWorkspace: React.FC<{
                             <span className="text-muted font-mono text-[10px] truncate">{selectedRun.model_name || activeModelLabel}</span>
                           </div>
 
-                          {/* Live / Collapsible Step Progress */}
-                          {tSteps.length > 0 && (
-                            <details
-                              open={tRunning || tFailed}
-                              className="rounded-xl border border-line bg-panel/50 px-3 py-2 text-xs min-w-0"
-                            >
-                              <summary className="cursor-pointer select-none flex items-center justify-between text-[11px] text-muted font-medium">
-                                <span className="inline-flex items-center gap-1.5">
-                                  {tRunning ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                                  ) : tFailed ? (
-                                    <XCircle className="w-3.5 h-3.5 text-red-500" />
-                                  ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                  )}
-                                  执行轨迹（{tSteps.length} 步）
-                                </span>
-                                <span className="text-[10px]">展开</span>
-                              </summary>
-                              <div className="mt-2 pt-2 border-t border-line/70 space-y-1 font-mono text-[11px] max-h-48 overflow-y-auto">
-                                {tSteps.map((st: any, i: number) => (
-                                  <div key={i} className="flex items-start gap-1.5">
-                                    <span className={st.ok === false ? 'text-red-500' : 'text-emerald-600'}>
-                                      {st.ok === false ? '✗' : '•'}
-                                    </span>
-                                    <span className="text-ink/85 break-all">{st.detail}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </details>
-                          )}
+                          {/* Live / Collapsible Step Progress (filter noisy think ticks for clean readable count) */}
+                          {tSteps.length > 0 && (() => {
+                            const visibleSteps = tSteps.filter((st: any) => st.phase !== 'agent_think' && st.phase !== 'queued' && st.phase !== 'continue_queued' && st.phase !== 'rules_loaded');
+                            const shownSteps = visibleSteps.length > 0 ? visibleSteps : tSteps;
+                            return (
+                              <details
+                                open={tRunning || tFailed}
+                                className="rounded-xl border border-line bg-panel/50 px-3 py-2 text-xs min-w-0"
+                              >
+                                <summary className="cursor-pointer select-none flex items-center justify-between text-[11px] text-muted font-medium">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    {tRunning ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                                    ) : tFailed ? (
+                                      <XCircle className="w-3.5 h-3.5 text-red-500" />
+                                    ) : (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                    )}
+                                    执行过程（{shownSteps.length} 步）
+                                  </span>
+                                  <span className="text-[10px]">展开</span>
+                                </summary>
+                                <div className="mt-2 pt-2 border-t border-line/70 space-y-1 font-mono text-[11px] max-h-48 overflow-y-auto">
+                                  {shownSteps.map((st: any, i: number) => (
+                                    <div key={i} className="flex items-start gap-1.5">
+                                      <span className={st.ok === false ? 'text-red-500' : 'text-emerald-600'}>
+                                        {st.ok === false ? '✗' : '•'}
+                                      </span>
+                                      <span className="text-ink/85 break-all">{st.detail}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
+                            );
+                          })()}
 
                           {turn.error_text && (
                             <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-700 dark:text-red-300 break-words">

@@ -190,13 +190,13 @@ SANDBOX_AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_code",
-            "description": "在隔离沙箱代码库中按关键词检索相关代码行。",
+            "description": "在隔离沙箱代码库的目录或单个文件中按关键词/正则（支持 | 或匹配）检索代码，返回命中行号与前后上下文。",
             "parameters": {
                 "type": "object",
                 "required": ["query"],
                 "properties": {
-                    "query": {"type": "string", "description": "搜索关键词"},
-                    "path": {"type": "string", "description": "可选，限定子目录路径"},
+                    "query": {"type": "string", "description": "搜索关键词或正则表达式（如 `今天要处理|<h3`）"},
+                    "path": {"type": "string", "description": "可选，限定子目录或单个文件路径"},
                 },
             },
         },
@@ -770,28 +770,55 @@ class EvoSandboxService:
                 if not q:
                     return False, "搜索关键词不能为空"
                 sub = str(args.get("path") or "")
-                base_dir = _safe_resolve_under(repo_dir, sub)
-                if not base_dir.exists():
-                    return False, f"目录不存在：{sub}"
-                hits: list[str] = []
-                q_low = q.lower()
-                for fp in base_dir.rglob("*"):
-                    if fp.is_dir() or _is_excluded_name(fp.name, False):
-                        continue
-                    if any(part in _EXCLUDED_DIR_NAMES for part in fp.relative_to(repo_dir).parts[:-1]):
-                        continue
+                base_target = _safe_resolve_under(repo_dir, sub)
+                if not base_target.exists():
+                    return False, f"路径不存在：{sub}"
+                try:
+                    rx = re.compile(q, re.IGNORECASE)
+                except re.error:
+                    rx = re.compile(re.escape(q), re.IGNORECASE)
+
+                # 支持传入单个文件或目录（此前对文件调用 rglob("*") 会误返回空列表）
+                if base_target.is_file():
+                    candidates = [base_target]
+                else:
+                    candidates = [
+                        fp
+                        for fp in base_target.rglob("*")
+                        if fp.is_file()
+                        and not _is_excluded_name(fp.name, False)
+                        and not any(part in _EXCLUDED_DIR_NAMES for part in fp.relative_to(repo_dir).parts[:-1])
+                    ]
+
+                matches: list[tuple[str, int, list[str]]] = []
+                for fp in candidates:
                     try:
-                        if fp.stat().st_size > 512 * 1024:
+                        if _is_excluded_name(fp.name, False) or fp.stat().st_size > 512 * 1024:
                             continue
-                        for idx, line in enumerate(fp.read_text("utf-8", errors="ignore").splitlines(), 1):
-                            if q_low in line.lower():
-                                rel_fp = str(fp.relative_to(repo_dir)).replace("\\", "/")
-                                hits.append(f"{rel_fp}:{idx}: {line.strip()[:160]}")
-                                if len(hits) >= 40:
-                                    return True, "\n".join(hits)
+                        lines = fp.read_text("utf-8", errors="ignore").splitlines()
+                        rel_fp = str(fp.relative_to(repo_dir)).replace("\\", "/")
+                        for idx, line in enumerate(lines, 1):
+                            if rx.search(line):
+                                lo = max(1, idx - 2)
+                                hi = min(len(lines), idx + 2)
+                                ctx = [
+                                    f"{'>' if ln == idx else ' '} {ln}: {lines[ln - 1][:180]}"
+                                    for ln in range(lo, hi + 1)
+                                ]
+                                matches.append((rel_fp, idx, ctx))
+                                if len(matches) >= 30:
+                                    break
+                        if len(matches) >= 30:
+                            break
                     except Exception:
                         continue
-                return True, "\n".join(hits) or f"未找到匹配项：{q}"
+                if not matches:
+                    return True, f"未找到匹配项：{q}（范围：{sub or '全仓'}，建议换更短关键词或用 | 组合多个候选词）"
+                if len(matches) <= 10:
+                    blocks = [f"[{fp}:{ln}]\n" + "\n".join(ctx) for fp, ln, ctx in matches]
+                    return True, f"共命中 {len(matches)} 处（含前后2行上下文）：\n" + "\n\n".join(blocks)[:11000]
+                compact = [f"{fp}:{ln}: {ctx[min(2, len(ctx)-1)].split(':', 1)[-1].strip()}" for fp, ln, ctx in matches]
+                return True, f"共命中 {len(matches)} 处：\n" + "\n".join(compact)[:11000]
 
             if name == "edit_file":
                 rel = str(args.get("path") or "").strip()
@@ -1061,13 +1088,13 @@ class EvoSandboxService:
             "你是 ArgiAI 独立沙箱研发实验室的高级全栈研发 Agent。\n"
             "你当前运行在**完全隔离的临时代码沙箱副本**内，所有修改仅作用于该隔离沙箱并自动编译供右侧预览，绝不触碰生产环境。\n\n"
             "【核心交互原则 — 必须严格遵守】\n"
-            "1. **直接听懂大白话并立即动手改代码**：用户会像日常沟通一样直接提需求（不会给你精确文件路径，例如「把新对话标题改成 xxx」「把按钮颜色调深」「把刚才那句话再换成 yyy」）。你必须自己用 `search_code` / `list_files` 快速定位文件，并在 1~3 步内直接调用 `edit_file` 或 `write_file` 完成修改。\n"
-            "2. **严禁光分析不改代码**：只要用户表达了修改/调整/新增意图，就必须在沙箱内实际调用 `edit_file` / `write_file` 落盘改动。若用户凭记忆描述的旧文案与源码中略有差异（例如引号、标点、省略了几个字），结合上下文找到最匹配的目标元素直接改掉，并在回复里简明说明改了哪一处即可，不要因为字面少一个标点就放弃修改！\n"
+            "1. **快准狠、少废话**：用户会直接用日常大白话提需求（不会给文件路径）。`search_code` 支持传单个文件或目录、支持 `|` 正则且自动附带前后上下文——拿到精确行后**立刻调用 `edit_file` 完成修改**，简单改文案/样式务必在 **2~3 轮内改完并收尾**，不要反复空搜或多余复查。\n"
+            "2. **严禁光分析不改代码**：只要用户表达了修改/调整/新增意图，就必须在沙箱内实际调用 `edit_file` / `write_file` 落盘改动。若用户凭记忆描述的旧文案与源码略有出入（例如说「欢迎标题」而源码是「今天要处理什么工作？」），结合上下文直接定位对应组件改掉并简明说明即可。\n"
             "3. **同一会话连续迭代**：多轮对话共享同一个沙箱目录，你在前一轮改过的内容已经真实存在于当前沙箱文件里，后续轮次直接读取并继续修改即可。\n"
-            "4. **回复简洁直白**：改完后用 3~6 行简洁中文说明「改了什么文件、怎么改的、右侧预览即可看效果」，不要输出冗长八股文或超宽 Markdown 表格。\n\n"
+            "4. **回复简洁直白**：改完后用 2~4 行简洁中文说明「改了什么文件、改成了什么」，不要输出冗长八股文或超宽 Markdown 表格。\n\n"
             "【ArgiAI 四端高频文件速查地图】\n"
             "- AI 工作台（`frontend/src/`）：\n"
-            "  - `frontend/src/components/WorkspaceChat.tsx`：主对话区、新对话空状态欢迎标题与快捷提示词、输入框与模型切换\n"
+            "  - `frontend/src/components/WorkspaceChat.tsx`：主对话区、新对话空状态欢迎主标题（`messages.length === 0` 分支的 `<h3>`）与快捷提示词、输入框与模型切换\n"
             "  - `frontend/src/components/Sidebar.tsx`：左侧导航栏、会话列表、行业工作区入口、积分余额卡片\n"
             "  - `frontend/src/components/ProjectsView.tsx`：项目列表、项目详情、专属知识库与交付物\n"
             "  - `frontend/src/components/TasksView.tsx`：任务中心\n"
@@ -1540,12 +1567,21 @@ class EvoSandboxService:
                         p_arg = str(targs.get("path") or "").strip()
                         if p_arg and p_arg not in turn_touched_files:
                             turn_touched_files.append(p_arg)
-                    arg_hint = str(targs.get("path") or targs.get("query") or "")[:80]
-                    _push_step(
-                        f"tool:{tname}",
-                        f"{tname}({arg_hint}) → {'成功' if ok_t else '拦截/失败：' + out_t[:140]}",
-                        ok=ok_t,
-                    )
+                    if tname == "search_code":
+                        q_hint = str(targs.get("query") or "")[:36]
+                        p_hint = str(targs.get("path") or "全仓")[:48]
+                        first_ln = (out_t.splitlines()[0] if out_t else "")[:60]
+                        step_msg = f"检索「{q_hint}」({p_hint}) → {first_ln}" if ok_t else f"检索失败：{out_t[:120]}"
+                    elif tname == "edit_file":
+                        step_msg = f"修改文件 {targs.get('path', '')} → {'成功' if ok_t else '失败：' + out_t[:120]}"
+                    elif tname == "write_file":
+                        step_msg = f"写入文件 {targs.get('path', '')} → {'成功' if ok_t else '失败：' + out_t[:120]}"
+                    elif tname == "read_file":
+                        step_msg = f"读取文件 {targs.get('path', '')} → {'成功' if ok_t else '失败：' + out_t[:120]}"
+                    else:
+                        arg_hint = str(targs.get("path") or targs.get("query") or "")[:60]
+                        step_msg = f"{tname}({arg_hint}) → {'成功' if ok_t else '失败：' + out_t[:120]}"
+                    _push_step(f"tool:{tname}", step_msg, ok=ok_t)
                     tool_reply = out_t[:12000]
                     if looks_like_edit and not did_mutate and step_idx == max_steps - 2:
                         tool_reply += "\n\n[系统提示] 剩余步数不多，下一步请直接调用 edit_file/write_file 完成用户的修改要求。"

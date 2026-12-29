@@ -382,6 +382,15 @@ def test_evo_lab_multiturn_same_sandbox_rollback_assets_and_health_cache(client,
     assert not (sbx_repo / ".env").exists()
     assert "欢迎来到沙箱第一版" in (sbx_repo / "frontend" / "src" / "Welcome.tsx").read_text("utf-8")
 
+    # 回归验证：search_code 传入单个文件路径 + 正则 OR 查询时必须命中并返回上下文（不再因 rglob 返回空）
+    ok_sc, out_sc = svc._execute_tool(
+        sbx_repo,
+        ["frontend/src"],
+        "search_code",
+        {"path": "frontend/src/Welcome.tsx", "query": "不存在词|沙箱第一版"},
+    )
+    assert ok_sc and "共命中 1 处" in out_sc and "欢迎来到沙箱第一版" in out_sc, out_sc
+
     # 模拟 Turn 1 编译期间残留的 node_modules 软链场景：验证绝不会被 Turn 2 git diff / 红线误报
     nm_dummy_target = tmp_path / "dummy_nm"
     nm_dummy_target.mkdir(exist_ok=True)
