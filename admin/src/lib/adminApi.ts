@@ -858,6 +858,16 @@ export const adminApi = {
     req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}`),
   startEvoLabRun: (body: { title: string; goal: string; scope_paths?: string[]; model_source?: string; model_name?: string }) =>
     req<{ item: any }>('/api/evo-lab/runs', { method: 'POST', body: JSON.stringify(body) }),
+  continueEvoLabRun: (runId: string, body: { message: string; scope_paths?: string[]; model_source?: string; model_name?: string }) =>
+    req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}/continue`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  rollbackEvoLabRun: (runId: string, commit_sha = '') =>
+    req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ commit_sha }),
+    }),
   reviewEvoLabRun: (runId: string, decision: 'approve' | 'discard') =>
     req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}/review`, {
       method: 'POST',

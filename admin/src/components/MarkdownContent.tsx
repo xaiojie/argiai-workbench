@@ -71,7 +71,7 @@ function renderInline(text: string, highlightMentions = false): React.ReactNode[
       nodes.push(
         <code
           key={key++}
-          className="px-1 py-0.5 mx-0.5 rounded bg-brand-soft text-brand font-mono text-[11px]"
+          className="px-1 py-0.5 mx-0.5 rounded bg-slate-100 dark:bg-slate-800 text-blue-700 dark:text-blue-300 font-mono text-[11px] break-all"
         >
           {token.slice(1, -1)}
         </code>,
@@ -323,12 +323,12 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
           }
           if (b.type === 'table') {
             return (
-              <div key={idx} className="overflow-x-auto my-1.5 rounded-lg border border-line">
+              <div key={idx} className="w-full max-w-full overflow-x-auto my-1.5 rounded-lg border border-line">
                 <table className="w-full text-[11px] border-collapse">
                   <thead className="bg-panel text-left">
                     <tr>
                       {b.headers.map((h, i) => (
-                        <th key={i} className="px-2.5 py-1.5 font-semibold text-ink border-b border-line">
+                        <th key={i} className="px-2 py-1.5 font-semibold text-ink border-b border-line whitespace-nowrap">
                           {renderInline(h, highlightMentions)}
                         </th>
                       ))}
@@ -338,7 +338,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = React.memo(
                     {b.rows.map((row, rIdx) => (
                       <tr key={rIdx} className="border-b last:border-b-0 border-line">
                         {row.map((cell, cIdx) => (
-                          <td key={cIdx} className="px-2.5 py-1.5 text-ink/90">
+                          <td key={cIdx} className="px-2 py-1.5 text-ink/90 break-words align-top">
                             {renderInline(cell, highlightMentions)}
                           </td>
                         ))}

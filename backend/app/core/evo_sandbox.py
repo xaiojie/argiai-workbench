@@ -61,7 +61,8 @@ _EXCLUDED_FILE_NAMES = frozenset({
     ".DS_Store",
 })
 
-_EXCLUDED_SUFFIXES = (
+# 严禁进入沙箱拷贝的敏感/二进制大文件（保留 .png/.jpg/.webp/.svg/.woff/.woff2 等前端静态资源，避免沙箱编译预览裂图）
+_EXCLUDED_COPY_SUFFIXES = (
     ".db",
     ".db-wal",
     ".db-shm",
@@ -79,12 +80,20 @@ _EXCLUDED_SUFFIXES = (
     ".gz",
     ".mp4",
     ".mov",
+)
+
+# 禁止 Agent 当作文本读取/检索/改写的二进制资源后缀
+_EXCLUDED_TEXT_SUFFIXES = _EXCLUDED_COPY_SUFFIXES + (
     ".png",
     ".jpg",
     ".jpeg",
     ".webp",
+    ".gif",
+    ".ico",
     ".woff",
     ".woff2",
+    ".ttf",
+    ".eot",
 )
 
 # 禁止沙箱 Agent 写入的受保护路径/文件
@@ -123,10 +132,19 @@ DEFAULT_LAB_CONFIG: dict[str, Any] = {
     "external_base_url": "",
     "external_api_key": "",
     "external_model": "",
-    "max_steps": 8,
+    "max_steps": 16,
     "auto_run_checks": True,
-    "default_scope_paths": ["backend/app", "frontend/src", "admin/src", "docs"],
+    "default_scope_paths": [
+        "backend/app",
+        "frontend/src",
+        "im/src",
+        "community/src",
+        "admin/src",
+        "docs",
+    ],
 }
+
+_RE_EDIT_INTENT = re.compile(r"(改|换|加|添|删|去|调|修|写|替换|新增|移除|隐藏|显示|颜色|样式|文案|标题|按钮|页面|组件|布局)")
 
 # 安全红线正则
 _RE_SECRET_KEY = re.compile(
@@ -221,13 +239,14 @@ def _utcnow() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _is_excluded_name(name: str, is_dir: bool) -> bool:
+def _is_excluded_name(name: str, is_dir: bool, *, allow_assets: bool = False) -> bool:
     if is_dir:
         return name in _EXCLUDED_DIR_NAMES
     low = name.lower()
     if low in _EXCLUDED_FILE_NAMES or low.startswith(".env."):
         return True
-    return any(low.endswith(suf) for suf in _EXCLUDED_SUFFIXES)
+    suffixes = _EXCLUDED_COPY_SUFFIXES if allow_assets else _EXCLUDED_TEXT_SUFFIXES
+    return any(low.endswith(suf) for suf in suffixes)
 
 
 def _safe_resolve_under(base: Path, rel: str) -> Path:
@@ -407,7 +426,7 @@ class EvoSandboxService:
                     continue
                 clean[k] = val
         if "max_steps" in patch and patch["max_steps"] is not None:
-            clean["max_steps"] = max(2, min(16, int(patch["max_steps"])))
+            clean["max_steps"] = max(4, min(24, int(patch["max_steps"])))
         if "auto_run_checks" in patch and patch["auto_run_checks"] is not None:
             clean["auto_run_checks"] = bool(patch["auto_run_checks"])
         if "default_scope_paths" in patch and isinstance(patch["default_scope_paths"], list):
@@ -609,7 +628,22 @@ class EvoSandboxService:
     # 独立沙箱创建、受控研发 Agent 执行与红线自动验证
     # ------------------------------------------------------------------
 
-    def _provision_isolated_sandbox(self, run_id: str) -> tuple[Path, str]:
+    def _git_head_full(self, path: Path) -> str:
+        try:
+            proc = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=str(path),
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            if proc.returncode == 0:
+                return proc.stdout.strip()[:64]
+        except Exception:
+            pass
+        return ""
+
+    def _provision_isolated_sandbox(self, run_id: str) -> tuple[Path, str, str]:
         base, _, commit = self.resolve_baseline_root()
         run_root = (self.sandboxes_root / run_id).resolve()
         repo_dir = run_root / "repo"
@@ -624,7 +658,8 @@ class EvoSandboxService:
                 if entry.is_symlink():
                     continue
                 is_dir = entry.is_dir()
-                if _is_excluded_name(entry.name, is_dir):
+                # allow_assets=True：完整保留 public/ 与 src/ 下的 png/jpg/svg/webp/woff2 等前端静态资源，避免沙箱编译预览裂图
+                if _is_excluded_name(entry.name, is_dir, allow_assets=True):
                     continue
                 target = dst / entry.name
                 if is_dir:
@@ -632,7 +667,7 @@ class EvoSandboxService:
                     _copy_tree(entry, target, depth + 1)
                 else:
                     try:
-                        if entry.stat().st_size <= 2 * 1024 * 1024:
+                        if entry.stat().st_size <= 5 * 1024 * 1024:
                             # 使用 copyfile 而非 copy2：即使基线镜像为只读 0444，沙箱内副本仍可正常编辑与清理
                             shutil.copyfile(entry, target)
                     except Exception:
@@ -640,6 +675,17 @@ class EvoSandboxService:
 
         _copy_tree(base, repo_dir)
 
+        # 写入沙箱专用 .gitignore，避免 vite build 临时创建的 node_modules 软链或 dist 污染多轮 Git Diff 与 Checkpoints
+        gi_path = repo_dir / ".gitignore"
+        gi_extra = "\n# evo-sandbox auto ignore\nnode_modules/\n**/node_modules/\ndist/\n**/dist/\n.DS_Store\n"
+        try:
+            existing_gi = gi_path.read_text("utf-8", errors="replace") if gi_path.exists() else ""
+            if "evo-sandbox auto ignore" not in existing_gi:
+                gi_path.write_text(existing_gi.rstrip() + gi_extra, encoding="utf-8")
+        except Exception:
+            pass
+
+        base_sha = ""
         # 初始化独立 Git 仓（与生产仓库彻底断开），若宿主极简镜像无 git 则自动保留原始快照供 difflib 计算
         if shutil.which("git"):
             subprocess.run(["git", "init", "-q"], cwd=str(repo_dir), check=True, timeout=15)
@@ -652,12 +698,28 @@ class EvoSandboxService:
                 check=True,
                 timeout=30,
             )
+            base_sha = self._git_head_full(repo_dir)
         else:
             snap_dir = run_root / "baseline_copy"
             if snap_dir.exists():
                 shutil.rmtree(snap_dir, ignore_errors=True)
             shutil.copytree(repo_dir, snap_dir)
-        return repo_dir, commit
+        return repo_dir, commit, base_sha
+
+    def _git_commit_turn(self, repo_dir: Path, turn_idx: int, label: str) -> tuple[str, bool]:
+        """将当前轮次沙箱改动提交为隔离 Git 检查点（不影响生产仓），返回 (commit_sha, had_changes)。"""
+        if not (shutil.which("git") and (repo_dir / ".git").exists()):
+            return "", False
+        try:
+            subprocess.run(["git", "add", "-A"], cwd=str(repo_dir), capture_output=True, timeout=20)
+            st = subprocess.run(["git", "status", "--porcelain"], cwd=str(repo_dir), capture_output=True, text=True, timeout=10)
+            if not (st.stdout or "").strip():
+                return self._git_head_full(repo_dir), False
+            msg = f"turn-{turn_idx}: {(label or 'sandbox edit').replace(chr(10), ' ')[:72]}"
+            subprocess.run(["git", "commit", "-q", "-m", msg], cwd=str(repo_dir), capture_output=True, check=True, timeout=20)
+            return self._git_head_full(repo_dir), True
+        except Exception:
+            return self._git_head_full(repo_dir), False
 
     def _is_write_allowed(self, rel_path: str, scope_paths: list[str]) -> tuple[bool, str]:
         norm = rel_path.strip().lstrip("/").replace("\\", "/")
@@ -772,16 +834,19 @@ class EvoSandboxService:
         repo_dir: Path,
         scope_paths: list[str],
         *,
+        base_sha: str = "",
         run_checks: bool = True,
     ) -> tuple[list[dict[str, Any]], str, list[dict[str, Any]], bool, list[dict[str, Any]]]:
-        """提取沙箱内真实 Git Diff、执行语法/单测校验及 4 项安全红线静态扫描。"""
+        """提取沙箱内真实累计 Git Diff（支持多轮检查点）、执行语法/单测校验及 4 项安全红线静态扫描。"""
         diff_text = ""
         changed_files: list[dict[str, Any]] = []
         if shutil.which("git") and (repo_dir / ".git").exists():
             # 把新文件加入暂存区（intent-to-add）以便 git diff 完整输出新增文件内容
             subprocess.run(["git", "add", "-N", "."], cwd=str(repo_dir), capture_output=True, timeout=15)
+            diff_cmd = ["git", "diff", "--no-color", base_sha] if base_sha else ["git", "diff", "--no-color"]
+            numstat_cmd = ["git", "diff", "--numstat", base_sha] if base_sha else ["git", "diff", "--numstat"]
             diff_proc = subprocess.run(
-                ["git", "diff", "--no-color"],
+                diff_cmd,
                 cwd=str(repo_dir),
                 capture_output=True,
                 text=True,
@@ -791,7 +856,7 @@ class EvoSandboxService:
             diff_text = diff_proc.stdout or ""
 
             numstat_proc = subprocess.run(
-                ["git", "diff", "--numstat"],
+                numstat_cmd,
                 cwd=str(repo_dir),
                 capture_output=True,
                 text=True,
@@ -929,21 +994,92 @@ class EvoSandboxService:
 
         return changed_files, diff_text[:180000], checks, redline_passed, redline_findings
 
+    def _thread_path(self, run_id: str) -> Path:
+        return (self.sandboxes_root / run_id / "thread.json").resolve()
+
+    def _read_thread(self, run_id: str, run: dict[str, Any] | None = None) -> dict[str, Any]:
+        tp = self._thread_path(run_id)
+        if tp.exists():
+            try:
+                data = json.loads(tp.read_text("utf-8"))
+                if isinstance(data, dict):
+                    data.setdefault("base_sha", "")
+                    data.setdefault("turns", [])
+                    data.setdefault("checkpoints", [])
+                    return data
+            except Exception:
+                pass
+        # 兼容早期单轮历史记录：动态构造首轮会话结构
+        if run:
+            return {
+                "base_sha": "",
+                "turns": [
+                    {
+                        "turn_id": "T1",
+                        "idx": 1,
+                        "user_message": str(run.get("goal") or ""),
+                        "assistant_reply": str(run.get("plan_summary") or ""),
+                        "status": str(run.get("status") or "ready_for_review"),
+                        "started_at": str(run.get("created_at") or ""),
+                        "finished_at": str(run.get("updated_at") or ""),
+                        "steps": list(run.get("steps") or []),
+                        "changed_files": list(run.get("changed_files") or []),
+                        "commit_sha": "",
+                        "error_text": str(run.get("error_text") or ""),
+                    }
+                ],
+                "checkpoints": [],
+            }
+        return {"base_sha": "", "turns": [], "checkpoints": []}
+
+    def _write_thread(self, run_id: str, data: dict[str, Any]) -> None:
+        tp = self._thread_path(run_id)
+        tp.parent.mkdir(parents=True, exist_ok=True)
+        tp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def get_run_thread_info(self, run: dict[str, Any]) -> dict[str, Any]:
+        run_id = str(run.get("id") or "")
+        thread = self._read_thread(run_id, run) if run_id else {"base_sha": "", "turns": [], "checkpoints": []}
+        sdir = str(run.get("sandbox_dir") or "").strip()
+        repo_ok = bool(sdir and Path(sdir).exists())
+        status = str(run.get("status") or "")
+        cps = list(thread.get("checkpoints") or [])
+        return {
+            "turns": list(thread.get("turns") or []),
+            "checkpoints": cps,
+            "base_sha": str(thread.get("base_sha") or ""),
+            "can_continue": bool(repo_ok and status not in ("discarded", "queued", "running")),
+            "can_rollback": bool(repo_ok and status not in ("discarded", "queued", "running") and len(cps) > 1),
+        }
+
     def _build_lab_system_prompt(self, rules: list[dict[str, Any]], scope_paths: list[str], top_tree: list[str]) -> str:
         rule_blocks = []
         for r in rules:
             rule_blocks.append(f"### [{r['category']}] {r['title']}\n{r['content']}")
         rules_text = "\n\n".join(rule_blocks) or "（暂无自定义规则，请遵守通用工程最佳实践）"
         return (
-            "你是 ArgiAI 独立沙箱研发实验室的高级研发 Agent。\n"
-            "你当前运行在**完全隔离的临时代码沙箱副本**内，所有修改仅生成 Unified Git Diff 补丁供人工审核，不会触碰生产环境。\n\n"
+            "你是 ArgiAI 独立沙箱研发实验室的高级全栈研发 Agent。\n"
+            "你当前运行在**完全隔离的临时代码沙箱副本**内，所有修改仅作用于该隔离沙箱并自动编译供右侧预览，绝不触碰生产环境。\n\n"
+            "【核心交互原则 — 必须严格遵守】\n"
+            "1. **直接听懂大白话并立即动手改代码**：用户会像日常沟通一样直接提需求（不会给你精确文件路径，例如「把新对话标题改成 xxx」「把按钮颜色调深」「把刚才那句话再换成 yyy」）。你必须自己用 `search_code` / `list_files` 快速定位文件，并在 1~3 步内直接调用 `edit_file` 或 `write_file` 完成修改。\n"
+            "2. **严禁光分析不改代码**：只要用户表达了修改/调整/新增意图，就必须在沙箱内实际调用 `edit_file` / `write_file` 落盘改动。若用户凭记忆描述的旧文案与源码中略有差异（例如引号、标点、省略了几个字），结合上下文找到最匹配的目标元素直接改掉，并在回复里简明说明改了哪一处即可，不要因为字面少一个标点就放弃修改！\n"
+            "3. **同一会话连续迭代**：多轮对话共享同一个沙箱目录，你在前一轮改过的内容已经真实存在于当前沙箱文件里，后续轮次直接读取并继续修改即可。\n"
+            "4. **回复简洁直白**：改完后用 3~6 行简洁中文说明「改了什么文件、怎么改的、右侧预览即可看效果」，不要输出冗长八股文或超宽 Markdown 表格。\n\n"
+            "【ArgiAI 四端高频文件速查地图】\n"
+            "- AI 工作台（`frontend/src/`）：\n"
+            "  - `frontend/src/components/WorkspaceChat.tsx`：主对话区、新对话空状态欢迎标题与快捷提示词、输入框与模型切换\n"
+            "  - `frontend/src/components/Sidebar.tsx`：左侧导航栏、会话列表、行业工作区入口、积分余额卡片\n"
+            "  - `frontend/src/components/ProjectsView.tsx`：项目列表、项目详情、专属知识库与交付物\n"
+            "  - `frontend/src/components/TasksView.tsx`：任务中心\n"
+            "  - `frontend/src/components/LoginPage.tsx`：工作台登录页\n"
+            "  - `frontend/src/components/BrandMark.tsx`：ARGI 品牌图标\n"
+            "- Argi IM（`im/src/`）：`im/src/App.tsx`、`im/src/components/`（群聊、私聊、通讯录、数字员工）\n"
+            "- 阿吉社区（`community/src/`）：`community/src/way/`（首页、频道、活动、圈子、详情页）、`community/src/data/`\n"
+            "- 管理后台（`admin/src/`）：`admin/src/App.tsx`、`admin/src/components/`\n"
+            "- 后端接口（`backend/app/`）：`backend/app/routers/`、`backend/app/core/`、`backend/app/store/`\n\n"
             f"【本次授权可修改目录白名单】\n{', '.join(scope_paths)}\n\n"
             f"【代码库顶层目录】\n{', '.join(top_tree[:30])}\n\n"
-            f"【已固化的项目架构、开发规范与红线记忆（必须严格遵守）】\n{rules_text}\n\n"
-            "【工作流程要求】\n"
-            "1. 先使用 `list_files` / `search_code` / `read_file` 定位相关真实代码，绝不凭空臆造文件或接口名；\n"
-            "2. 严格遵循固化规范与目录白名单，使用 `edit_file` 或 `write_file` 完成最小、干净、可维护的改动；\n"
-            "3. 完成后输出简洁中文总结：改动目标、修改文件清单、遵循了哪些固化规范、建议人工复核要点。"
+            f"【已固化的项目架构、开发规范与红线记忆（必须严格遵守）】\n{rules_text}"
         )
 
     def start_run(
@@ -966,56 +1102,338 @@ class EvoSandboxService:
         src = (model_source or cfg.get("model_source") or "platform").strip().lower()
         effective_model = model_name or (cfg.get("external_model") if src == "external" else self.ctn.active_model_name(tenant_id=tenant_id))
 
+        now = _utcnow()
+        clean_goal = goal.strip()
         run = create_evo_run(
             self.store,
             {
                 "tenant_id": "*",
-                "title": (title or goal[:40] or "沙箱研发演进").strip(),
-                "goal": goal.strip(),
+                "title": (title or clean_goal.splitlines()[0][:36] or "沙箱研发对话").strip(),
+                "goal": clean_goal,
                 "scope_paths": scopes,
                 "engine": "direct_sandbox",
                 "model_source": src,
                 "model_name": str(effective_model or ""),
                 "sandbox_mode": "isolated_worktree",
                 "status": "queued",
-                "steps": [{"ts": _utcnow(), "phase": "queued", "detail": "任务已入队，准备创建隔离沙箱代码副本"}],
+                "steps": [{"ts": now, "phase": "queued", "detail": "任务已入队，准备创建隔离沙箱代码副本"}],
                 "created_by": created_by,
             },
         )
         run_id = run["id"]
+        self._write_thread(
+            run_id,
+            {
+                "base_sha": "",
+                "turns": [
+                    {
+                        "turn_id": "T1",
+                        "idx": 1,
+                        "user_message": clean_goal,
+                        "assistant_reply": "",
+                        "status": "queued",
+                        "started_at": now,
+                        "finished_at": "",
+                        "steps": [{"ts": now, "phase": "queued", "detail": "任务已入队，准备创建隔离沙箱代码副本"}],
+                        "changed_files": [],
+                        "commit_sha": "",
+                        "error_text": "",
+                    }
+                ],
+                "checkpoints": [],
+            },
+        )
         if sync:
-            self._execute_run_worker(run_id, tenant_id=tenant_id, mock_client=mock_client)
+            self._execute_turn_worker(
+                run_id,
+                turn_idx=1,
+                user_message=clean_goal,
+                is_first_turn=True,
+                tenant_id=tenant_id,
+                mock_client=mock_client,
+            )
             return get_evo_run(self.store, run_id) or run
 
         t = threading.Thread(
-            target=self._execute_run_worker,
+            target=self._execute_turn_worker,
             args=(run_id,),
-            kwargs={"tenant_id": tenant_id, "mock_client": mock_client},
+            kwargs={
+                "turn_idx": 1,
+                "user_message": clean_goal,
+                "is_first_turn": True,
+                "tenant_id": tenant_id,
+                "mock_client": mock_client,
+            },
             daemon=True,
-            name=f"argi-evolab-{run_id}",
+            name=f"argi-evolab-{run_id}-t1",
         )
         t.start()
         return run
 
-    def _execute_run_worker(self, run_id: str, *, tenant_id: str, mock_client: Any = None) -> None:
-        with self._active_lock:
-            self._active_runs.add(run_id)
-        steps: list[dict[str, Any]] = []
+    def continue_run(
+        self,
+        run_id: str,
+        *,
+        tenant_id: str,
+        message: str,
+        scope_paths: list[str] | None = None,
+        model_source: str = "",
+        model_name: str = "",
+        sync: bool = False,
+        mock_client: Any = None,
+    ) -> dict[str, Any]:
+        """在同一对话沙箱中发起下一轮连续修改：复用已修改的代码目录与完整历史上下文，绝不重开新记录。"""
+        msg = (message or "").strip()
+        if not msg:
+            raise err("CONFIG_INVALID", "请输入需要修改或继续调整的内容")
         run = get_evo_run(self.store, run_id)
         if not run:
+            raise err("NOT_FOUND", "沙箱对话记录不存在")
+        if run.get("status") == "discarded":
+            raise err("POLICY_DENIED", "该沙箱会话已废弃并清理，请点「新对话」开启新沙箱")
+        with self._active_lock:
+            if run_id in self._active_runs or run.get("status") in ("queued", "running"):
+                raise err("CONFLICT", "当前沙箱正在执行上一条指令，请等待完成后再发下一条")
+
+        sdir = str(run.get("sandbox_dir") or "").strip()
+        if not sdir or not Path(sdir).exists():
+            raise err("NOT_FOUND", "该会话的隔离沙箱目录已清理，请点「新对话」开启新沙箱")
+
+        thread = self._read_thread(run_id, run)
+        turns = list(thread.get("turns") or [])
+        next_idx = (max((int(t.get("idx") or 0) for t in turns), default=0)) + 1
+        now = _utcnow()
+        new_turn = {
+            "turn_id": f"T{next_idx}",
+            "idx": next_idx,
+            "user_message": msg,
+            "assistant_reply": "",
+            "status": "running",
+            "started_at": now,
+            "finished_at": "",
+            "steps": [{"ts": now, "phase": "continue_queued", "detail": f"第 {next_idx} 轮续改已入队，复用当前隔离沙箱目录"}],
+            "changed_files": [],
+            "commit_sha": "",
+            "error_text": "",
+        }
+        turns.append(new_turn)
+        thread["turns"] = turns
+        self._write_thread(run_id, thread)
+
+        patch_run: dict[str, Any] = {
+            "status": "running",
+            "steps": list(new_turn["steps"]),
+            "error_text": "",
+        }
+        if scope_paths:
+            clean_scopes = [s.strip().strip("/") for s in scope_paths if str(s).strip()]
+            if clean_scopes:
+                patch_run["scope_paths"] = clean_scopes
+        if model_source:
+            patch_run["model_source"] = model_source.strip().lower()
+        if model_name:
+            patch_run["model_name"] = model_name.strip()
+        updated = update_evo_run(self.store, run_id, patch_run) or run
+
+        if sync:
+            self._execute_turn_worker(
+                run_id,
+                turn_idx=next_idx,
+                user_message=msg,
+                is_first_turn=False,
+                tenant_id=tenant_id,
+                mock_client=mock_client,
+            )
+            return get_evo_run(self.store, run_id) or updated
+
+        t = threading.Thread(
+            target=self._execute_turn_worker,
+            args=(run_id,),
+            kwargs={
+                "turn_idx": next_idx,
+                "user_message": msg,
+                "is_first_turn": False,
+                "tenant_id": tenant_id,
+                "mock_client": mock_client,
+            },
+            daemon=True,
+            name=f"argi-evolab-{run_id}-t{next_idx}",
+        )
+        t.start()
+        return updated
+
+    def rollback_run(self, run_id: str, *, commit_sha: str = "") -> dict[str, Any]:
+        """将当前沙箱会话回退到指定检查点（默认撤回最近一轮改动），自动重算 Diff 并重编已预览前端。"""
+        run = get_evo_run(self.store, run_id)
+        if not run:
+            raise err("NOT_FOUND", "沙箱对话记录不存在")
+        with self._active_lock:
+            if run_id in self._active_runs or run.get("status") in ("queued", "running"):
+                raise err("CONFLICT", "沙箱正在执行中，请稍后再撤回")
+        sdir = str(run.get("sandbox_dir") or "").strip()
+        repo_dir = Path(sdir).resolve() if sdir else Path("")
+        if not sdir or not repo_dir.exists() or not (repo_dir / ".git").exists():
+            raise err("NOT_FOUND", "当前沙箱缺少 Git 检查点目录，无法回退")
+
+        thread = self._read_thread(run_id, run)
+        cps = list(thread.get("checkpoints") or [])
+        if len(cps) <= 1:
+            raise err("CONFIG_INVALID", "当前已在原始基线，无可撤回的检查点")
+
+        target_idx = -1
+        if commit_sha:
+            for i, cp in enumerate(cps):
+                if str(cp.get("commit_sha") or "").startswith(commit_sha.strip()):
+                    target_idx = i
+                    break
+            if target_idx < 0:
+                raise err("NOT_FOUND", "未找到目标检查点")
+        else:
+            target_idx = len(cps) - 2
+
+        target_cp = cps[target_idx]
+        target_sha = str(target_cp.get("commit_sha") or "").strip()
+        if not target_sha:
+            raise err("CONFIG_INVALID", "目标检查点无效")
+
+        subprocess.run(["git", "reset", "--hard", target_sha], cwd=str(repo_dir), capture_output=True, check=True, timeout=20)
+        subprocess.run(["git", "clean", "-fd", "-e", "node_modules", "-e", "**/node_modules"], cwd=str(repo_dir), capture_output=True, timeout=20)
+
+        removed_shas = {str(cp.get("commit_sha") or "") for cp in cps[target_idx + 1 :]}
+        thread["checkpoints"] = cps[: target_idx + 1]
+        for tr in thread.get("turns") or []:
+            if tr.get("commit_sha") and tr["commit_sha"] in removed_shas:
+                tr["status"] = "rolled_back"
+        self._write_thread(run_id, thread)
+
+        cfg = self.get_config(mask=False)
+        scope_paths = list(run.get("scope_paths") or _DEFAULT_ALLOWED_SCOPES)
+        base_sha = str(thread.get("base_sha") or "")
+        changed_files, diff_text, checks, redline_passed, redline_findings = self._collect_diff_and_checks(
+            repo_dir,
+            scope_paths,
+            base_sha=base_sha,
+            run_checks=bool(cfg.get("auto_run_checks", True)),
+        )
+
+        # 如果之前已经构建过某个前端预览，回退后顺手重编确保右侧画面立刻同步回退
+        prev_meta = self._read_previews_meta(run_id)
+        rebuild_portals = list(dict.fromkeys(self.detect_touched_portals(changed_files) + [p for p, m in prev_meta.items() if isinstance(m, dict) and m.get("ok")]))
+        for portal in rebuild_portals[:2]:
+            self._build_preview_for_repo(run_id, repo_dir, portal)
+
+        updated = update_evo_run(
+            self.store,
+            run_id,
+            {
+                "status": "ready_for_review",
+                "changed_files": changed_files,
+                "diff_text": diff_text,
+                "checks": checks,
+                "redline_passed": redline_passed,
+                "redline_findings": redline_findings,
+                "error_text": "",
+            },
+        )
+        return updated or run
+
+    def _execute_turn_worker(
+        self,
+        run_id: str,
+        *,
+        turn_idx: int,
+        user_message: str,
+        is_first_turn: bool,
+        tenant_id: str,
+        mock_client: Any = None,
+    ) -> None:
+        with self._active_lock:
+            self._active_runs.add(run_id)
+        run = get_evo_run(self.store, run_id)
+        if not run:
+            with self._active_lock:
+                self._active_runs.discard(run_id)
             return
-        steps = list(run.get("steps") or [])
+
+        thread = self._read_thread(run_id, run)
+        turns = list(thread.get("turns") or [])
+        cur_turn = next((t for t in turns if int(t.get("idx") or 0) == turn_idx), None)
+        if cur_turn is None:
+            cur_turn = {
+                "turn_id": f"T{turn_idx}",
+                "idx": turn_idx,
+                "user_message": user_message,
+                "assistant_reply": "",
+                "status": "running",
+                "started_at": _utcnow(),
+                "finished_at": "",
+                "steps": [],
+                "changed_files": [],
+                "commit_sha": "",
+                "error_text": "",
+            }
+            turns.append(cur_turn)
+            thread["turns"] = turns
+
+        steps: list[dict[str, Any]] = list(cur_turn.get("steps") or [])
+
+        def _sync_thread() -> None:
+            cur_turn["steps"] = steps
+            self._write_thread(run_id, thread)
 
         def _push_step(phase: str, detail: str, ok: bool = True) -> None:
             steps.append({"ts": _utcnow(), "phase": phase, "detail": detail[:500], "ok": ok})
+            _sync_thread()
             update_evo_run(self.store, run_id, {"steps": steps})
 
         try:
+            cur_turn["status"] = "running"
             update_evo_run(self.store, run_id, {"status": "running"})
-            _push_step("sandbox_init", "正在从只读基线复制干净源码并初始化独立隔离 Git 沙箱（已剥离密钥与业务库）…")
-            repo_dir, base_commit = self._provision_isolated_sandbox(run_id)
-            update_evo_run(self.store, run_id, {"sandbox_dir": str(repo_dir), "base_commit": base_commit})
-            _push_step("sandbox_ready", f"隔离沙箱就绪（基线 {base_commit}），生产代码与数据库零接触")
+
+            if is_first_turn:
+                _push_step("sandbox_init", "正在从只读基线复制干净源码与前端资源并初始化隔离 Git 沙箱…")
+                repo_dir, base_commit, base_sha = self._provision_isolated_sandbox(run_id)
+                thread["base_sha"] = base_sha
+                if base_sha:
+                    thread["checkpoints"] = [
+                        {"idx": 0, "label": "原始基线", "commit_sha": base_sha, "created_at": _utcnow(), "changed_files": []}
+                    ]
+                _sync_thread()
+                update_evo_run(self.store, run_id, {"sandbox_dir": str(repo_dir), "base_commit": base_commit})
+                _push_step("sandbox_ready", f"隔离沙箱就绪（基线 {base_commit}），生产代码与数据库零接触")
+            else:
+                repo_dir = Path(str(run.get("sandbox_dir") or "")).resolve()
+                if not repo_dir.exists():
+                    raise err("NOT_FOUND", "隔离沙箱目录已不存在，请开启新对话")
+                base_sha = str(thread.get("base_sha") or "")
+                if not base_sha and (repo_dir / ".git").exists():
+                    # 为兼容旧记录补录首次基线 SHA
+                    proc_first = subprocess.run(
+                        ["git", "rev-list", "--max-parents=0", "HEAD"],
+                        cwd=str(repo_dir),
+                        capture_output=True,
+                        text=True,
+                        timeout=6,
+                    )
+                    if proc_first.returncode == 0 and proc_first.stdout.strip():
+                        base_sha = proc_first.stdout.strip().splitlines()[0]
+                        thread["base_sha"] = base_sha
+                        if not thread.get("checkpoints"):
+                            thread["checkpoints"] = [
+                                {"idx": 0, "label": "原始基线", "commit_sha": base_sha, "created_at": _utcnow(), "changed_files": []}
+                            ]
+                        # 若上一轮尚未 commit，先自动提交为 turn-1 检查点
+                        prev_sha, had_prev = self._git_commit_turn(repo_dir, max(1, turn_idx - 1), run.get("title") or "上一轮改动")
+                        if had_prev and prev_sha:
+                            thread["checkpoints"].append({
+                                "idx": max(1, turn_idx - 1),
+                                "label": f"第 {max(1, turn_idx - 1)} 轮：{str(run.get('title') or '')[:24]}",
+                                "commit_sha": prev_sha,
+                                "created_at": _utcnow(),
+                                "changed_files": list(run.get("changed_files") or []),
+                            })
+                        _sync_thread()
+                _push_step("sandbox_reuse", f"已接入同一隔离沙箱目录，保留前 {turn_idx - 1} 轮改动继续修改")
 
             rules = ensure_default_evo_rules(self.store, tenant_id="*")
             enabled_rules = [r for r in rules if r.get("enabled")]
@@ -1041,15 +1459,39 @@ class EvoSandboxService:
             update_evo_run(self.store, run_id, {"model_name": str(used_model)})
 
             cfg = self.get_config(mask=False)
-            max_steps = max(2, min(16, int(cfg.get("max_steps") or 8)))
-            messages: list[dict[str, Any]] = [
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": f"【演进需求标题】{run['title']}\n\n【具体需求与目标】\n{run['goal']}"},
-            ]
+            max_steps = max(4, min(24, int(cfg.get("max_steps") or 16)))
+
+            # 组装完整多轮上下文（保留最近 6 轮已完成的问答 + 当前沙箱已改动文件摘要）
+            messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+            prior_done = [t for t in turns if int(t.get("idx") or 0) < turn_idx and t.get("status") not in ("rolled_back",)]
+            for pt in prior_done[-6:]:
+                u_msg = str(pt.get("user_message") or "").strip()
+                a_msg = str(pt.get("assistant_reply") or "").strip()
+                if u_msg:
+                    messages.append({"role": "user", "content": u_msg})
+                if a_msg:
+                    pt_files = ", ".join(cf.get("path", "") for cf in (pt.get("changed_files") or [])[:8])
+                    suffix = f"\n（该轮修改的文件：{pt_files}）" if pt_files else ""
+                    messages.append({"role": "assistant", "content": a_msg[:1800] + suffix})
+
+            existing_changed = [cf.get("path", "") for cf in (run.get("changed_files") or []) if cf.get("path")]
+            if not is_first_turn and existing_changed:
+                cur_prompt = (
+                    f"【当前沙箱已改动过的文件（你现在操作的正是已改完的这份代码）】\n{', '.join(existing_changed[:12])}\n\n"
+                    f"【本轮用户新要求】\n{user_message}"
+                )
+            else:
+                cur_prompt = user_message
+            messages.append({"role": "user", "content": cur_prompt})
 
             final_summary = ""
+            did_mutate = False
+            nudge_used = 0
+            turn_touched_files: list[str] = []
+            looks_like_edit = bool(_RE_EDIT_INTENT.search(user_message))
+
             for step_idx in range(1, max_steps + 1):
-                _push_step("agent_think", f"第 {step_idx}/{max_steps} 步：调用模型 {used_model} 分析代码框架与规划改动…")
+                _push_step("agent_think", f"第 {step_idx}/{max_steps} 步：调用模型 {used_model} 分析代码并执行修改…")
                 resp = client.complete(messages, tools=SANDBOX_AGENT_TOOLS, temperature=0.15)
                 content = str(resp.get("content") or "").strip()
                 tcs = resp.get("tool_calls") or []
@@ -1057,10 +1499,22 @@ class EvoSandboxService:
                     final_summary = content
 
                 if not tcs:
-                    _push_step("agent_done", "研发 Agent 已完成代码分析与沙箱修改")
+                    # 防「光说不改」守卫：明确要改代码却一处都没改，强制再提醒一次直接动手
+                    if looks_like_edit and not did_mutate and nudge_used < 1 and step_idx < max_steps:
+                        nudge_used += 1
+                        messages.append({"role": "assistant", "content": content or "已完成初步查看。"})
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "请不要只做分析！现在立即调用 `edit_file` 或 `write_file` 在当前沙箱把我的修改要求真正改到代码里。"
+                                "如果你搜不到完全一字不差的原文，请用更短的关键词重新 `search_code` 或读对应组件找到最匹配的标题/文案位置直接替换，改完再汇报。"
+                            ),
+                        })
+                        _push_step("agent_nudge", "检测到尚未写入代码改动，自动提醒 Agent 立即定位并落盘修改…")
+                        continue
+                    _push_step("agent_done", "研发 Agent 已完成本轮分析与沙箱修改")
                     break
 
-                # 记录 assistant tool_calls
                 messages.append({
                     "role": "assistant",
                     "content": content,
@@ -1081,28 +1535,42 @@ class EvoSandboxService:
                     tname = str(tc.get("name") or "")
                     targs = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
                     ok_t, out_t = self._execute_tool(repo_dir, scope_paths, tname, targs)
+                    if ok_t and tname in ("edit_file", "write_file"):
+                        did_mutate = True
+                        p_arg = str(targs.get("path") or "").strip()
+                        if p_arg and p_arg not in turn_touched_files:
+                            turn_touched_files.append(p_arg)
                     arg_hint = str(targs.get("path") or targs.get("query") or "")[:80]
                     _push_step(
                         f"tool:{tname}",
                         f"{tname}({arg_hint}) → {'成功' if ok_t else '拦截/失败：' + out_t[:140]}",
                         ok=ok_t,
                     )
+                    tool_reply = out_t[:12000]
+                    if looks_like_edit and not did_mutate and step_idx == max_steps - 2:
+                        tool_reply += "\n\n[系统提示] 剩余步数不多，下一步请直接调用 edit_file/write_file 完成用户的修改要求。"
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc["id"],
-                        "content": out_t[:12000],
+                        "content": tool_reply,
                     })
 
-            _push_step("verify", "正在生成 Unified Git Diff 并执行语法检查与 4 项安全红线静态扫描…")
+            # 本轮落盘检查点提交（便于随时撤回到上一轮，同时保留累计 Diff）
+            commit_sha, had_new_commit = self._git_commit_turn(repo_dir, turn_idx, user_message)
+            base_sha = str(thread.get("base_sha") or "")
+
+            _push_step("verify", "正在汇总累计 Unified Git Diff 并执行语法检查与 4 项安全红线静态扫描…")
             changed_files, diff_text, checks, redline_passed, redline_findings = self._collect_diff_and_checks(
                 repo_dir,
                 scope_paths,
+                base_sha=base_sha,
                 run_checks=bool(cfg.get("auto_run_checks", True)),
             )
 
-            # 若安全红线通过且修改了前端源码，自动在隔离沙箱内执行真实 vite build 以便右侧立刻预览新界面
-            touched_portals = self.detect_touched_portals(changed_files)
-            if redline_passed and touched_portals:
+            # 计算本轮触发的预览端（优先本轮刚改动的前端，其次累计改动的前端）
+            turn_cf_objs = [{"path": p, "added": 0, "removed": 0} for p in turn_touched_files]
+            touched_portals = self.detect_touched_portals(turn_cf_objs) or self.detect_touched_portals(changed_files)
+            if redline_passed and touched_portals and (did_mutate or is_first_turn):
                 for portal in touched_portals[:2]:
                     p_label = PREVIEW_PORTALS[portal]["label"]
                     _push_step("preview_build", f"检测到 {p_label} 前端改动，正在隔离沙箱中执行 vite build 生成实时预览…")
@@ -1122,9 +1590,26 @@ class EvoSandboxService:
                         ok=bool(res_b.get("ok")),
                     )
 
+            cur_turn["status"] = "done"
+            cur_turn["finished_at"] = _utcnow()
+            cur_turn["assistant_reply"] = final_summary or "本轮沙箱修改已完成，请查看右侧最新预览与 Diff。"
+            cur_turn["changed_files"] = [cf for cf in changed_files if cf.get("path") in turn_touched_files] if turn_touched_files else []
+            cur_turn["commit_sha"] = commit_sha if had_new_commit else ""
+            if had_new_commit and commit_sha:
+                cps = list(thread.get("checkpoints") or [])
+                cps.append({
+                    "idx": turn_idx,
+                    "label": f"第 {turn_idx} 轮：{user_message.splitlines()[0][:24]}",
+                    "commit_sha": commit_sha,
+                    "created_at": _utcnow(),
+                    "changed_files": list(cur_turn["changed_files"]),
+                })
+                thread["checkpoints"] = cps
+            _sync_thread()
+
             _push_step(
                 "ready_for_review",
-                f"验证完成：涉及 {len(changed_files)} 个文件，安全红线{'全部通过' if redline_passed else '存在拦截项'}，等待人工审阅补丁",
+                f"第 {turn_idx} 轮完成：累计涉及 {len(changed_files)} 个文件，安全红线{'全部通过' if redline_passed else '存在拦截项'}",
                 ok=redline_passed,
             )
             update_evo_run(
@@ -1132,7 +1617,7 @@ class EvoSandboxService:
                 run_id,
                 {
                     "status": "ready_for_review",
-                    "plan_summary": final_summary or "沙箱演进执行完成，请审阅右侧 Diff 与检查报告。",
+                    "plan_summary": cur_turn["assistant_reply"],
                     "steps": steps,
                     "changed_files": changed_files,
                     "diff_text": diff_text,
@@ -1144,12 +1629,15 @@ class EvoSandboxService:
             )
         except Exception as exc:
             err_txt = str(exc)[:600]
+            cur_turn["status"] = "failed"
+            cur_turn["finished_at"] = _utcnow()
+            cur_turn["error_text"] = err_txt
             _push_step("failed", f"演进失败：{err_txt}", ok=False)
             update_evo_run(
                 self.store,
                 run_id,
                 {
-                    "status": "failed",
+                    "status": "failed" if is_first_turn else "ready_for_review",
                     "steps": steps,
                     "error_text": err_txt,
                 },

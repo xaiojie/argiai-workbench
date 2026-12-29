@@ -36,6 +36,7 @@ COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 COPY --from=evo-deps /opt/evo-deps /opt/evo-deps
+RUN chmod -R a=rX /opt/evo-deps
 
 COPY config /app/config
 COPY backend /app/backend
@@ -62,7 +63,7 @@ RUN groupadd -g 10000 argi \
  && useradd -m -u 10000 -g 10000 argi \
  && mkdir -p /app/var /app/var/hermes /app/workspace /workspace \
  && chown -R 10000:10000 /app/var /app/workspace /workspace \
- && chmod -R a=rX /app/evo-baseline /opt/evo-deps
+ && chmod -R a=rX /app/evo-baseline
 
 USER argi
 

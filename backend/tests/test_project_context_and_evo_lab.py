@@ -333,3 +333,119 @@ def test_evo_lab_rbac_rules_baseline_and_isolated_sandbox_patch(client, tmp_path
     disc_r = client.post(f"/api/evo-lab/runs/{bad_run['id']}/review", headers=owner_h, json={"decision": "discard"})
     assert disc_r.status_code == 200 and disc_r.json()["item"]["status"] == "discarded"
     assert not sbx_dir.exists()
+
+
+def test_evo_lab_multiturn_same_sandbox_rollback_assets_and_health_cache(client, auth_headers, tmp_path):
+    """P0-1 + P0-2 专项回归：同沙箱多轮续改（不重复建历史）、检查点一键撤回、前端 PNG/SVG 资源完整保留、/health Hermes 5s 缓存。"""
+    ctn = client.app.state.container
+    fake_repo = tmp_path / "repo_v23"
+    (fake_repo / "frontend" / "src").mkdir(parents=True)
+    (fake_repo / "frontend" / "public" / "img" / "brand").mkdir(parents=True)
+    (fake_repo / "frontend" / "src" / "Welcome.tsx").write_text("export const h = '今天要处理什么工作？';\n", encoding="utf-8")
+    (fake_repo / "frontend" / "public" / "img" / "brand" / "argi-icon.png").write_bytes(b"\x89PNG\r\n\x1a\nFAKEPNG")
+    (fake_repo / ".env").write_text("SECRET=must-not-copy\n", encoding="utf-8")
+
+    svc = EvoSandboxService(ctn)
+    ctn._evo_sandbox_svc = svc
+    svc.resolve_baseline_root = lambda: (fake_repo, "test_v23", "sha23")  # type: ignore[method-assign]
+
+    # Turn 1：在隔离沙箱修改欢迎文案
+    turn1_agent = _MockCodingAgentClient([
+        {
+            "model": "mock-coder",
+            "content": "改第一轮标题",
+            "tool_calls": [{
+                "id": "t1",
+                "name": "edit_file",
+                "arguments": {
+                    "path": "frontend/src/Welcome.tsx",
+                    "old_text": "今天要处理什么工作？",
+                    "new_text": "欢迎来到沙箱第一版",
+                },
+            }],
+        },
+        {"model": "mock-coder", "content": "已改为欢迎来到沙箱第一版。", "tool_calls": []},
+    ])
+    run1 = svc.start_run(
+        tenant_id="default",
+        title="把欢迎标题改一下",
+        goal="把欢迎标题改成欢迎来到沙箱第一版",
+        scope_paths=["frontend/src"],
+        created_by="owner",
+        sync=True,
+        mock_client=turn1_agent,
+    )
+    assert run1["status"] == "ready_for_review"
+    sbx_repo = Path(run1["sandbox_dir"])
+    # 验证前端静态图片被完整拷贝进沙箱，但 .env 仍然被剥离！
+    assert (sbx_repo / "frontend" / "public" / "img" / "brand" / "argi-icon.png").exists()
+    assert not (sbx_repo / ".env").exists()
+    assert "欢迎来到沙箱第一版" in (sbx_repo / "frontend" / "src" / "Welcome.tsx").read_text("utf-8")
+
+    # Turn 2：在同一 run_id 沙箱内继续追问，把「欢迎来到沙箱第一版」直接改成「第二轮定制标题」
+    turn2_agent = _MockCodingAgentClient([
+        {
+            "model": "mock-coder",
+            "content": "接着上一轮改第二版",
+            "tool_calls": [{
+                "id": "t2",
+                "name": "edit_file",
+                "arguments": {
+                    "path": "frontend/src/Welcome.tsx",
+                    "old_text": "欢迎来到沙箱第一版",
+                    "new_text": "第二轮定制标题",
+                },
+            }],
+        },
+        {"model": "mock-coder", "content": "已在同一沙箱改为第二轮定制标题。", "tool_calls": []},
+    ])
+    run2 = svc.continue_run(
+        run1["id"],
+        tenant_id="default",
+        message="把刚才的标题改成第二轮定制标题",
+        sync=True,
+        mock_client=turn2_agent,
+    )
+    assert run2["id"] == run1["id"]
+    assert run2["status"] == "ready_for_review"
+    assert "+export const h = '第二轮定制标题';" in run2["diff_text"]
+    assert "今天要处理什么工作？" in (fake_repo / "frontend" / "src" / "Welcome.tsx").read_text("utf-8")
+
+    # 通过 REST 查询列表：必须仍只有 1 条历史会话，且包含 2 轮对话和 3 个检查点（基线 + T1 + T2）
+    runs_r = client.get("/api/evo-lab/runs", headers=auth_headers)
+    assert runs_r.status_code == 200
+    assert runs_r.json()["total"] == 1
+    item = runs_r.json()["items"][0]
+    assert len(item["turns"]) == 2
+    assert len(item["checkpoints"]) == 3
+    assert item["can_continue"] is True and item["can_rollback"] is True
+
+    # 一键撤回上一轮（Turn 2）→ 必须精确回到 Turn 1 的「欢迎来到沙箱第一版」
+    rb_r = client.post(f"/api/evo-lab/runs/{run1['id']}/rollback", headers=auth_headers, json={})
+    assert rb_r.status_code == 200, rb_r.text
+    rb_item = rb_r.json()["item"]
+    assert "欢迎来到沙箱第一版" in (sbx_repo / "frontend" / "src" / "Welcome.tsx").read_text("utf-8")
+    assert "+export const h = '欢迎来到沙箱第一版';" in rb_item["diff_text"]
+    assert rb_item["turns"][1]["status"] == "rolled_back"
+
+    # P0-2：验证 /health 的 Hermes 探活 5 秒内存缓存（连续调用两次仅触发一次底层探测）
+    calls = {"n": 0}
+    orig_maker = ctn.make_hermes_runner
+
+    class _FakeHermes:
+        gateway_url = "http://fake-hermes:4190"
+        enabled = True
+
+        def health(self):
+            calls["n"] += 1
+            return {"ok": True, "cached_test": calls["n"]}
+
+    ctn.make_hermes_runner = lambda: _FakeHermes()  # type: ignore[method-assign]
+    try:
+        ctn._hermes_health_cache = None
+        h1 = ctn.health_summary()
+        h2 = ctn.health_summary()
+        assert h1["hermes"]["cached_test"] == 1 and h2["hermes"]["cached_test"] == 1
+        assert calls["n"] == 1
+    finally:
+        ctn.make_hermes_runner = orig_maker

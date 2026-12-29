@@ -97,9 +97,21 @@ class BuildPreviewBody(BaseModel):
     portal: str = Field(default="workbench", description="workbench | im | community | admin")
 
 
+class ContinueLabRunBody(BaseModel):
+    message: str = Field(..., min_length=1, max_length=12000)
+    scope_paths: list[str] | None = None
+    model_source: str = ""
+    model_name: str = ""
+
+
+class RollbackLabRunBody(BaseModel):
+    commit_sha: str = Field(default="", max_length=64)
+
+
 def _enrich_run(svc: EvoSandboxService, item: dict) -> dict:
     out = dict(item)
     out["preview_info"] = svc.get_run_previews(item)
+    out.update(svc.get_run_thread_info(item))
     return out
 
 
@@ -256,7 +268,7 @@ def edit_lab_rule(
         summary=f"更新固化规范：{updated['title']}",
         ip=get_client_ip(request),
     )
-    return {"item": updated}
+    return {"item": _enrich_run(_svc(ctn), updated)}
 
 
 @router.delete("/rules/{rule_id}")
@@ -330,7 +342,59 @@ def start_lab_run(
         summary=f"发起隔离沙箱研发演进：{run['title']}",
         ip=get_client_ip(request),
     )
-    return {"item": run}
+    return {"item": _enrich_run(_svc(ctn), run)}
+
+
+@router.post("/runs/{run_id}/continue")
+def continue_lab_run(
+    run_id: str,
+    body: ContinueLabRunBody,
+    request: Request,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    """在同一沙箱对话中发送下一轮修改指令（复用同一个隔离代码目录与完整多轮上下文，绝不新建重复历史）。"""
+    svc = _svc(ctn)
+    run = svc.continue_run(
+        run_id,
+        tenant_id=principal.tenant_id,
+        message=body.message,
+        scope_paths=body.scope_paths,
+        model_source=body.model_source,
+        model_name=body.model_name,
+        sync=False,
+    )
+    ctn.record_audit(
+        principal,
+        action="evo_lab.run.continue",
+        target_type="evo_lab_run",
+        target_id=run_id,
+        summary=f"同沙箱多轮续改（{run['title']}）：{body.message.splitlines()[0][:60]}",
+        ip=get_client_ip(request),
+    )
+    return {"item": _enrich_run(svc, run)}
+
+
+@router.post("/runs/{run_id}/rollback")
+def rollback_lab_run(
+    run_id: str,
+    request: Request,
+    body: RollbackLabRunBody | None = None,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    """回退当前沙箱至上一个检查点（或指定 commit_sha），自动重算累计 Diff 并刷新已编译预览。"""
+    svc = _svc(ctn)
+    updated = svc.rollback_run(run_id, commit_sha=(body.commit_sha if body else ""))
+    ctn.record_audit(
+        principal,
+        action="evo_lab.run.rollback",
+        target_type="evo_lab_run",
+        target_id=run_id,
+        summary=f"沙箱撤回检查点：{updated['title']}",
+        ip=get_client_ip(request),
+    )
+    return {"item": _enrich_run(svc, updated)}
 
 
 @router.get("/runs/{run_id}/patch")
@@ -373,7 +437,7 @@ def review_lab_run(
         summary=f"人工审阅沙箱补丁：{updated['title']} → {updated['status']}",
         ip=get_client_ip(request),
     )
-    return {"item": updated}
+    return {"item": _enrich_run(_svc(ctn), updated)}
 
 
 @router.delete("/runs/{run_id}")

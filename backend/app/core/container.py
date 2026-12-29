@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -665,8 +666,22 @@ class Container:
                 return max(1, min(base, int(t["quota"]["max_parallel_runs"])))
         return base
 
+    def _cached_hermes_health(self) -> dict[str, Any]:
+        runner = self.make_hermes_runner()
+        cache_key = (
+            getattr(runner, "gateway_url", ""),
+            bool(getattr(runner, "enabled", True)),
+        )
+        now = time.monotonic()
+        cached = getattr(self, "_hermes_health_cache", None)
+        if cached and cached.get("key") == cache_key and (now - cached.get("ts", 0.0)) < 5.0:
+            return dict(cached["val"])
+        val = runner.health()
+        setattr(self, "_hermes_health_cache", {"key": cache_key, "ts": now, "val": dict(val)})
+        return val
+
     def health_summary(self, *, tenant_id: str | None = None) -> dict[str, Any]:
-        hermes_h = self.make_hermes_runner().health()
+        hermes_h = self._cached_hermes_health()
         direct_h = self.make_direct_runner().health()
         return {
             "db": self.store.health(),

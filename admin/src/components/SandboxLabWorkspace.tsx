@@ -27,6 +27,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -58,19 +59,19 @@ const SCOPE_PRESETS = [
 
 const QUICK_PROMPTS = [
   {
-    title: '修改工作台空对话欢迎标题',
-    goal: '请阅读 frontend/src/components/WorkspaceChat.tsx，将新对话欢迎主标题“今天要处理什么工作？”改为“今天想一起推进哪件事？”，保持极简商务蓝样式并确保零 /admin 泄露。',
-    scopes: ['frontend/src'],
+    title: '修改工作台新对话欢迎标题',
+    goal: '把工作台新对话的欢迎标题改成「今天想一起推进哪件事？」',
+    scopes: ['backend/app', 'frontend/src', 'im/src', 'community/src', 'admin/src', 'docs'],
   },
   {
     title: '项目卡片补充完成进度展示',
-    goal: '请阅读 frontend/src/components/ProjectsView.tsx，为左侧项目列表卡片补充任务完成进度展示，保持极简商务蓝风格且不破坏移动端布局。',
-    scopes: ['frontend/src'],
+    goal: '给工作台左侧的项目列表卡片加上任务完成进度展示，保持商务蓝简洁风格',
+    scopes: ['backend/app', 'frontend/src', 'im/src', 'community/src', 'admin/src', 'docs'],
   },
   {
-    title: '核查后端项目接口与文档对齐',
-    goal: '请阅读 backend/app/routers/projects.py 与 docs/API接口文档.md，补充项目专属知识库快捷接口的文档说明。',
-    scopes: ['docs'],
+    title: '调整登录页副标题文案',
+    goal: '把工作台登录页的欢迎副标题改得更简洁专业一些',
+    scopes: ['backend/app', 'frontend/src', 'im/src', 'community/src', 'admin/src', 'docs'],
   },
 ];
 
@@ -150,10 +151,18 @@ export const SandboxLabWorkspace: React.FC<{
   const [probeResult, setProbeResult] = useState<any>(null);
   const [syncingBaseline, setSyncingBaseline] = useState(false);
 
-  // Conversational Composer state
+  // Conversational Composer state (default all 6 scopes so natural plain-language edits across any portal work out of the box)
   const [promptInput, setPromptInput] = useState('');
-  const [runScopes, setRunScopes] = useState<string[]>(['backend/app', 'frontend/src', 'docs']);
+  const [runScopes, setRunScopes] = useState<string[]>([
+    'backend/app',
+    'frontend/src',
+    'im/src',
+    'community/src',
+    'admin/src',
+    'docs',
+  ]);
   const [launching, setLaunching] = useState(false);
+  const [rollingBack, setRollingBack] = useState(false);
   const [copiedDiff, setCopiedDiff] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const lastBuiltStampRef = useRef<string>('');
@@ -311,7 +320,7 @@ export const SandboxLabWorkspace: React.FC<{
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [selectedRun?.id, selectedRun?.steps?.length, selectedRun?.status]);
+  }, [selectedRun?.id, selectedRun?.turns?.length, selectedRun?.steps?.length, selectedRun?.status]);
 
   if (!me.is_super_admin) {
     return (
@@ -328,19 +337,33 @@ export const SandboxLabWorkspace: React.FC<{
   const submitPrompt = async (customText?: string, customTitle?: string, customScopes?: string[]) => {
     const goalText = (customText ?? promptInput).trim();
     if (!goalText || launching) return;
-    const title = (customTitle || goalText.split('\n')[0].replace(/^[#*\-\s]+/, '').slice(0, 36)).trim() || '沙箱研发对话';
-    const finalGoal = selectedRun && !customText
-      ? `${goalText}\n\n（参考上一轮任务「${selectedRun.title}」的上下文继续演进）`
-      : goalText;
+    const effectiveScopes = (customScopes?.length ? customScopes : runScopes).length
+      ? (customScopes?.length ? customScopes : runScopes)
+      : ['backend/app', 'frontend/src', 'im/src', 'community/src', 'admin/src', 'docs'];
 
     setLaunching(true);
     try {
+      // 在当前活跃会话内追问：直接复用同一个隔离沙箱继续修改，绝不重开新记录
+      if (selectedRun && selectedRun.status !== 'discarded' && !customTitle) {
+        if (selectedRun.status === 'queued' || selectedRun.status === 'running') {
+          onToast('上一条指令还在执行中，请稍候片刻再发下一条', false);
+          return;
+        }
+        const res = await adminApi.continueEvoLabRun(selectedRun.id, {
+          message: goalText,
+          scope_paths: effectiveScopes,
+        });
+        if (!customText) setPromptInput('');
+        setSelectedRun(res.item);
+        await loadAll(true);
+        return;
+      }
+
+      const title = (customTitle || goalText.split('\n')[0].replace(/^[#*\-\s]+/, '').slice(0, 36)).trim() || '沙箱研发对话';
       const res = await adminApi.startEvoLabRun({
         title,
-        goal: finalGoal,
-        scope_paths: (customScopes?.length ? customScopes : runScopes).length
-          ? (customScopes?.length ? customScopes : runScopes)
-          : ['backend/app', 'frontend/src', 'docs'],
+        goal: goalText,
+        scope_paths: effectiveScopes,
       });
       if (!customText) setPromptInput('');
       setSelectedRunId(res.item.id);
@@ -350,6 +373,23 @@ export const SandboxLabWorkspace: React.FC<{
       onToast(err?.message || '启动沙箱研发失败', false);
     } finally {
       setLaunching(false);
+    }
+  };
+
+  const handleRollbackTurn = async () => {
+    if (!selectedRun?.id || rollingBack) return;
+    if (!window.confirm('确认撤回上一轮沙箱代码修改并自动刷新预览？')) return;
+    setRollingBack(true);
+    try {
+      const res = await adminApi.rollbackEvoLabRun(selectedRun.id);
+      setSelectedRun(res.item);
+      setPreviewNonce((n) => n + 1);
+      onToast('已撤回上一轮沙箱改动并同步更新 Diff 与预览');
+      await loadAll(true);
+    } catch (err: any) {
+      onToast(err?.message || '撤回失败', false);
+    } finally {
+      setRollingBack(false);
     }
   };
 
@@ -745,126 +785,177 @@ export const SandboxLabWorkspace: React.FC<{
                   </div>
                 </div>
               ) : (
-                <div className="space-y-4">
-                  {/* User Message Bubble */}
-                  <div className="flex justify-end">
-                    <div className="max-w-[88%] rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs leading-relaxed whitespace-pre-wrap">
-                      {selectedRun.goal}
-                    </div>
-                  </div>
-
-                  {/* Assistant / Sandbox Agent Reply Card */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-ink">沙箱研发 Agent</span>
-                        <span className={`px-2 py-0.5 rounded-full font-medium ${(RUN_STATUS_META[selectedRun.status] || { cls: 'bg-panel text-muted' }).cls}`}>
-                          {(RUN_STATUS_META[selectedRun.status] || { label: selectedRun.status }).label}
-                        </span>
-                      </div>
-                      <span className="text-muted font-mono text-[10px]">{selectedRun.model_name || activeModelLabel}</span>
-                    </div>
-
-                    {/* Live / Collapsible Step Progress */}
-                    {(selectedRun.steps || []).length > 0 && (
-                      <details
-                        open={selectedRun.status === 'queued' || selectedRun.status === 'running' || selectedRun.status === 'failed'}
-                        className="rounded-xl border border-line bg-panel/50 px-3 py-2 text-xs"
-                      >
-                        <summary className="cursor-pointer select-none flex items-center justify-between text-[11px] text-muted font-medium">
-                          <span className="inline-flex items-center gap-1.5">
-                            {(selectedRun.status === 'queued' || selectedRun.status === 'running') ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                            ) : selectedRun.status === 'failed' ? (
-                              <XCircle className="w-3.5 h-3.5 text-red-500" />
-                            ) : (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                            )}
-                            执行轨迹（{selectedRun.steps.length} 步）
-                          </span>
-                          <span className="text-[10px]">展开</span>
-                        </summary>
-                        <div className="mt-2 pt-2 border-t border-line/70 space-y-1 font-mono text-[11px] max-h-48 overflow-y-auto">
-                          {selectedRun.steps.map((st: any, i: number) => (
-                            <div key={i} className="flex items-start gap-1.5">
-                              <span className={st.ok === false ? 'text-red-500' : 'text-emerald-600'}>
-                                {st.ok === false ? '✗' : '•'}
-                              </span>
-                              <span className="text-ink/85 break-all">{st.detail}</span>
-                            </div>
-                          ))}
+                <div className="space-y-5 min-w-0">
+                  {((selectedRun.turns && selectedRun.turns.length > 0)
+                    ? selectedRun.turns
+                    : [
+                        {
+                          turn_id: 'T1',
+                          idx: 1,
+                          user_message: selectedRun.goal,
+                          assistant_reply: selectedRun.plan_summary,
+                          status: selectedRun.status,
+                          steps: selectedRun.steps || [],
+                          changed_files: selectedRun.changed_files || [],
+                          error_text: selectedRun.error_text || '',
+                        },
+                      ]
+                  ).map((turn: any, tIdx: number, allTurns: any[]) => {
+                    const isLatestTurn = tIdx === allTurns.length - 1;
+                    const tSteps = isLatestTurn && (selectedRun.status === 'queued' || selectedRun.status === 'running')
+                      ? (selectedRun.steps || turn.steps || [])
+                      : (turn.steps || []);
+                    const tRunning = isLatestTurn && (selectedRun.status === 'queued' || selectedRun.status === 'running');
+                    const tFailed = turn.status === 'failed' || (isLatestTurn && selectedRun.status === 'failed');
+                    const tRolledBack = turn.status === 'rolled_back';
+                    return (
+                      <div key={turn.turn_id || tIdx} className={`space-y-3 min-w-0 ${tRolledBack ? 'opacity-50' : ''}`}>
+                        {/* User Message Bubble */}
+                        <div className="flex justify-end">
+                          <div className="max-w-[90%] rounded-2xl rounded-tr-sm px-3.5 py-2.5 bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs leading-relaxed whitespace-pre-wrap break-words">
+                            {turn.user_message}
+                          </div>
                         </div>
-                      </details>
-                    )}
 
-                    {selectedRun.error_text && (
-                      <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-700 dark:text-red-300">
-                        {selectedRun.error_text}
+                        {/* Assistant / Sandbox Agent Reply Card */}
+                        <div className="space-y-2 min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-ink">沙箱研发 Agent</span>
+                              {allTurns.length > 1 && (
+                                <span className="px-1.5 py-0.5 rounded bg-panel border border-line text-[10px] text-muted">
+                                  第 {turn.idx || tIdx + 1} 轮
+                                </span>
+                              )}
+                              {tRolledBack ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                  已撤回
+                                </span>
+                              ) : isLatestTurn ? (
+                                <span className={`px-2 py-0.5 rounded-full font-medium ${(RUN_STATUS_META[selectedRun.status] || { cls: 'bg-panel text-muted' }).cls}`}>
+                                  {(RUN_STATUS_META[selectedRun.status] || { label: selectedRun.status }).label}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="text-muted font-mono text-[10px] truncate">{selectedRun.model_name || activeModelLabel}</span>
+                          </div>
+
+                          {/* Live / Collapsible Step Progress */}
+                          {tSteps.length > 0 && (
+                            <details
+                              open={tRunning || tFailed}
+                              className="rounded-xl border border-line bg-panel/50 px-3 py-2 text-xs min-w-0"
+                            >
+                              <summary className="cursor-pointer select-none flex items-center justify-between text-[11px] text-muted font-medium">
+                                <span className="inline-flex items-center gap-1.5">
+                                  {tRunning ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                                  ) : tFailed ? (
+                                    <XCircle className="w-3.5 h-3.5 text-red-500" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                  )}
+                                  执行轨迹（{tSteps.length} 步）
+                                </span>
+                                <span className="text-[10px]">展开</span>
+                              </summary>
+                              <div className="mt-2 pt-2 border-t border-line/70 space-y-1 font-mono text-[11px] max-h-48 overflow-y-auto">
+                                {tSteps.map((st: any, i: number) => (
+                                  <div key={i} className="flex items-start gap-1.5">
+                                    <span className={st.ok === false ? 'text-red-500' : 'text-emerald-600'}>
+                                      {st.ok === false ? '✗' : '•'}
+                                    </span>
+                                    <span className="text-ink/85 break-all">{st.detail}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
+
+                          {turn.error_text && (
+                            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-700 dark:text-red-300 break-words">
+                              {turn.error_text}
+                            </div>
+                          )}
+
+                          {turn.assistant_reply && (
+                            <div className="rounded-2xl rounded-tl-sm border border-line bg-panel/40 px-3.5 py-2.5 text-xs leading-relaxed min-w-0 overflow-hidden">
+                              <MarkdownContent content={String(turn.assistant_reply)} />
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    )}
+                    );
+                  })}
 
-                    {selectedRun.plan_summary && (
-                      <div className="rounded-2xl rounded-tl-sm border border-line bg-panel/40 px-4 py-3 text-xs leading-relaxed">
-                        <MarkdownContent content={String(selectedRun.plan_summary)} />
-                      </div>
-                    )}
+                  {/* Quick Action Chips for Current Sandbox Session */}
+                  {(selectedRun.status === 'ready_for_review' || selectedRun.status === 'approved' || selectedRun.status === 'discarded') && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-line/60">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRightCollapsed(false);
+                          setRightTab('checks');
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                          selectedRun.redline_passed
+                            ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300'
+                        }`}
+                      >
+                        {selectedRun.redline_passed ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+                        {selectedRun.redline_passed ? '红线通过' : '红线拦截'}
+                      </button>
 
-                    {/* Quick Action Chips after Completed Run */}
-                    {(selectedRun.status === 'ready_for_review' || selectedRun.status === 'approved' || selectedRun.status === 'discarded') && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {builtPreviews.some((x) => x.ok) && (
                         <button
                           type="button"
                           onClick={() => {
+                            const first = builtPreviews.find((x) => x.ok);
+                            if (first && (first.portal === 'workbench' || first.portal === 'community' || first.portal === 'im')) {
+                              setPreviewPortal(first.portal);
+                            }
+                            setPreviewSource('sandbox');
                             setRightCollapsed(false);
-                            setRightTab('checks');
+                            setRightTab('preview');
+                            setPreviewNonce((n) => n + 1);
                           }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer ${
-                            selectedRun.redline_passed
-                              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300'
-                          }`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-semibold cursor-pointer"
                         >
-                          {selectedRun.redline_passed ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
-                          {selectedRun.redline_passed ? '红线通过' : '红线拦截'}
+                          <Eye className="w-3.5 h-3.5" /> 查看沙箱新界面
                         </button>
+                      )}
 
-                        {builtPreviews.some((x) => x.ok) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const first = builtPreviews.find((x) => x.ok);
-                              if (first && (first.portal === 'workbench' || first.portal === 'community' || first.portal === 'im')) {
-                                setPreviewPortal(first.portal);
-                              }
-                              setPreviewSource('sandbox');
-                              setRightCollapsed(false);
-                              setRightTab('preview');
-                              setPreviewNonce((n) => n + 1);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-semibold cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" /> 查看沙箱新界面
-                          </button>
-                        )}
+                      {selectedRun.can_rollback && (
+                        <button
+                          type="button"
+                          disabled={rollingBack}
+                          onClick={() => void handleRollbackTurn()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-panel border border-line text-muted hover:text-ink hover:border-amber-500/50 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                          title="撤回最近一轮代码改动（保留之前轮次检查点）"
+                        >
+                          {rollingBack ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+                          撤回上一轮
+                        </button>
+                      )}
 
-                        {(selectedRun.changed_files || []).map((cf: any) => (
-                          <button
-                            key={cf.path}
-                            type="button"
-                            onClick={() => {
-                              setRightCollapsed(false);
-                              setRightTab('diff');
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-panel border border-line text-[11px] font-mono hover:border-blue-500/50 cursor-pointer"
-                          >
-                            <span className="text-ink truncate max-w-[160px]">{cf.path}</span>
-                            <span className="text-emerald-600">+{cf.added}</span>
-                            <span className="text-red-600">-{cf.removed}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                      {(selectedRun.changed_files || []).map((cf: any) => (
+                        <button
+                          key={cf.path}
+                          type="button"
+                          onClick={() => {
+                            setRightCollapsed(false);
+                            setRightTab('diff');
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-panel border border-line text-[11px] font-mono hover:border-blue-500/50 cursor-pointer max-w-full"
+                        >
+                          <span className="text-ink truncate max-w-[160px]">{cf.path}</span>
+                          <span className="text-emerald-600 shrink-0">+{cf.added}</span>
+                          <span className="text-red-600 shrink-0">-{cf.removed}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div ref={chatEndRef} />
                 </div>
               )}
@@ -989,9 +1080,9 @@ export const SandboxLabWorkspace: React.FC<{
         ) : (
           /* RIGHT PANE: REAL SANDBOX PREVIEW / DIFF / CODE / SECURITY CHECKS */
           <section className="flex-1 flex flex-col min-h-0 min-w-0 bg-panel/30 overflow-hidden">
-            {/* Right Pane Slim Tab Bar */}
-            <div className="h-10 px-3 border-b border-line bg-surface flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-1 min-w-0">
+            {/* Right Pane Slim Tab Bar (Row 1: Tabs + Collapse ONLY — zero overlap at any split width) */}
+            <div className="min-h-10 px-2.5 py-1 border-b border-line bg-surface flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
                 {[
                   { id: 'preview' as const, label: isShowingSandboxBuild ? '沙箱预览' : '预览对照', icon: Eye },
                   {
@@ -1009,13 +1100,13 @@ export const SandboxLabWorkspace: React.FC<{
                       key={t.id}
                       type="button"
                       onClick={() => setRightTab(t.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0 ${
                         active
                           ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
                           : 'text-muted hover:text-ink hover:bg-subtle'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
                       <span>{t.label}</span>
                     </button>
                   );
@@ -1023,59 +1114,6 @@ export const SandboxLabWorkspace: React.FC<{
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {rightTab === 'preview' && (
-                  <>
-                    <div className="hidden xl:inline-flex items-center rounded-md border border-line bg-panel p-0.5 text-[11px]">
-                      {PREVIEW_PORTALS.map((p) => {
-                        const hasBuilt = builtPreviews.some((b) => b.portal === p.id && b.ok);
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => setPreviewPortal(p.id)}
-                            className={`px-2 py-0.5 rounded cursor-pointer inline-flex items-center gap-1 ${
-                              previewPortal === p.id ? 'bg-surface text-ink font-semibold shadow-xs' : 'text-muted hover:text-ink'
-                            }`}
-                          >
-                            {hasBuilt && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
-                            {p.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {selectedRun?.id && selectedRun.status !== 'discarded' && (
-                      <button
-                        type="button"
-                        disabled={buildingPreview}
-                        onClick={() => void handleBuildSandboxPreview(previewPortal)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                        title="在隔离沙箱内重新执行 vite build 并刷新右侧预览"
-                      >
-                        {buildingPreview ? <Loader2 className="w-3 h-3 animate-spin" /> : <Hammer className="w-3 h-3" />}
-                        <span className="hidden md:inline">{buildingPreview ? '构建中…' : '编译沙箱预览'}</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setPreviewDevice((d) => (d === 'desktop' ? 'mobile' : 'desktop'))}
-                      className="p-1 rounded-md text-muted hover:text-ink hover:bg-subtle cursor-pointer"
-                      title={previewDevice === 'desktop' ? '切换移动端视口' : '切换桌面端视口'}
-                    >
-                      {previewDevice === 'desktop' ? <Monitor className="w-3.5 h-3.5" /> : <Smartphone className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewNonce((n) => n + 1)}
-                      className="p-1 rounded-md text-muted hover:text-ink hover:bg-subtle cursor-pointer"
-                      title="刷新右侧预览"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    </button>
-                  </>
-                )}
-
                 {rightTab === 'diff' && selectedRun && (
                   <>
                     {selectedRun.diff_text && (
@@ -1087,14 +1125,14 @@ export const SandboxLabWorkspace: React.FC<{
                             setCopiedDiff(true);
                             setTimeout(() => setCopiedDiff(false), 1600);
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[11px] text-ink hover:bg-subtle cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[11px] text-ink hover:bg-subtle cursor-pointer whitespace-nowrap"
                         >
                           <Copy className="w-3 h-3" /> {copiedDiff ? '已复制' : '复制'}
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDownloadPatch(selectedRun)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[11px] text-ink hover:border-blue-500 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[11px] text-ink hover:border-blue-500 cursor-pointer whitespace-nowrap"
                         >
                           <Download className="w-3 h-3 text-blue-600" /> .patch
                         </button>
@@ -1106,14 +1144,14 @@ export const SandboxLabWorkspace: React.FC<{
                           type="button"
                           disabled={!selectedRun.redline_passed}
                           onClick={() => handleReviewRun(selectedRun, 'approve')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                         >
                           <CheckCircle2 className="w-3 h-3" /> 批准
                         </button>
                         <button
                           type="button"
                           onClick={() => handleReviewRun(selectedRun, 'discard')}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[11px] text-muted hover:text-amber-600 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[11px] text-muted hover:text-amber-600 cursor-pointer whitespace-nowrap"
                         >
                           <XCircle className="w-3 h-3" /> 废弃
                         </button>
@@ -1125,7 +1163,7 @@ export const SandboxLabWorkspace: React.FC<{
                 <button
                   type="button"
                   onClick={collapseRight}
-                  className="p-1 rounded-md text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+                  className="p-1 rounded-md text-muted hover:text-ink hover:bg-subtle cursor-pointer shrink-0"
                   title="收起右侧预览栏"
                 >
                   <PanelRightClose className="w-3.5 h-3.5" />
@@ -1143,41 +1181,83 @@ export const SandboxLabWorkspace: React.FC<{
                       previewDevice === 'mobile' ? 'w-[390px] max-w-full' : 'w-full'
                     }`}
                   >
-                    {/* Honest Preview Source Ribbon */}
-                    <div className="h-8 px-3 border-b border-line bg-panel/80 flex items-center justify-between gap-2 text-[11px] shrink-0">
-                      <div className="flex items-center gap-2 min-w-0">
+                    {/* Row 2: Wrap-Safe Preview Status & Controls Bar (never overlaps even at 360px!) */}
+                    <div className="px-3 py-1.5 border-b border-line bg-panel/80 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 text-[11px] shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
                         {isShowingSandboxBuild ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold shrink-0">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold whitespace-nowrap shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             沙箱新版本预览（已构建{activeSandboxBuild?.ms ? ` · ${(activeSandboxBuild.ms / 1000).toFixed(1)}s` : ''}）
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium shrink-0">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap shrink-0">
                             线上基线对照（只读）
                           </span>
                         )}
-                        <span className="font-mono text-muted truncate">
-                          {isShowingSandboxBuild
-                            ? (activeSandboxBuild?.url || standaloneHtmls[0])
-                            : activePortalObj.liveUrl}
-                        </span>
+
+                        <div className="inline-flex items-center rounded-md border border-line bg-surface p-0.5 text-[11px] shrink-0">
+                          {PREVIEW_PORTALS.map((p) => {
+                            const hasBuilt = builtPreviews.some((b) => b.portal === p.id && b.ok);
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => setPreviewPortal(p.id)}
+                                className={`px-2 py-0.5 rounded cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                                  previewPortal === p.id ? 'bg-panel text-ink font-semibold shadow-xs' : 'text-muted hover:text-ink'
+                                }`}
+                              >
+                                {hasBuilt && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                                {p.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {selectedRun?.id && selectedRun.status !== 'discarded' && (
+                          <button
+                            type="button"
+                            disabled={buildingPreview}
+                            onClick={() => void handleBuildSandboxPreview(previewPortal)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                            title="在隔离沙箱内重新执行 vite build 并刷新右侧预览"
+                          >
+                            {buildingPreview ? <Loader2 className="w-3 h-3 animate-spin" /> : <Hammer className="w-3 h-3" />}
+                            <span>{buildingPreview ? '构建中…' : '编译沙箱预览'}</span>
+                          </button>
+                        )}
                         {(activeSandboxBuild || standaloneHtmls.length > 0) && (
                           <button
                             type="button"
                             onClick={() => setPreviewSource((s) => (s === 'sandbox' ? 'live' : 'sandbox'))}
-                            className="text-blue-600 hover:underline font-medium cursor-pointer"
+                            className="px-1.5 py-0.5 rounded text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 font-medium cursor-pointer whitespace-nowrap"
                           >
-                            {previewSource === 'sandbox' ? '切回线上原版对照' : '切回沙箱新版本'}
+                            {previewSource === 'sandbox' ? '切回线上对照' : '切回沙箱新版本'}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDevice((d) => (d === 'desktop' ? 'mobile' : 'desktop'))}
+                          className="p-1 rounded-md text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+                          title={previewDevice === 'desktop' ? '切换移动端视口' : '切换桌面端视口'}
+                        >
+                          {previewDevice === 'desktop' ? <Monitor className="w-3.5 h-3.5" /> : <Smartphone className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewNonce((n) => n + 1)}
+                          className="p-1 rounded-md text-muted hover:text-ink hover:bg-subtle cursor-pointer"
+                          title="刷新右侧预览"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
                         <a
                           href={iframeSrc}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-muted hover:text-ink"
+                          className="px-1 text-muted hover:text-ink whitespace-nowrap"
                         >
                           新窗口 ↗
                         </a>
@@ -1406,7 +1486,7 @@ export const SandboxLabWorkspace: React.FC<{
                       )}
                     </div>
                     <div className="text-[11px] text-muted">
-                      {r.changed_files?.length || 0} 文件变更 · {r.model_name || r.model_source} · {formatTime(r.created_at)}
+                      {(r.turns?.length || 1)} 轮对话 · {r.changed_files?.length || 0} 文件变更 · {r.model_name || r.model_source} · {formatTime(r.created_at)}
                     </div>
                   </div>
                   <button
