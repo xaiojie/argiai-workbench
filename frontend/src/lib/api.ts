@@ -565,6 +565,21 @@ export const api = {
     projectId: string,
     body: { title: string; kind?: string; content: string; task_id?: string; session_id?: string; file_path?: string; post_to_session?: boolean },
   ) => request<{ deliverable: any }>(`/api/projects/${encodeURIComponent(projectId)}/deliverables`, { method: 'POST', body: JSON.stringify(body) }),
+  bindProjectKbSpace: (projectId: string, body: { space_id?: string; name?: string; description?: string } = {}) =>
+    request<{ project: any; kb_space: any }>(`/api/projects/${encodeURIComponent(projectId)}/kb-space`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  addProjectKbDocument: (projectId: string, body: { title: string; content: string; summary?: string; tags?: string[] }) =>
+    request<{ document: any; kb_space: any }>(`/api/projects/${encodeURIComponent(projectId)}/kb-documents`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateTask: (taskId: string, body: { title?: string; description?: string; project_id?: string; status?: string }) =>
+    request<{ task: TaskItem }>(`/api/tasks/${encodeURIComponent(taskId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
 
   // Batch 4: Multi-Agent Team Collaboration
   listTeamRuns: (projectId = '', sessionId = '') => {

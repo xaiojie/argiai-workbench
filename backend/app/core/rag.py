@@ -238,6 +238,7 @@ class KnowledgeRetriever:
         username: str,
         scope: str = "all",          # all | personal | tenant | site | off
         ref_route: str = "",
+        priority_space_id: str = "",
         top_k: int = 4,
         min_score: float = 12.0,
     ) -> list[dict[str, Any]]:
@@ -284,10 +285,14 @@ class KnowledgeRetriever:
                     ref_route=ref_route,
                     raw_query=q,
                 )
-                # 个人私有知识库微幅加权（同等匹配度下优先命中用户自己存的私有资料）
+                # 个人私有知识库微幅加权；项目绑定专属空间大幅优先加权
                 if score > 0 and d_scope == "personal":
                     score += 5.0
-                if score >= min_score:
+                in_priority_space = bool(priority_space_id and (d.get("space_id") or "") == priority_space_id)
+                if in_priority_space:
+                    score += 28.0 if score > 0 else 10.0
+                effective_min = 6.0 if in_priority_space else min_score
+                if score >= effective_min:
                     candidates.append(
                         {
                             "id": d["id"],
@@ -372,6 +377,7 @@ class KnowledgeRetriever:
         username: str,
         scope: str = "all",
         ref_route: str = "",
+        priority_space_id: str = "",
         top_k: int = 4,
         max_total_chars: int = 6500,
     ) -> tuple[str, list[dict[str, Any]]]:
@@ -381,6 +387,7 @@ class KnowledgeRetriever:
             username=username,
             scope=scope,
             ref_route=ref_route,
+            priority_space_id=priority_space_id,
             top_k=top_k,
         )
         if not hits:

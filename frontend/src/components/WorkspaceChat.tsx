@@ -65,6 +65,7 @@ interface WorkspaceChatProps {
   onInvalidSession?: (badId: string) => void;
   onApprovalsChanged: () => void;
   onPromotedToTask: (taskId: string) => void;
+  onOpenProjects?: (projectId?: string) => void;
   onOpenSettings: () => void;
   onOpenRecharge?: (hint?: string) => void;
   onCreditsChanged?: () => void;
@@ -179,6 +180,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   onInvalidSession,
   onApprovalsChanged,
   onPromotedToTask,
+  onOpenProjects,
   onOpenSettings,
   onOpenRecharge,
   onCreditsChanged,
@@ -249,7 +251,15 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [pendingRefRoute, setPendingRefRoute] = useState('');
 
   // Batch 3 & 4: Project binding, full-context Promote-to-Task modal, and Multi-Agent Team modal
-  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [projects, setProjects] = useState<Array<{
+    id: string;
+    name: string;
+    color?: string;
+    tasks_count?: number;
+    deliverables_count?: number;
+    kb_space_id?: string;
+  }>>([]);
+  const [savingDlvMsgId, setSavingDlvMsgId] = useState('');
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [promoteTitle, setPromoteTitle] = useState('');
   const [promoteProjectId, setPromoteProjectId] = useState('');
@@ -1128,12 +1138,41 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     if (!sessionId) return;
     try {
       await api.updateSession(sessionId, { project_id: pid });
+      setSession((prev) => (prev ? { ...prev, project_id: pid } : prev));
       onSessionMutated();
-      setToast(pid ? '已将当前对话归属至选定项目' : '已取消对话的项目归属');
+      setToast(pid ? '已将当前对话归属至选定项目，后续对话将自动注入项目实时上下文' : '已取消对话的项目归属');
     } catch (err: any) {
       setToast(err?.message || '更新项目归属失败');
     }
   };
+
+  const handleSaveMessageDeliverable = async (m: ChatMessage) => {
+    const pid = session?.project_id || '';
+    if (!pid || !m.content.trim() || savingDlvMsgId) return;
+    setSavingDlvMsgId(m.id);
+    try {
+      const firstLine = m.content.replace(/^#+\s*/gm, '').trim().split('\n')[0] || session?.title || '助理产出交付物';
+      const title = firstLine.replace(/[*`[\]]/g, '').trim().slice(0, 40) || '助理产出交付物';
+      const res = await api.addProjectDeliverable(pid, {
+        title,
+        kind: 'chat_output',
+        content: m.content,
+        session_id: sessionId,
+        post_to_session: false,
+      });
+      api.listProjects().then((r) => setProjects(r.items || [])).catch(() => {});
+      setToast(`已归档至项目交付物「${res.deliverable.title}」v${res.deliverable.version}`);
+    } catch (err: any) {
+      setToast(err?.message || '归档交付物失败');
+    } finally {
+      setSavingDlvMsgId('');
+    }
+  };
+
+  const activeProjectObj = useMemo(
+    () => projects.find((p) => p.id === (session?.project_id || '')) || null,
+    [projects, session?.project_id],
+  );
 
   const pendingSessionApprovals = approvals.filter((a) => a.status === 'PENDING');
   const engineOffline = Boolean(
@@ -1291,13 +1330,13 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
               {session?.title || '我的助理'}
             </h2>
             {projects.length > 0 && sessionId && (
-              <label className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-panel border border-line text-[11px] text-muted hover:border-brand/40">
+              <label className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-panel border border-line text-[11px] text-muted hover:border-brand/40">
                 <FolderKanban className="w-3 h-3 text-brand shrink-0" />
                 <select
                   value={session?.project_id || ''}
                   onChange={(e) => handleBindProject(e.target.value)}
-                  className="bg-transparent text-ink text-[11px] outline-none cursor-pointer max-w-[130px] truncate"
-                  title="将当前对话绑定到项目"
+                  className="bg-transparent text-ink text-[11px] outline-none cursor-pointer max-w-[140px] truncate"
+                  title="将当前对话绑定到项目（自动注入项目进度、交付物与知识库）"
                 >
                   <option value="">未归属项目</option>
                   {projects.map((p) => (
@@ -1361,6 +1400,36 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             <button onClick={onOpenSettings} className="underline font-medium cursor-pointer">
               前往配置
             </button>
+          </div>
+        )}
+
+        {/* Active Project Live Context Bar */}
+        {activeProjectObj && (
+          <div className="px-4 md:px-6 py-1.5 bg-panel/80 border-b border-line flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeProjectObj.color || '#1D4ED8' }}
+              />
+              <span className="font-semibold text-ink truncate">项目：{activeProjectObj.name}</span>
+              <span className="text-muted hidden sm:inline">
+                · {activeProjectObj.tasks_count || 0} 任务 · {activeProjectObj.deliverables_count || 0} 交付物
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-brand-soft text-brand font-medium">
+                上下文实时注入中
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenProjects && (
+                <button
+                  type="button"
+                  onClick={() => onOpenProjects(activeProjectObj.id)}
+                  className="text-brand hover:underline font-medium cursor-pointer"
+                >
+                  进入项目工作区 →
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1531,6 +1600,18 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                         >
                           <ListTodo className="w-3 h-3" />
                           <span>转为任务</span>
+                        </button>
+                      )}
+                      {!readOnly && session?.project_id && (
+                        <button
+                          type="button"
+                          disabled={savingDlvMsgId === m.id}
+                          onClick={() => handleSaveMessageDeliverable(m)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-muted hover:text-brand hover:bg-subtle transition cursor-pointer disabled:opacity-50"
+                          title="将该回复沉淀为本项目的新版本交付物"
+                        >
+                          <FileText className="w-3 h-3" />
+                          <span>{savingDlvMsgId === m.id ? '归档中…' : '存为交付物'}</span>
                         </button>
                       )}
                     </div>

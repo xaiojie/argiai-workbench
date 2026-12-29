@@ -103,6 +103,7 @@ export const App: React.FC = () => {
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [focusedTaskId, setFocusedTaskId] = useState('');
+  const [focusedProjectId, setFocusedProjectId] = useState('');
   const [initialChannelId] = useState(() => new URLSearchParams(window.location.search).get('channel') || '');
   const [initialAsk, setInitialAsk] = useState(() => {
     const q = new URLSearchParams(window.location.search).get('ask');
@@ -501,6 +502,10 @@ export const App: React.FC = () => {
                     setFocusedTaskId(tid);
                     setActiveTab('tasks');
                   }}
+                  onOpenProjects={(pid) => {
+                    if (pid) setFocusedProjectId(pid);
+                    setActiveTab('projects');
+                  }}
                   onOpenSettings={() => setActiveTab('settings')}
                   onOpenRecharge={(hint) => {
                     setRechargeHint(hint || '');
@@ -515,6 +520,7 @@ export const App: React.FC = () => {
           <ModuleErrorBoundary resetKey={activeTab}>
           {activeTab === 'projects' && isFeatOn('tasks') && (
             <ProjectsView
+              initialProjectId={focusedProjectId}
               onOpenSession={(sid) => {
                 if (sid) selectSessionAndRemember(sid);
                 setActiveTab('chat');

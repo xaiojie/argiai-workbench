@@ -52,6 +52,19 @@ class CreateProjectSessionBody(BaseModel):
     model_key: str = ""
 
 
+class BindProjectKbBody(BaseModel):
+    space_id: str = ""
+    name: str = ""
+    description: str = ""
+
+
+class AddProjectKbDocBody(BaseModel):
+    title: str = Field(..., min_length=1, max_length=180)
+    content: str = Field(..., min_length=1, max_length=120000)
+    summary: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
 def _project_demo_tasks(ctn, principal, project_id=""):
     return demo_task_summaries(
         ctn.store, principal, status="", q="", project_id=project_id,
@@ -152,6 +165,14 @@ def get_project_workspace(
 
     kb_space = None
     kb_docs: list[dict[str, Any]] = []
+    available_kb_spaces: list[dict[str, Any]] = []
+    try:
+        available_kb_spaces = ctn.store.list_kb_spaces(
+            tenant_id=principal.tenant_id,
+            owner_id=principal.username,
+        )
+    except Exception:
+        available_kb_spaces = []
     if project.get("kb_space_id"):
         try:
             kb_space = ctn.store.get_kb_space(project["kb_space_id"])
@@ -176,6 +197,7 @@ def get_project_workspace(
         "available_bots": all_bots,
         "kb_space": kb_space,
         "kb_documents": kb_docs,
+        "available_kb_spaces": available_kb_spaces,
         "approvals": approvals,
     }
 
@@ -236,3 +258,79 @@ def add_project_deliverable(
             tenant_id=principal.tenant_id,
         )
     return {"deliverable": item}
+
+
+@router.post("/{project_id}/kb-space")
+def bind_or_create_project_kb_space(
+    project_id: str,
+    body: BindProjectKbBody | None = None,
+    principal: Principal = Depends(require_perm("task.write")),
+    ctn: Container = Depends(get_container),
+):
+    """为项目绑定已有知识空间，或一键创建项目专属知识空间。"""
+    project = ctn.store.get_project(project_id, tenant_id=principal.tenant_id)
+    if not project:
+        raise err("NOT_FOUND", "项目不存在")
+    payload = body or BindProjectKbBody()
+    space_id = payload.space_id.strip()
+    if space_id:
+        sp = ctn.store.get_kb_space(space_id)
+        if not sp:
+            raise err("NOT_FOUND", "目标知识库空间不存在")
+        if sp.get("scope") == "personal" and sp.get("owner_id") != principal.username:
+            raise err("AUTH_FORBIDDEN", "无权绑定他人个人知识库")
+        if sp.get("scope") == "tenant" and sp.get("tenant_id") != principal.tenant_id:
+            raise err("AUTH_FORBIDDEN", "无权跨租户绑定知识库")
+    else:
+        sp = ctn.store.create_kb_space(
+            tenant_id=principal.tenant_id,
+            scope="tenant",
+            owner_id="",
+            name=(payload.name or f"{project['name']} · 专属资料库").strip()[:120],
+            description=(payload.description or f"项目「{project['name']}」的专属参考资料、规范与需求文档").strip()[:400],
+            source_type="manual",
+            created_by=principal.username,
+        )
+        space_id = sp["id"]
+    updated = ctn.store.update_project(project_id, principal.tenant_id, {"kb_space_id": space_id})
+    return {"project": updated, "kb_space": sp}
+
+
+@router.post("/{project_id}/kb-documents")
+def add_project_kb_document(
+    project_id: str,
+    body: AddProjectKbDocBody,
+    principal: Principal = Depends(require_perm("task.write")),
+    ctn: Container = Depends(get_container),
+):
+    """直接向项目专属知识库录入资料（若项目尚未绑定空间则自动创建并绑定）。"""
+    project = ctn.store.get_project(project_id, tenant_id=principal.tenant_id)
+    if not project:
+        raise err("NOT_FOUND", "项目不存在")
+    space_id = str(project.get("kb_space_id") or "").strip()
+    kb_space = ctn.store.get_kb_space(space_id) if space_id else None
+    if not kb_space:
+        kb_space = ctn.store.create_kb_space(
+            tenant_id=principal.tenant_id,
+            scope="tenant",
+            owner_id="",
+            name=f"{project['name']} · 专属资料库"[:120],
+            description=f"项目「{project['name']}」专属资料与参考文档"[:400],
+            source_type="manual",
+            created_by=principal.username,
+        )
+        space_id = kb_space["id"]
+        ctn.store.update_project(project_id, principal.tenant_id, {"kb_space_id": space_id})
+    doc = ctn.store.upsert_kb_document(
+        tenant_id=principal.tenant_id if kb_space.get("scope") != "site" else "*",
+        space_id=space_id,
+        scope=kb_space.get("scope") or "tenant",
+        owner_id=principal.username if kb_space.get("scope") == "personal" else "",
+        title=body.title.strip(),
+        content=body.content.strip(),
+        summary=(body.summary or body.content.strip()[:160]).strip(),
+        source_type="project",
+        tags=body.tags,
+        updated_by=principal.username,
+    )
+    return {"document": doc, "kb_space": kb_space}

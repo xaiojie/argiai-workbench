@@ -814,6 +814,66 @@ export const adminApi = {
   deleteEvolutionProposal: (pid: string) =>
     req<{ id: string; deleted: boolean }>(`/api/evolution/proposals/${encodeURIComponent(pid)}`, { method: 'DELETE' }),
 
+  // ==================== 独立沙箱「进化实验室」V2（仅超管） ====================
+  getEvoLabOverview: () =>
+    req<{
+      config: any;
+      baseline: any;
+      rules_count: number;
+      enabled_rules_count: number;
+      runs_count: number;
+      ready_reviews_count: number;
+      guardrails: string[];
+    }>('/api/evo-lab/overview'),
+  saveEvoLabConfig: (body: Record<string, any>) =>
+    req<{ config: any }>('/api/evo-lab/config', { method: 'PUT', body: JSON.stringify(body) }),
+  probeEvoLabModel: (body?: Record<string, any>) =>
+    req<{ ok: boolean; model?: string; ms?: number; reply?: string; error?: string }>('/api/evo-lab/config/probe', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+  syncEvoLabBaseline: () =>
+    req<{ baseline: any }>('/api/evo-lab/baseline/sync', { method: 'POST' }),
+  getEvoLabRepoTree: (path = '') =>
+    req<{ path: string; items: Array<{ name: string; path: string; type: 'dir' | 'file'; size: number }> }>(
+      `/api/evo-lab/repo/tree${qs({ path })}`,
+    ),
+  getEvoLabRepoFile: (path: string) =>
+    req<{ path: string; size: number; truncated: boolean; content: string }>(
+      `/api/evo-lab/repo/file${qs({ path })}`,
+    ),
+  listEvoLabRules: () => req<{ items: any[]; total: number }>('/api/evo-lab/rules'),
+  createEvoLabRule: (body: { category: string; title: string; content: string; priority?: number; enabled?: boolean }) =>
+    req<{ item: any }>('/api/evo-lab/rules', { method: 'POST', body: JSON.stringify(body) }),
+  updateEvoLabRule: (rid: string, body: Record<string, any>) =>
+    req<{ item: any }>(`/api/evo-lab/rules/${encodeURIComponent(rid)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteEvoLabRule: (rid: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/evo-lab/rules/${encodeURIComponent(rid)}`, { method: 'DELETE' }),
+  listEvoLabRuns: (status?: string) =>
+    req<{ items: any[]; total: number }>(`/api/evo-lab/runs${qs({ status })}`),
+  getEvoLabRun: (runId: string) =>
+    req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}`),
+  startEvoLabRun: (body: { title: string; goal: string; scope_paths?: string[]; model_source?: string; model_name?: string }) =>
+    req<{ item: any }>('/api/evo-lab/runs', { method: 'POST', body: JSON.stringify(body) }),
+  reviewEvoLabRun: (runId: string, decision: 'approve' | 'discard') =>
+    req<{ item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+  deleteEvoLabRun: (runId: string) =>
+    req<{ id: string; deleted: boolean }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+  downloadEvoLabPatch: async (runId: string) => {
+    const token = localStorage.getItem('argiai_auth_token') || localStorage.getItem('argiai_token') || '';
+    const resp = await fetch(`/api/evo-lab/runs/${encodeURIComponent(runId)}/patch`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!resp.ok) throw new Error('下载补丁失败');
+    return await resp.text();
+  },
+
   // ==================== 计费、积分钱包、模型倍率、卡密与多渠道支付（Schema v9） ====================
   getBillingOverview: (params?: { tenant_id?: string; days?: number }) =>
     req<{ summary: any; daily: any[]; billing_config: any; payment_channels: any }>(

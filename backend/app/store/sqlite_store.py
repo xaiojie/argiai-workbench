@@ -32,11 +32,12 @@ from app.store.pack_ext import PACK_TABLES, PackStoreMixin
 from app.store.pack_tasks import PackTaskMixin
 from app.store.platform_ext import PlatformStoreMixin
 from app.store.community_ops import COMMUNITY_OPS_TABLES, init_community_ops_schema
+from app.store.evo_lab_ext import EVO_LAB_TABLES, init_evo_lab_schema
 from app.store.im_p1p2_ext import IM_P1P2_TABLES, init_im_p1p2_schema
 from app.store.solution_requests import init_solution_requests
 from app.store.v12_ext import V12_TABLES, V12StoreMixin
 
-SCHEMA_VERSION = "13"
+SCHEMA_VERSION = "14"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -1697,6 +1698,7 @@ ALL_TABLES: tuple[str, ...] = (
     "solution_requests",
     *COMMUNITY_OPS_TABLES,
     *IM_P1P2_TABLES,
+    *EVO_LAB_TABLES,
     "schema_meta",
 )
 
@@ -1966,6 +1968,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
             init_solution_requests(self, conn)
             init_community_ops_schema(self, conn)
             init_im_p1p2_schema(self, conn)
+            init_evo_lab_schema(self, conn)
             self._upsert(conn, "schema_meta", ["key", "value", "updated_at"], ("schema_version", SCHEMA_VERSION, utcnow()), ["key"])
 
     def _seed_defaults(self) -> None:

@@ -120,7 +120,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'solutions', label: '方案受理', icon: MessagesSquare, perm: 'admin.access' },
       { id: 'packs', label: '行业包与授权', icon: Package, perm: 'admin.access' },
       { id: 'industry', label: '知识库 / 邮件 / Odoo', icon: Briefcase, perm: 'admin.access' },
-      { id: 'evolution', label: '轻量进化实验室', icon: FlaskConical, perm: 'admin.access' },
+      { id: 'evolution', label: '进化实验室（沙箱研发）', icon: FlaskConical, perm: 'admin.access' },
     ],
   },
   {
@@ -139,7 +139,12 @@ export const App: React.FC = () => {
   const [authChecked, setAuthChecked] = useState(false);
   const [me, setMe] = useState<AuthMe | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [activeNav, setActiveNav] = useState<NavKey>('dashboard');
+  const [activeNav, setActiveNav] = useState<NavKey>(() => {
+    const h = window.location.hash.replace(/^#/, '');
+    if (h === 'evolution' || h === 'lab') return 'evolution';
+    return 'dashboard';
+  });
+  const [labFullscreen, setLabFullscreen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const [tenants, setTenants] = useState<TenantItem[]>([]);
@@ -377,14 +382,16 @@ export const App: React.FC = () => {
     </div>
   );
 
+  const immersiveLab = activeNav === 'evolution' && labFullscreen;
+
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-panel text-ink">
       <I18nDomBridge portalTitle={ADMIN_TITLES} />
       {/* Desktop Sidebar */}
-      <aside className="hidden md:block h-full shrink-0">{sidebarBody}</aside>
+      {!immersiveLab && <aside className="hidden md:block h-full shrink-0">{sidebarBody}</aside>}
 
       {/* Mobile Drawer */}
-      {mobileMenu && (
+      {!immersiveLab && mobileMenu && (
         <div className="md:hidden fixed inset-0 z-50 flex">
           <div className="fixed inset-0 bg-slate-950/45" onClick={() => setMobileMenu(false)} />
           <div className="relative z-10 h-full">{sidebarBody}</div>
@@ -394,6 +401,7 @@ export const App: React.FC = () => {
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Top Governance Header */}
+        {!immersiveLab && (
         <header className="h-14 px-4 lg:px-6 bg-surface border-b border-line flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -468,10 +476,11 @@ export const App: React.FC = () => {
             </button>
           </div>
         </header>
+        )}
 
         {/* Scrollable Content */}
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-          <div className="max-w-7xl mx-auto">
+        <main className={`flex-1 overflow-y-auto ${immersiveLab ? 'p-3 lg:p-4' : 'p-4 lg:p-6'}`}>
+          <div className={immersiveLab ? 'w-full h-full' : 'max-w-7xl mx-auto'}>
             {activeNav === 'dashboard' && (
               <OverviewSection
                 me={me}
@@ -525,7 +534,13 @@ export const App: React.FC = () => {
               <IndustryToolsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
             )}
             {activeNav === 'evolution' && (
-              <EvolutionLabSection me={me} scopeTenant={scopeTenant} onToast={showToast} />
+              <EvolutionLabSection
+                me={me}
+                scopeTenant={scopeTenant}
+                onToast={showToast}
+                fullscreen={labFullscreen}
+                onToggleFullscreen={() => setLabFullscreen((v) => !v)}
+              />
             )}
             {activeNav === 'records' && (
               <RecordsSection me={me} scopeTenant={scopeTenant} onToast={showToast} />

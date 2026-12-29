@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.core.billing import assert_sufficient_credits
 from app.core.container import Container
 from app.core.errors import err
+from app.core.project_context import build_project_context
 from app.core.rbac import Principal
 from app.core.runtime import RunRequest
 from app.routers.deps import get_container, get_principal, require_feature, require_perm
@@ -32,6 +33,45 @@ class RunTaskBody(BaseModel):
     prompt: str | None = None
     runner: str | None = None
     file_refs: list[str] = Field(default_factory=list)
+
+
+class UpdateTaskBody(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    project_id: str | None = None
+    status: str | None = None
+
+
+def _compose_task_system_prompt(ctn: Container, principal: Principal, project_id: str, prompt: str) -> str:
+    tenant = ctn.store.get_tenant(principal.tenant_id) or {}
+    tenant_sys = str((tenant.get("config") or {}).get("system_prompt") or "").strip()
+    proj_block = ""
+    proj_meta: dict = {}
+    if project_id:
+        try:
+            proj_block, proj_meta = build_project_context(
+                ctn,
+                project_id=project_id,
+                tenant_id=principal.tenant_id,
+                username=principal.username,
+                query=prompt,
+            )
+        except Exception:
+            proj_block, proj_meta = "", {}
+    kb_block = ""
+    if ctn.is_feature_enabled(principal.tenant_id, "knowledge_base"):
+        try:
+            kb_block, _ = ctn.rag.build_prompt_context(
+                prompt,
+                tenant_id=principal.tenant_id,
+                username=principal.username,
+                scope="all",
+                priority_space_id=str(proj_meta.get("kb_space_id") or ""),
+                top_k=3,
+            )
+        except Exception:
+            kb_block = ""
+    return "\n\n".join(p for p in (tenant_sys, proj_block, kb_block) if p)
 
 
 @router.get("/api/tasks")
@@ -93,6 +133,7 @@ def create_task(
             is_super_admin=principal.is_super_admin,
         )
         prompt = body.description.strip() or body.title.strip()
+        combined_sys = _compose_task_system_prompt(ctn, principal, body.project_id.strip(), prompt)
         run = ctn.runs.start(
             RunRequest(
                 prompt=prompt,
@@ -102,7 +143,9 @@ def create_task(
                 task_id=task["id"],
                 kind="task",
                 runner=runner,
+                subject_is_admin=principal.can_use_host_hermes(),
                 file_refs=body.file_refs,
+                system=combined_sys,
             )
         )
     return {"task": task, "run": run}
@@ -127,6 +170,28 @@ def get_task_detail(
         "artifacts": artifacts,
         "latest_events": latest_events,
     }
+
+
+@router.patch("/api/tasks/{task_id}")
+def update_task(
+    task_id: str,
+    body: UpdateTaskBody,
+    principal: Principal = Depends(require_perm("task.write")),
+    _: Principal = Depends(require_feature("tasks")),
+    ctn: Container = Depends(get_container),
+):
+    task = ctn.store.get_task(task_id, tenant_id=principal.tenant_id)
+    if not task:
+        raise err("TASK_NOT_FOUND")
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "project_id" in patch and patch["project_id"]:
+        if not ctn.store.get_project(str(patch["project_id"]).strip(), tenant_id=principal.tenant_id):
+            raise err("NOT_FOUND", "目标项目不存在")
+        patch["project_id"] = str(patch["project_id"]).strip()
+    if "status" in patch and patch["status"] not in ("todo", "queued", "running", "waiting_approval", "done", "failed", "cancelled"):
+        raise err("CONFIG_INVALID", "不支持的任务状态")
+    updated = ctn.store.update_task(task_id, patch)
+    return {"task": updated}
 
 
 @router.delete("/api/tasks/{task_id}")
@@ -173,6 +238,7 @@ def run_task(
     payload = body or RunTaskBody()
     prompt = (payload.prompt or task.get("description") or task["title"]).strip()
     runner = (payload.runner or task.get("runner") or ctn.default_runner()).strip().lower()
+    combined_sys = _compose_task_system_prompt(ctn, principal, str(task.get("project_id") or ""), prompt)
     run = ctn.runs.start(
         RunRequest(
             prompt=prompt,
@@ -185,6 +251,7 @@ def run_task(
             runner=runner,
             subject_is_admin=principal.can_use_host_hermes(),
             file_refs=payload.file_refs,
+            system=combined_sys,
         )
     )
     if x_idem_key:

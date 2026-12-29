@@ -25,6 +25,7 @@ import { TeamCollabModal } from './TeamCollabModal';
 import { IndustryImDrawer } from './packs/IndustryImDrawer';
 
 interface ProjectsViewProps {
+  initialProjectId?: string;
   onOpenSession: (sessionId: string) => void;
   onOpenTask: (taskId: string) => void;
   onSessionsChanged?: () => void;
@@ -35,12 +36,13 @@ type ProjectSubTab = 'sessions' | 'tasks' | 'deliverables' | 'team' | 'kb';
 const PROJECT_COLORS = ['#1D4ED8', '#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#475569'];
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
+  initialProjectId = '',
   onOpenSession,
   onOpenTask,
   onSessionsChanged,
 }) => {
   const [projects, setProjects] = useState<any[]>([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(initialProjectId);
   const [workspace, setWorkspace] = useState<any>(null);
   const [subTab, setSubTab] = useState<ProjectSubTab>('sessions');
   const [loading, setLoading] = useState(true);
@@ -62,8 +64,25 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [dlvSessionId, setDlvSessionId] = useState('');
   const [previewDlv, setPreviewDlv] = useState<any>(null);
 
+  // Create project task inline form
+  const [showAddTask, setShowAddTask] = useState(false);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskDesc, setTaskDesc] = useState('');
+  const [taskRunNow, setTaskRunNow] = useState(true);
+  const [creatingTask, setCreatingTask] = useState(false);
+
+  // Project KB bind / quick doc add
+  const [showAddKbDoc, setShowAddKbDoc] = useState(false);
+  const [kbDocTitle, setKbDocTitle] = useState('');
+  const [kbDocContent, setKbDocContent] = useState('');
+  const [kbBusy, setKbBusy] = useState(false);
+
   // Team collab modal
   const [teamModalOpen, setTeamModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (initialProjectId) setSelectedId(initialProjectId);
+  }, [initialProjectId]);
 
   const loadProjects = useCallback(async (preferId = '') => {
     setLoading(true);
@@ -161,6 +180,85 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       onOpenSession(res.session.id);
     } catch (e: any) {
       setError(e?.message || '新建项目对话失败');
+    }
+  };
+
+  const handleCreateProjectTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedId || !taskTitle.trim() || creatingTask) return;
+    setCreatingTask(true);
+    setError('');
+    try {
+      const res = await api.createTask({
+        title: taskTitle.trim(),
+        description: taskDesc.trim(),
+        project_id: selectedId,
+        run_immediately: taskRunNow,
+      });
+      setShowAddTask(false);
+      setTaskTitle('');
+      setTaskDesc('');
+      setNotice(`已创建项目任务「${res.task.title}」${taskRunNow ? '并启动执行（自动注入项目上下文）' : ''}`);
+      await loadWorkspace(selectedId);
+      await loadProjects(selectedId);
+    } catch (e: any) {
+      setError(e?.message || '创建项目任务失败');
+    } finally {
+      setCreatingTask(false);
+    }
+  };
+
+  const handleBindKbSpace = async (spaceId = '') => {
+    if (!selectedId || kbBusy) return;
+    setKbBusy(true);
+    setError('');
+    try {
+      const res = await api.bindProjectKbSpace(selectedId, spaceId ? { space_id: spaceId } : {});
+      setNotice(`已关联项目知识库「${res.kb_space.name}」，助理对话与任务执行将自动优先检索该空间`);
+      await loadWorkspace(selectedId);
+    } catch (e: any) {
+      setError(e?.message || '绑定知识库失败');
+    } finally {
+      setKbBusy(false);
+    }
+  };
+
+  const handleAddKbDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedId || !kbDocTitle.trim() || !kbDocContent.trim() || kbBusy) return;
+    setKbBusy(true);
+    setError('');
+    try {
+      const res = await api.addProjectKbDocument(selectedId, {
+        title: kbDocTitle.trim(),
+        content: kbDocContent.trim(),
+      });
+      setShowAddKbDoc(false);
+      setKbDocTitle('');
+      setKbDocContent('');
+      setNotice(`已录入项目资料「${res.document.title}」至专属知识库，助理对话立即可用`);
+      await loadWorkspace(selectedId);
+    } catch (e: any) {
+      setError(e?.message || '录入项目资料失败');
+    } finally {
+      setKbBusy(false);
+    }
+  };
+
+  const handleIterateDeliverableInChat = async (d: any) => {
+    if (d.session_id) {
+      onOpenSession(d.session_id);
+      return;
+    }
+    if (!selectedId) return;
+    try {
+      const res = await api.createProjectSession(selectedId, {
+        title: `迭代：${d.title} v${d.version}`,
+      });
+      onSessionsChanged?.();
+      onOpenSession(res.session.id);
+    } catch (e: any) {
+      setError(e?.message || '开启迭代对话失败');
     }
   };
 
@@ -419,7 +517,52 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             {/* 子视图 2：项目任务与审批 */}
             {subTab === 'tasks' && (
               <section className="rounded-2xl border border-line bg-surface p-5 space-y-3">
-                <h2 className="text-sm font-bold text-ink">项目任务列表（执行过程 · 人工审批 · 执行结果）</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-ink">项目任务列表（执行过程 · 人工审批 · 执行结果）</h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddTask((v) => !v)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> 新建项目任务
+                  </button>
+                </div>
+
+                {showAddTask && (
+                  <form onSubmit={handleCreateProjectTask} className="p-4 rounded-xl border border-brand/30 bg-panel space-y-3 text-xs">
+                    <input
+                      required
+                      value={taskTitle}
+                      onChange={(e) => setTaskTitle(e.target.value)}
+                      placeholder="任务标题（例如：结合项目资料输出执行方案 v1）"
+                      className="w-full px-3 py-2 rounded-xl border border-line bg-surface text-ink"
+                    />
+                    <textarea
+                      rows={3}
+                      value={taskDesc}
+                      onChange={(e) => setTaskDesc(e.target.value)}
+                      placeholder="补充任务目标与验收标准（留空则按标题执行，系统自动注入本项目背景、交付物与知识库）…"
+                      className="w-full p-3 rounded-xl border border-line bg-surface text-ink"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-muted cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={taskRunNow}
+                          onChange={(e) => setTaskRunNow(e.target.checked)}
+                          className="accent-brand"
+                        />
+                        创建后立即由数字员工执行（完成后自动归档为交付物）
+                      </label>
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => setShowAddTask(false)} className="px-3 py-1.5 rounded-lg border border-line cursor-pointer">取消</button>
+                        <button type="submit" disabled={creatingTask} className="px-4 py-1.5 rounded-lg bg-accent text-surface font-medium cursor-pointer disabled:opacity-50">
+                          {creatingTask ? '创建中…' : '创建任务'}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
                 {workspace.pack_tasks?.map((task: PackTaskSummary) => (
                   <button key={task.id} type="button" onClick={() => openPackTask(task)}
                     className="block w-full text-left p-3 rounded-xl border border-brand/30 hover:border-brand text-xs space-y-1">
@@ -557,15 +700,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           >
                             <Download className="w-3.5 h-3.5" /> 下载
                           </button>
-                          {previewDlv.session_id && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenSession(previewDlv.session_id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-soft text-brand text-xs font-medium cursor-pointer"
-                            >
-                              <Send className="w-3.5 h-3.5" /> 回原对话修改
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleIterateDeliverableInChat(previewDlv)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-soft text-brand text-xs font-medium cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" /> {previewDlv.session_id ? '回原对话修改' : '在项目对话中迭代'}
+                          </button>
                         </div>
                       </div>
                       <div className="max-h-[45vh] overflow-y-auto text-sm">
@@ -632,21 +773,104 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
             {/* 子视图 5：项目资料与知识库 */}
             {subTab === 'kb' && (
-              <section className="rounded-2xl border border-line bg-surface p-5 space-y-3">
-                <h2 className="text-sm font-bold text-ink">项目资料与知识库</h2>
+              <section className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-ink">项目资料与专属知识库</h2>
+                    <p className="text-xs text-muted">录入到此空间的文档会自动注入本项目的助理对话与任务执行上下文，无需反复粘贴背景。</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!workspace.kb_space && (
+                      <button
+                        type="button"
+                        disabled={kbBusy}
+                        onClick={() => handleBindKbSpace('')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-brand/40 bg-brand-soft text-brand text-xs font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" /> 一键建专属知识库
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowAddKbDoc((v) => !v)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> 录入项目资料
+                    </button>
+                  </div>
+                </div>
+
+                {(workspace.available_kb_spaces || []).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-muted">绑定知识空间：</span>
+                    <select
+                      value={proj.kb_space_id || ''}
+                      disabled={kbBusy}
+                      onChange={(e) => {
+                        if (e.target.value) void handleBindKbSpace(e.target.value);
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-line bg-panel text-ink text-xs"
+                    >
+                      <option value="">（未单独绑定，仅走租户默认三层 RAG）</option>
+                      {(workspace.available_kb_spaces || []).map((sp: any) => (
+                        <option key={sp.id} value={sp.id}>
+                          [{sp.scope === 'personal' ? '个人' : sp.scope === 'site' ? '整站' : '团队'}] {sp.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {showAddKbDoc && (
+                  <form onSubmit={handleAddKbDoc} className="p-4 rounded-xl border border-brand/30 bg-panel space-y-3 text-xs">
+                    <input
+                      required
+                      value={kbDocTitle}
+                      onChange={(e) => setKbDocTitle(e.target.value)}
+                      placeholder="资料标题（例如：项目需求基线 / 报价约束 / 客户沟通纪要）"
+                      className="w-full px-3 py-2 rounded-xl border border-line bg-surface text-ink"
+                    />
+                    <textarea
+                      required
+                      rows={5}
+                      value={kbDocContent}
+                      onChange={(e) => setKbDocContent(e.target.value)}
+                      placeholder="粘贴 Markdown 文本、规范要求或业务数据摘要（若尚未绑定知识空间，保存时自动创建专属空间）…"
+                      className="w-full p-3 rounded-xl border border-line bg-surface text-ink font-mono"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowAddKbDoc(false)} className="px-3 py-1.5 rounded-lg border border-line cursor-pointer">取消</button>
+                      <button type="submit" disabled={kbBusy} className="px-4 py-1.5 rounded-lg bg-accent text-surface font-medium cursor-pointer disabled:opacity-50">
+                        {kbBusy ? '保存中…' : '存入项目知识库'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 {workspace.kb_space ? (
                   <div className="space-y-2">
-                    <div className="text-xs text-muted">已绑定知识空间：<b className="text-ink">{workspace.kb_space.name}</b></div>
-                    {(workspace.kb_documents || []).map((doc: any) => (
-                      <div key={doc.id} className="p-3 rounded-xl border border-line bg-panel/60 text-xs flex justify-between">
-                        <span className="font-medium text-ink">{doc.title}</span>
-                        <span className="text-muted">{doc.updated_at}</span>
+                    <div className="text-xs text-muted">
+                      当前已绑定空间：<b className="text-ink">{workspace.kb_space.name}</b>（共 {(workspace.kb_documents || []).length} 篇）
+                    </div>
+                    {(workspace.kb_documents || []).length === 0 ? (
+                      <div className="p-5 text-center text-xs text-muted border border-dashed border-line rounded-xl">
+                        空间已绑定，点击右上角「录入项目资料」添加第一篇文档。
                       </div>
-                    ))}
+                    ) : (
+                      (workspace.kb_documents || []).map((doc: any) => (
+                        <div key={doc.id} className="p-3 rounded-xl border border-line bg-panel/60 text-xs space-y-1">
+                          <div className="flex justify-between gap-2">
+                            <span className="font-semibold text-ink">{doc.title}</span>
+                            <span className="text-muted shrink-0">{doc.updated_at}</span>
+                          </div>
+                          {doc.summary && <div className="text-muted line-clamp-2">{doc.summary}</div>}
+                        </div>
+                      ))
+                    )}
                   </div>
                 ) : (
-                  <div className="p-6 text-center text-xs text-muted">
-                    本项目当前自动共享租户知识库与三层 RAG；你也可以在「第二大脑」上传专属项目文档并在对话中直接引用。
+                  <div className="p-6 text-center text-xs text-muted border border-dashed border-line rounded-xl">
+                    尚未绑定专属知识空间，点击上方「一键建专属知识库」或直接「录入项目资料」即可自动创建并注入对话。
                   </div>
                 )}
               </section>

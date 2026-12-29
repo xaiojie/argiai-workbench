@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.core.billing import assert_sufficient_credits
 from app.core.container import Container
 from app.core.errors import err
+from app.core.project_context import build_project_context
 from app.core.rbac import Principal
 from app.core.runtime import RunRequest
 from app.routers.deps import get_container, require_feature, require_perm
@@ -272,6 +273,21 @@ def send_message(
 
     tenant_sys = str((tenant.get("config") or {}).get("system_prompt") or "").strip()
 
+    # 项目实时上下文注入（只要当前会话归属某个项目，自动注入项目目标、任务进度、最新交付物版本与专属知识库）
+    proj_block = ""
+    proj_meta: dict = {}
+    if session.get("project_id"):
+        try:
+            proj_block, proj_meta = build_project_context(
+                ctn,
+                project_id=str(session.get("project_id") or ""),
+                tenant_id=principal.tenant_id,
+                username=principal.username,
+                query=prompt,
+            )
+        except Exception:
+            proj_block, proj_meta = "", {}
+
     # 三层知识库统一 RAG 实时召回（带 1.5s 超时降级保护，绝不拖慢对话首字延迟）
     kb_scope = (body.kb_scope or "all").strip().lower()
     if kb_scope not in ("all", "personal", "tenant", "site", "off"):
@@ -288,13 +304,14 @@ def send_message(
                     username=principal.username,
                     scope=kb_scope,
                     ref_route=(body.ref_route or "").strip(),
+                    priority_space_id=str(proj_meta.get("kb_space_id") or ""),
                     top_k=4,
                 )
                 kb_block, kb_sources = fut.result(timeout=1.5)
         except (FuturesTimeoutError, Exception):
             kb_block, kb_sources = "", []
 
-    sys_parts = [p for p in (tenant_sys, kb_block) if p]
+    sys_parts = [p for p in (tenant_sys, proj_block, kb_block) if p]
     combined_sys = "\n\n".join(sys_parts)
 
     run = ctn.runs.start(
@@ -315,6 +332,21 @@ def send_message(
             system=combined_sys,
         )
     )
+    if proj_meta:
+        ctn.receipts.emit(
+            run_id=run["id"],
+            session_id=session_id,
+            task_id=session.get("task_id", ""),
+            event_type="tool",
+            actor="project_context",
+            payload={
+                "tool": "project.context",
+                "phase": "done",
+                "ok": True,
+                "summary": proj_meta["summary"],
+                "project": proj_meta,
+            },
+        )
     if kb_sources:
         titles_preview = "、".join(f"[{s['scope_label']}] 《{s['title']}》" for s in kb_sources[:4])
         ctn.receipts.emit(
@@ -339,6 +371,7 @@ def send_message(
         "approval_mode": chosen_approval,
         "session_id": session_id,
         "kb_sources": kb_sources,
+        "project_context": proj_meta or None,
     }
 
 
@@ -403,6 +436,21 @@ def promote_to_task(
             model_key=session.get("model_key") or "",
         )
         run_prompt = (payload.prompt or desc or title).strip()
+        tenant = ctn.store.get_tenant(principal.tenant_id) or {}
+        tenant_sys = str((tenant.get("config") or {}).get("system_prompt") or "").strip()
+        proj_block = ""
+        if target_project_id:
+            try:
+                proj_block, _ = build_project_context(
+                    ctn,
+                    project_id=target_project_id,
+                    tenant_id=principal.tenant_id,
+                    username=principal.username,
+                    query=run_prompt,
+                )
+            except Exception:
+                proj_block = ""
+        combined_sys = "\n\n".join(p for p in (tenant_sys, proj_block) if p)
         run = ctn.runs.start(
             RunRequest(
                 prompt=run_prompt,
@@ -415,6 +463,7 @@ def promote_to_task(
                 runner=task["runner"],
                 model_key=session.get("model_key") or "",
                 subject_is_admin=principal.can_use_host_hermes(),
+                system=combined_sys,
             )
         )
     return {"task": task, "run": run}
