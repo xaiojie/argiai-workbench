@@ -16,9 +16,9 @@ function figmaAssetResolver() {
   }
 }
 
-// 副本专用：base 改为根路径，独立端口预览，不干扰主库 dev 服务
+// 默认根路径，沙箱预览构建时通过 VITE_BASE 自动注入隔离前缀
 export default defineConfig({
-  base: '/',
+  base: process.env.VITE_BASE || '/',
   build: {
     outDir: 'dist',
     emptyOutDir: true,

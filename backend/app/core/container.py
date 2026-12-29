@@ -28,6 +28,7 @@ from app.core.model_catalog import (
 )
 from app.core.policy import ThinPolicy
 from app.core.rag import KnowledgeRetriever
+from app.core.rate_limit import SecurityGuard
 from app.core.rbac import DEFAULT_FEATURES, DEFAULT_TENANT_ID, Principal
 from app.core.receipts import Receipts
 from app.core.runtime import ApprovalBroker, RunManager
@@ -43,6 +44,7 @@ class Container:
         db_url = (os.environ.get("ARGI_DB_URL") or str(self.config.get("database.url") or "")).strip()
         db_target: str | Path = db_url if (db_url.startswith("mysql://") or db_url.startswith("mysql+pymysql://")) else self.config.path("db", "var/argiai.db")
         self.store = SqliteStore(db_target)
+        self.security_guard = SecurityGuard()
         self.rag = KnowledgeRetriever(self.store)
         self.receipts = Receipts(self.store)
 

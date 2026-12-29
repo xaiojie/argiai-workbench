@@ -865,6 +865,11 @@ export const adminApi = {
     }),
   deleteEvoLabRun: (runId: string) =>
     req<{ id: string; deleted: boolean }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+  buildEvoLabPreview: (runId: string, portal: 'workbench' | 'im' | 'community' | 'admin' = 'workbench') =>
+    req<{ preview: any; item: any }>(`/api/evo-lab/runs/${encodeURIComponent(runId)}/preview/build`, {
+      method: 'POST',
+      body: JSON.stringify({ portal }),
+    }),
   downloadEvoLabPatch: async (runId: string) => {
     const token = localStorage.getItem('argiai_auth_token') || localStorage.getItem('argiai_token') || '';
     const resp = await fetch(`/api/evo-lab/runs/${encodeURIComponent(runId)}/patch`, {
@@ -932,4 +937,6 @@ export const adminApi = {
     req<{ id: string; revoked: boolean }>(`/api/admin/billing/redemption-codes/${encodeURIComponent(cid)}/revoke`, {
       method: 'POST',
     }),
+  getSecurityMetrics: () => req<any>('/api/admin/security/metrics'),
+  unlockSecurityLocks: () => req<{ unlocked: number; metrics: any }>('/api/admin/security/unlock', { method: 'POST' }),
 };

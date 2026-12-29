@@ -366,7 +366,11 @@ def extract_token(request) -> str:
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
     q_tok = (request.query_params.get("token") or "").strip()
-    return q_tok
+    if q_tok:
+        return q_tok
+    if request.url.path.startswith("/api/evo-lab/runs/") and "/preview" in request.url.path:
+        return (request.cookies.get("argi_evo_preview") or "").strip()
+    return ""
 
 
 def is_auth_disabled(config_enabled: str | bool = True) -> bool:

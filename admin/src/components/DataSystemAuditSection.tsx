@@ -439,6 +439,7 @@ export const SystemSection: React.FC<{
   onToast: (msg: string, ok?: boolean) => void;
 }> = ({ me, onToast }) => {
   const [data, setData] = useState<any>(null);
+  const [secMetrics, setSecMetrics] = useState<any>(null);
   const [tableCounts, setTableCounts] = useState<Record<string, number>>({});
   const [maxParallel, setMaxParallel] = useState(4);
   const [loading, setLoading] = useState(true);
@@ -446,11 +447,13 @@ export const SystemSection: React.FC<{
   const load = async () => {
     setLoading(true);
     try {
-      const [res, ov] = await Promise.all([
+      const [res, ov, sec] = await Promise.all([
         adminApi.systemSettings(),
         me.is_super_admin ? adminApi.overview().catch(() => null) : Promise.resolve(null),
+        me.is_super_admin ? adminApi.getSecurityMetrics().catch(() => null) : Promise.resolve(null),
       ]);
       setData(res);
+      setSecMetrics(sec);
       setMaxParallel(res.max_parallel || 4);
       if (ov?.table_counts) setTableCounts(ov.table_counts);
     } catch (err: any) {
@@ -535,6 +538,81 @@ export const SystemSection: React.FC<{
           </div>
         </Card>
       </div>
+
+      {me.is_super_admin && secMetrics && (
+        <Card
+          title="高并发限流与防恶意攻击实时防护（Nginx 边缘 + FastAPI 应用双层）"
+          subtitle={`分级滑动窗口：认证 ${secMetrics.rules?.auth?.limit ?? 15}/min · AI 算力 ${secMetrics.rules?.llm?.limit ?? 30}/min · 写入 ${secMetrics.rules?.write?.limit ?? 60}/min · 通用 API ${secMetrics.rules?.api?.limit ?? 300}/min；连续失败 ${secMetrics.brute_force?.max_failures ?? 6} 次锁定 ${secMetrics.brute_force?.lock_seconds ?? 180}s`}
+          right={
+            <div className="flex items-center gap-2">
+              <Badge tone={secMetrics.enforced ? 'green' : 'amber'}>
+                {secMetrics.enforced ? '防护生效中' : '测试模式'}
+              </Badge>
+              {(secMetrics.brute_force?.active_locks?.length || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await adminApi.unlockSecurityLocks();
+                    onToast(`已解除 ${res.unlocked} 条登录锁定`);
+                    setSecMetrics(res.metrics);
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-xs bg-amber-600 text-white font-medium cursor-pointer"
+                >
+                  一键解除锁定 ({secMetrics.brute_force.active_locks.length})
+                </button>
+              )}
+            </div>
+          }
+        >
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted">累计已检请求</div>
+                <div className="text-base font-bold text-ink mt-0.5 font-mono">{secMetrics.stats?.total_checked ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted">429 限流拦截</div>
+                <div className="text-base font-bold text-amber-600 mt-0.5 font-mono">{secMetrics.stats?.rate_limited ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted">防爆破登录锁定</div>
+                <div className="text-base font-bold text-red-600 mt-0.5 font-mono">{secMetrics.stats?.brute_force_locked ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-panel border border-line">
+                <div className="text-[11px] text-muted">413 异常大包拦截</div>
+                <div className="text-base font-bold text-ink mt-0.5 font-mono">{secMetrics.stats?.payload_too_large ?? 0}</div>
+              </div>
+            </div>
+
+            {(secMetrics.recent_blocks || []).length > 0 ? (
+              <div className="overflow-x-auto border border-line rounded-xl">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-[11px] text-muted border-b border-line bg-panel/60">
+                      <th className="px-3 py-2 font-medium">时间</th>
+                      <th className="px-3 py-2 font-medium">规则</th>
+                      <th className="px-3 py-2 font-medium">来源 IP</th>
+                      <th className="px-3 py-2 font-medium">路径 / 详情</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {secMetrics.recent_blocks.slice(0, 10).map((b: any, i: number) => (
+                      <tr key={i}>
+                        <td className="px-3 py-1.5 text-muted whitespace-nowrap">{formatTime(b.at)}</td>
+                        <td className="px-3 py-1.5 font-mono"><Badge tone="red">{b.kind}</Badge></td>
+                        <td className="px-3 py-1.5 font-mono text-ink">{b.ip}</td>
+                        <td className="px-3 py-1.5 text-muted">{b.path} · {b.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="text-[11px] text-muted">近期暂无异常拦截记录，请求体保护上限：普通 JSON {secMetrics.max_json_body_mb}MB / 上传 {secMetrics.max_upload_body_mb}MB。</div>
+            )}
+          </div>
+        </Card>
+      )}
 
       <Card
         title={`已吊销 JWT 令牌黑名单 (${data?.revoked_tokens?.length || 0})`}

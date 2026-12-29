@@ -106,6 +106,13 @@ _DEFAULT_ALLOWED_SCOPES = [
     "docs",
 ]
 
+PREVIEW_PORTALS: dict[str, dict[str, str]] = {
+    "workbench": {"dir": "frontend", "label": "AI 工作台", "prefix": "frontend/"},
+    "im": {"dir": "im", "label": "Argi IM", "prefix": "im/"},
+    "community": {"dir": "community", "label": "阿吉社区", "prefix": "community/"},
+    "admin": {"dir": "admin", "label": "管理后台", "prefix": "admin/"},
+}
+
 DEFAULT_LAB_CONFIG: dict[str, Any] = {
     "repo_mode": "local_snapshot",  # local_snapshot | git_remote
     "git_repo_url": "",
@@ -1092,6 +1099,29 @@ class EvoSandboxService:
                 scope_paths,
                 run_checks=bool(cfg.get("auto_run_checks", True)),
             )
+
+            # 若安全红线通过且修改了前端源码，自动在隔离沙箱内执行真实 vite build 以便右侧立刻预览新界面
+            touched_portals = self.detect_touched_portals(changed_files)
+            if redline_passed and touched_portals:
+                for portal in touched_portals[:2]:
+                    p_label = PREVIEW_PORTALS[portal]["label"]
+                    _push_step("preview_build", f"检测到 {p_label} 前端改动，正在隔离沙箱中执行 vite build 生成实时预览…")
+                    res_b = self._build_preview_for_repo(run_id, repo_dir, portal)
+                    checks.append({
+                        "name": f"沙箱前端实时编译（{p_label}）",
+                        "ok": bool(res_b.get("ok")),
+                        "detail": (
+                            f"编译成功（{res_b.get('ms', 0)}ms），右侧可直接预览沙箱新版本"
+                            if res_b.get("ok")
+                            else f"编译失败：{str(res_b.get('error') or '')[:220]}"
+                        ),
+                    })
+                    _push_step(
+                        "preview_ready" if res_b.get("ok") else "preview_failed",
+                        f"{p_label} 沙箱预览{'构建成功（' + str(res_b.get('ms', 0)) + 'ms）' if res_b.get('ok') else '构建失败：' + str(res_b.get('error') or '')[:140]}",
+                        ok=bool(res_b.get("ok")),
+                    )
+
             _push_step(
                 "ready_for_review",
                 f"验证完成：涉及 {len(changed_files)} 个文件，安全红线{'全部通过' if redline_passed else '存在拦截项'}，等待人工审阅补丁",
@@ -1164,3 +1194,198 @@ class EvoSandboxService:
             },
         )
         return updated or run
+
+    # ------------------------------------------------------------------
+    # 真·沙箱隔离前端编译与预览托管（不影响生产站点）
+    # ------------------------------------------------------------------
+
+    def detect_touched_portals(self, changed_files: list[dict[str, Any]]) -> list[str]:
+        found: list[str] = []
+        for cf in changed_files or []:
+            p = str(cf.get("path") or "").lstrip("/")
+            for portal, info in PREVIEW_PORTALS.items():
+                if p.startswith(info["prefix"]) and portal not in found:
+                    found.append(portal)
+        return found
+
+    def detect_html_files(self, changed_files: list[dict[str, Any]]) -> list[str]:
+        out: list[str] = []
+        for cf in changed_files or []:
+            p = str(cf.get("path") or "").lstrip("/")
+            if p.lower().endswith(".html") and p not in out:
+                out.append(p)
+        return out
+
+    def _previews_meta_path(self, run_id: str) -> Path:
+        return (self.sandboxes_root / run_id / "previews_meta.json").resolve()
+
+    def _read_previews_meta(self, run_id: str) -> dict[str, Any]:
+        mp = self._previews_meta_path(run_id)
+        if not mp.exists():
+            return {}
+        try:
+            data = json.loads(mp.read_text("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_previews_meta(self, run_id: str, data: dict[str, Any]) -> None:
+        mp = self._previews_meta_path(run_id)
+        mp.parent.mkdir(parents=True, exist_ok=True)
+        mp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _resolve_portal_node_modules(self, portal_dir: str) -> Path | None:
+        env_deps = (os.environ.get("ARGI_EVO_DEPS_ROOT") or "/opt/evo-deps").strip()
+        candidates = [
+            Path(env_deps) / portal_dir / "node_modules",
+            Path(self.ctn.root).resolve() / portal_dir / "node_modules",
+        ]
+        for cand in candidates:
+            if cand.exists() and (cand / "vite" / "bin" / "vite.js").exists():
+                return cand.resolve()
+        return None
+
+    def _build_preview_for_repo(self, run_id: str, repo_dir: Path, portal: str) -> dict[str, Any]:
+        info = PREVIEW_PORTALS.get(portal)
+        if not info:
+            return {"portal": portal, "ok": False, "error": f"不支持的预览端：{portal}"}
+        portal_dir = info["dir"]
+        proj_dir = (repo_dir / portal_dir).resolve()
+        out_dir = (self.sandboxes_root / run_id / "previews" / portal).resolve()
+        base_url = f"/api/evo-lab/runs/{run_id}/preview/{portal}/"
+        t0 = time.time()
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            res = {"portal": portal, "label": info["label"], "ok": False, "error": "当前环境未安装 Node 运行时，无法执行沙箱构建", "ms": 0, "built_at": _utcnow()}
+        elif not proj_dir.exists() or not (proj_dir / "package.json").exists():
+            res = {"portal": portal, "label": info["label"], "ok": False, "error": f"沙箱中缺少 {portal_dir}/package.json 构建配置", "ms": 0, "built_at": _utcnow()}
+        else:
+            nm_src = self._resolve_portal_node_modules(portal_dir)
+            if not nm_src:
+                res = {"portal": portal, "label": info["label"], "ok": False, "error": f"未找到 {portal_dir} 预缓存 node_modules 依赖", "ms": 0, "built_at": _utcnow()}
+            else:
+                nm_link = proj_dir / "node_modules"
+                try:
+                    if nm_link.is_symlink() or nm_link.exists():
+                        if nm_link.is_symlink() or nm_link.is_file():
+                            nm_link.unlink(missing_ok=True)
+                        else:
+                            shutil.rmtree(nm_link, ignore_errors=True)
+                    nm_link.symlink_to(nm_src, target_is_directory=True)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    vite_js = nm_src / "vite" / "bin" / "vite.js"
+                    env = {
+                        **os.environ,
+                        "VITE_BASE": base_url,
+                        "NODE_ENV": "production",
+                    }
+                    proc = subprocess.run(
+                        [node_bin, str(vite_js), "build", "--base", base_url, "--outDir", str(out_dir), "--emptyOutDir"],
+                        cwd=str(proj_dir),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        errors="replace",
+                        timeout=90,
+                    )
+                    ms = int((time.time() - t0) * 1000)
+                    if proc.returncode == 0 and (out_dir / "index.html").exists():
+                        res = {
+                            "portal": portal,
+                            "label": info["label"],
+                            "ok": True,
+                            "url": base_url,
+                            "built_at": _utcnow(),
+                            "ms": ms,
+                            "error": "",
+                        }
+                    else:
+                        err_tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-500:]
+                        res = {
+                            "portal": portal,
+                            "label": info["label"],
+                            "ok": False,
+                            "url": "",
+                            "built_at": _utcnow(),
+                            "ms": ms,
+                            "error": err_tail or f"vite build 退出码 {proc.returncode}",
+                        }
+                except Exception as exc:
+                    res = {
+                        "portal": portal,
+                        "label": info["label"],
+                        "ok": False,
+                        "url": "",
+                        "built_at": _utcnow(),
+                        "ms": int((time.time() - t0) * 1000),
+                        "error": str(exc)[:300],
+                    }
+
+        meta = self._read_previews_meta(run_id)
+        meta[portal] = res
+        self._write_previews_meta(run_id, meta)
+        return res
+
+    def build_preview(self, run_id: str, portal: str = "workbench") -> dict[str, Any]:
+        run = get_evo_run(self.store, run_id)
+        if not run:
+            raise err("NOT_FOUND", "沙箱演进记录不存在")
+        if portal not in PREVIEW_PORTALS:
+            raise err("CONFIG_INVALID", f"不支持的预览端：{portal}")
+        sdir = str(run.get("sandbox_dir") or "").strip()
+        if not sdir or not Path(sdir).exists():
+            raise err("NOT_FOUND", "该记录的隔离沙箱目录已清理，请新建演进任务")
+        return self._build_preview_for_repo(run_id, Path(sdir), portal)
+
+    def get_run_previews(self, run: dict[str, Any]) -> dict[str, Any]:
+        run_id = str(run.get("id") or "")
+        changed = run.get("changed_files") or []
+        touched = self.detect_touched_portals(changed)
+        html_files = self.detect_html_files(changed)
+        meta = self._read_previews_meta(run_id) if run_id else {}
+        previews: list[dict[str, Any]] = []
+        for portal, info in meta.items():
+            if not isinstance(info, dict):
+                continue
+            out_idx = self.sandboxes_root / run_id / "previews" / portal / "index.html"
+            if info.get("ok") and not out_idx.exists():
+                continue
+            previews.append(info)
+        return {
+            "previews": previews,
+            "touched_portals": touched,
+            "html_files": html_files,
+            "node_ready": bool(shutil.which("node")),
+        }
+
+    def resolve_preview_file(self, run_id: str, portal: str, subpath: str = "") -> Path:
+        if portal not in PREVIEW_PORTALS:
+            raise err("NOT_FOUND", "未知的预览端")
+        base = (self.sandboxes_root / run_id / "previews" / portal).resolve()
+        if self.sandboxes_root not in base.parents or not base.exists():
+            raise err("NOT_FOUND", "该沙箱预览尚未构建或已清理")
+        clean = (subpath or "").strip().lstrip("/")
+        if clean:
+            cand = _safe_resolve_under(base, clean)
+            if cand.exists() and cand.is_file():
+                return cand
+            # 静态资源不存在直接 404，SPA 路由回落 index.html
+            if "." in Path(clean).name:
+                raise err("NOT_FOUND", "预览静态资源不存在")
+        idx = base / "index.html"
+        if not idx.exists():
+            raise err("NOT_FOUND", "预览入口 index.html 不存在")
+        return idx
+
+    def resolve_sandbox_html(self, run_id: str, rel_path: str) -> Path:
+        run = get_evo_run(self.store, run_id)
+        if not run or not run.get("sandbox_dir"):
+            raise err("NOT_FOUND", "沙箱不存在")
+        repo_dir = Path(run["sandbox_dir"]).resolve()
+        if self.sandboxes_root not in repo_dir.parents or not repo_dir.exists():
+            raise err("NOT_FOUND", "沙箱目录已清理")
+        target = _safe_resolve_under(repo_dir, rel_path)
+        if not target.exists() or not target.is_file() or target.suffix.lower() != ".html":
+            raise err("NOT_FOUND", "目标 HTML 文件不存在")
+        return target

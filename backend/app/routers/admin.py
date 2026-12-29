@@ -2359,3 +2359,33 @@ def admin_delete_provider_model(
         ip=get_client_ip(request),
     )
     return {"id": mid, "deleted": True}
+
+
+@router.get("/security/metrics")
+def admin_security_metrics(
+    principal: Principal = Depends(require_perm("capability.read")),
+    ctn: Container = Depends(get_container),
+):
+    if not principal.is_super_admin:
+        raise err("AUTH_FORBIDDEN", "仅平台超级管理员可查看实时防攻击限流指标")
+    return ctn.security_guard.metrics_snapshot()
+
+
+@router.post("/security/unlock")
+def admin_security_unlock(
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage")),
+    ctn: Container = Depends(get_container),
+):
+    if not principal.is_super_admin:
+        raise err("AUTH_FORBIDDEN", "仅平台超级管理员可手动解除登录防爆破锁定")
+    unlocked = ctn.security_guard.unlock_all()
+    ctn.record_audit(
+        principal,
+        action="security.unlock_all",
+        target_type="security",
+        target_id="login_locks",
+        summary=f"手动解除全部登录防爆破锁定（共 {unlocked} 条）",
+        ip=get_client_ip(request),
+    )
+    return {"unlocked": unlocked, "metrics": ctn.security_guard.metrics_snapshot()}

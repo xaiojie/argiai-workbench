@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.core.container import Container
 from app.core.errors import ArgiError, argi_error_handler, unhandled_error_handler
+from app.core.rate_limit import SecurityGuardMiddleware
 from app.core.security import AuthGateMiddleware
 from app.routers import admin, approvals, auth, billing, capabilities, community, erpnext, evo_lab, files, health, hermes, i18n_router, im, im_p0, im_p1p2, internal_llm, memory, pack_tasks, packs, phase3, platform, profile, projects, sessions, tasks, teams
 
@@ -50,8 +51,9 @@ def create_app(root: Path | str | None = None) -> FastAPI:
     )
     app.state.container = container
 
-    # 先挂载 AuthGate，再挂载 CORS，确保 401 响应也携带 CORS 头
+    # 顺序：外层 CORS -> SecurityGuard（限流/防刷/大包/安全头） -> AuthGate -> 路由
     app.add_middleware(AuthGateMiddleware, container=container)
+    app.add_middleware(SecurityGuardMiddleware, guard=container.security_guard)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.core.container import Container
 from app.core.errors import err
 from app.core.evo_sandbox import EvoSandboxService
 from app.core.rbac import Principal
+from app.core.security import extract_token
 from app.routers.deps import get_client_ip, get_container, get_principal, require_feature
 from app.store.evo_lab_ext import (
     create_evo_rule,
@@ -90,6 +91,16 @@ class StartLabRunBody(BaseModel):
 
 class ReviewLabRunBody(BaseModel):
     decision: str = Field(..., description="approve | discard")
+
+
+class BuildPreviewBody(BaseModel):
+    portal: str = Field(default="workbench", description="workbench | im | community | admin")
+
+
+def _enrich_run(svc: EvoSandboxService, item: dict) -> dict:
+    out = dict(item)
+    out["preview_info"] = svc.get_run_previews(item)
+    return out
 
 
 @router.get("/overview")
@@ -277,7 +288,8 @@ def get_lab_runs(
     principal: Principal = Depends(_require_super_admin),
     ctn: Container = Depends(get_container),
 ):
-    items = list_evo_runs(ctn.store, tenant_id="*", status=status, limit=limit)
+    svc = _svc(ctn)
+    items = [_enrich_run(svc, x) for x in list_evo_runs(ctn.store, tenant_id="*", status=status, limit=limit)]
     return {"items": items, "total": len(items)}
 
 
@@ -290,7 +302,7 @@ def get_lab_run_detail(
     item = get_evo_run(ctn.store, run_id)
     if not item:
         raise err("NOT_FOUND", "沙箱演进记录不存在")
-    return {"item": item}
+    return {"item": _enrich_run(_svc(ctn), item)}
 
 
 @router.post("/runs")
@@ -385,3 +397,81 @@ def remove_lab_run(
         ip=get_client_ip(request),
     )
     return {"id": run_id, "deleted": True}
+
+
+@router.post("/runs/{run_id}/preview/build")
+def build_lab_run_preview(
+    run_id: str,
+    body: BuildPreviewBody,
+    request: Request,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    """在隔离沙箱内对指定前端执行真实 vite build，供右侧 iframe 立即预览新界面（零生产影响）。"""
+    svc = _svc(ctn)
+    res = svc.build_preview(run_id, portal=body.portal)
+    run = get_evo_run(ctn.store, run_id)
+    ctn.record_audit(
+        principal,
+        action="evo_lab.preview.build",
+        target_type="evo_lab_run",
+        target_id=run_id,
+        summary=f"构建沙箱实时预览（{body.portal}）：{'成功' if res.get('ok') else '失败'}",
+        ip=get_client_ip(request),
+    )
+    return {"preview": res, "item": _enrich_run(svc, run) if run else None}
+
+
+def _serve_preview_response(request: Request, file_path, run_id: str):
+    resp = FileResponse(
+        path=str(file_path),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
+    tok = extract_token(request)
+    if tok and request.query_params.get("token"):
+        resp.set_cookie(
+            key="argi_evo_preview",
+            value=tok,
+            path="/api/evo-lab/runs/",
+            httponly=True,
+            samesite="lax",
+            max_age=3600,
+        )
+    return resp
+
+
+@router.get("/runs/{run_id}/preview/{portal}")
+def serve_lab_preview_root(
+    run_id: str,
+    portal: str,
+    request: Request,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    fp = _svc(ctn).resolve_preview_file(run_id, portal, "")
+    return _serve_preview_response(request, fp, run_id)
+
+
+@router.get("/runs/{run_id}/preview/{portal}/{subpath:path}")
+def serve_lab_preview_asset(
+    run_id: str,
+    portal: str,
+    subpath: str,
+    request: Request,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    fp = _svc(ctn).resolve_preview_file(run_id, portal, subpath)
+    return _serve_preview_response(request, fp, run_id)
+
+
+@router.get("/runs/{run_id}/preview-html")
+def serve_lab_standalone_html(
+    run_id: str,
+    path: str,
+    request: Request,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    fp = _svc(ctn).resolve_sandbox_html(run_id, path)
+    return _serve_preview_response(request, fp, run_id)

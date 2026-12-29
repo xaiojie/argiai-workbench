@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.core.container import Container
 from app.core.errors import err
+from app.core.rate_limit import extract_client_ip
 from app.core.rbac import DEFAULT_TENANT_ID, Principal
 from app.core.security import extract_token, hash_password, is_auth_disabled
 from app.routers.deps import get_client_ip, get_container, get_principal
@@ -171,9 +172,31 @@ def public_auth_config(ctn: Container = Depends(get_container)):
 @router.post("/login")
 def login(body: LoginBody, request: Request, ctn: Container = Depends(get_container)):
     acc = (body.account or body.username or "owner").strip()
+    client_ip = extract_client_ip(request)
+    guard = getattr(ctn, "security_guard", None)
+    if guard and guard.is_enforced(request):
+        lock_rem = guard.check_login_lock(ip=client_ip, account=acc)
+        if lock_rem > 0:
+            raise err(
+                "RATE_LIMITED",
+                f"登录失败次数过多，已临时锁定 {lock_rem} 秒，请稍后再试",
+                status=429,
+                detail={"retry_after": lock_rem, "reason": "brute_force_lock"},
+            )
     res, err_code = ctn.auth.authenticate(acc, body.password, remember=bool(body.remember))
     if not res:
+        if guard and guard.is_enforced(request):
+            locked_s = guard.record_login_failure(ip=client_ip, account=acc)
+            if locked_s > 0:
+                raise err(
+                    "RATE_LIMITED",
+                    f"连续登录失败次数过多，已临时锁定 {locked_s} 秒，请稍后再试",
+                    status=429,
+                    detail={"retry_after": locked_s, "reason": "brute_force_lock"},
+                )
         raise err(err_code or "AUTH_DENIED")
+    if guard:
+        guard.clear_login_failure(ip=client_ip, account=acc)
     user = res.get("user") or {}
     tenant = res.get("tenant") or {}
     principal: Principal | None = res.get("principal")
