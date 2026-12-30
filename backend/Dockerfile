@@ -27,8 +27,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends curl git tzdata \
  && rm -rf /var/lib/apt/lists/*
 
+ARG PIP_INDEX_URL=https://pypi.org/simple
 COPY backend/requirements.txt /app/backend/requirements.txt
-RUN pip install --no-cache-dir -r /app/backend/requirements.txt
+RUN pip install --no-cache-dir -i "${PIP_INDEX_URL}" -r /app/backend/requirements.txt
 
 # 仅复制 Node 22 运行时与预缓存的只读 node_modules（放在 pip 之后以 100% 复用已有 Python 依赖缓存层）
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
