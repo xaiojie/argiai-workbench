@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Briefcase,
   ChevronDown,
   Coins,
   Languages,
@@ -219,6 +220,10 @@ export function WayShell({
                       <MessagesSquare size={14} />
                       <span>{t("Argi IM")}</span>
                     </a>
+                    <a href="/lanyun/" className="argi-ud-item">
+                      <Briefcase size={14} />
+                      <span>{t("小蓝云")}</span>
+                    </a>
                     <a href="/workbench/?tab=profile&sub=billing" className="argi-ud-item">
                       <Coins size={14} />
                       <span>
@@ -313,6 +318,7 @@ export function WayShell({
               <li><a href="/community/events" onClick={(e) => { e.preventDefault(); onNavigate("/community/events"); }}>{t("线下活动")}</a></li>
               <li><a href="/im/">{t("Argi IM")}</a></li>
               <li><a href="/workbench/">{t("AI 工作台")}</a></li>
+              <li><a href="/lanyun/">{t("小蓝云")}</a></li>
             </ul>
           </div>
         </div>

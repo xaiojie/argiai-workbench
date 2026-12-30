@@ -288,6 +288,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <ArrowUpRight className="w-3.5 h-3.5 text-muted" />
       </a>
       <a
+        href="/lanyun/"
+        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs text-ink hover:bg-subtle transition"
+      >
+        <span className="flex items-center gap-2">
+          <Briefcase className="w-3.5 h-3.5 text-muted" />
+          进入小蓝云
+        </span>
+        <ArrowUpRight className="w-3.5 h-3.5 text-muted" />
+      </a>
+      <a
         href="/"
         className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs text-ink hover:bg-subtle transition"
       >
@@ -730,6 +740,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-brand hover:bg-brand-soft/50 transition cursor-pointer"
         >
           <MessagesSquare className="w-4 h-4" />
+        </a>
+        <a
+          href="/lanyun/"
+          title="进入小蓝云"
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-brand hover:bg-brand-soft/50 transition cursor-pointer"
+        >
+          <Briefcase className="w-4 h-4" />
         </a>
         <a
           href="/"

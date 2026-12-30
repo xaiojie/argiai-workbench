@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 import secrets
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -510,6 +512,123 @@ def me(request: Request, ctn: Container = Depends(get_container)):
 
 class TokenExchangeBody(BaseModel):
     target_audience: str = Field(..., min_length=2, max_length=32)
+
+
+_SSO_LOCK = threading.Lock()
+_SSO_TICKETS: dict[str, dict[str, Any]] = {}
+_SSO_TICKET_TTL_S = 60
+_ALLOWED_SSO_ROOT_DOMAINS = (
+    "argiai.com",
+    "argiagent.com",
+    "ailanyun.com",
+    "papaclaoud.top",
+)
+_ALLOWED_SSO_EXACT_HOSTS = frozenset({
+    "localhost",
+    "127.0.0.1",
+    "119.29.206.75",
+})
+
+
+def _normalize_sso_host(raw: str) -> str:
+    host = (raw or "").strip().lower()
+    if "://" in host:
+        host = host.split("://", 1)[1]
+    host = host.split("/", 1)[0].split(":", 1)[0].strip(".")
+    return host
+
+
+def _is_allowed_sso_host(host: str, current_host: str = "") -> bool:
+    if not host:
+        return True
+    if host == current_host or host in _ALLOWED_SSO_EXACT_HOSTS:
+        return True
+    return any(host == d or host.endswith(f".{d}") for d in _ALLOWED_SSO_ROOT_DOMAINS)
+
+
+def _prune_sso_tickets(now_ts: float) -> None:
+    expired = [k for k, v in _SSO_TICKETS.items() if float(v.get("exp") or 0) <= now_ts]
+    for k in expired:
+        _SSO_TICKETS.pop(k, None)
+
+
+class SsoTicketBody(BaseModel):
+    target_host: str = Field("", max_length=128)
+
+
+class SsoExchangeBody(BaseModel):
+    ticket: str = Field(..., min_length=16, max_length=256)
+
+
+@router.post("/sso-ticket")
+def issue_sso_ticket(
+    body: SsoTicketBody,
+    request: Request,
+    principal: Principal = Depends(get_principal),
+):
+    """签发 60 秒一次性跨域名免登票据（供 argiai.com / argiagent.com / ailanyun.com 之间安全跳转）。"""
+    req_host = _normalize_sso_host(request.headers.get("host") or (request.url.hostname or ""))
+    target_host = _normalize_sso_host(body.target_host)
+    if target_host and not _is_allowed_sso_host(target_host, req_host):
+        raise err("CONFIG_INVALID", f"不支持的跨域名跳转目标：{target_host}")
+
+    ticket = secrets.token_urlsafe(32)
+    now_ts = time.time()
+    with _SSO_LOCK:
+        _prune_sso_tickets(now_ts)
+        # 限制单进程票据缓存上限防止内存滥用
+        if len(_SSO_TICKETS) > 4096:
+            oldest = sorted(_SSO_TICKETS.items(), key=lambda kv: float(kv[1].get("exp") or 0))[:1024]
+            for k, _ in oldest:
+                _SSO_TICKETS.pop(k, None)
+        _SSO_TICKETS[ticket] = {
+            "user_id": principal.user_id,
+            "username": principal.username,
+            "tenant_id": principal.tenant_id,
+            "role_id": principal.role_id,
+            "target_host": target_host,
+            "exp": now_ts + _SSO_TICKET_TTL_S,
+        }
+    return {
+        "ticket": ticket,
+        "expires_in": _SSO_TICKET_TTL_S,
+        "target_host": target_host,
+    }
+
+
+@router.post("/sso-exchange")
+def exchange_sso_ticket(
+    body: SsoExchangeBody,
+    request: Request,
+    ctn: Container = Depends(get_container),
+):
+    """一次性兑换跨域名免登票据为当前域名可用的正式 JWT 登录态（用后即焚）。"""
+    raw_ticket = (body.ticket or "").strip()
+    now_ts = time.time()
+    with _SSO_LOCK:
+        _prune_sso_tickets(now_ts)
+        entry = _SSO_TICKETS.pop(raw_ticket, None)
+    if not entry or float(entry.get("exp") or 0) <= now_ts:
+        raise err("AUTH_INVALID", "跨域名免登票据无效或已过期，请重新跳转或登录")
+
+    user = ctn.store.get_user(str(entry["user_id"]), include_secret=True)
+    if not user and entry.get("username"):
+        user = ctn.store.get_user_by_username(str(entry["username"]), include_secret=True)
+    if not user:
+        raise err("AUTH_INVALID", "对应账号不存在")
+    if str(user.get("status") or "active") != "active":
+        raise err("AUTH_DENIED", "该账号已被停用，无法跨域名登录")
+
+    resp = _issue_auth_response(
+        ctn,
+        user,
+        remember=True,
+        request=request,
+        action="auth.sso_exchange",
+        detail={"target_host": entry.get("target_host") or ""},
+    )
+    resp["authenticated"] = True
+    return resp
 
 
 @router.post("/token/exchange")

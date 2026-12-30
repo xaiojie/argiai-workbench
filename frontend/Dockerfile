@@ -40,6 +40,8 @@ RUN npm run build
 
 FROM nginx:1.27-alpine
 
+RUN mkdir -p /etc/nginx/snippets /var/www/certbot /etc/nginx/certs
+COPY ops/nginx/common-locations.inc /etc/nginx/snippets/argi-common.conf
 COPY ops/nginx/default.conf /etc/nginx/conf.d/default.conf
 # 根路径 / 托管阿吉社区（同时包含 /img/*、/media/* 与旧 /sw.js 清理脚本）
 COPY --from=community-builder /app/community/dist /usr/share/nginx/html
@@ -49,5 +51,7 @@ COPY --from=im-builder /app/im/dist /usr/share/nginx/html/im
 COPY --from=workbench-builder /app/frontend/dist /usr/share/nginx/html/workbench
 # /admin/ 托管 ArgiAI 企业级多租户后台管理系统
 COPY --from=admin-builder /app/admin/dist /usr/share/nginx/html/admin
+# /lanyun/ 托管小蓝云生态门户（ailanyun.com 根路径直接进入，同域亦可 /lanyun/ 访问）
+COPY lanyun /usr/share/nginx/html/lanyun
 
-EXPOSE 80
+EXPOSE 80 443

@@ -27,6 +27,7 @@ WHITELIST = frozenset({
     "/api/auth/register",
     "/api/auth/sms/send",
     "/api/auth/login-phone",
+    "/api/auth/sso-exchange",
     "/api/community/contents",
     "/api/community/pack-samples",
     "/api/community/events/counts",

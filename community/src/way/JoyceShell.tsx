@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowUpRight,
   Bot,
+  Briefcase,
   ChevronRight,
   LayoutGrid,
   Loader2,
@@ -375,6 +376,14 @@ export function JoyceShell({
           >
             <MessagesSquare size={16} />
             <span className="label">{t("Argi IM")}</span>
+          </a>
+          <a
+            href="/lanyun/"
+            className="joyce-wb-nav"
+            title="进入小蓝云（真人专业服务与协作网络）"
+          >
+            <Briefcase size={16} />
+            <span className="label">{t("小蓝云")}</span>
           </a>
           <a
             href="/profile/overview"

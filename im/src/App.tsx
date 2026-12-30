@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   BellOff,
   Bot,
+  Briefcase,
   Check,
   CheckSquare,
   Coins,
@@ -467,6 +468,14 @@ export const App: React.FC = () => {
           >
             <Compass className="w-4 h-4 shrink-0" />
             <span className="truncate max-w-full">社区</span>
+          </a>
+          <a
+            href="/lanyun/"
+            title="前往小蓝云"
+            className="w-full py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
+          >
+            <Briefcase className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full">小蓝云</span>
           </a>
           <LangSwitcher variant="rail" dropUp align="left" />
           <button

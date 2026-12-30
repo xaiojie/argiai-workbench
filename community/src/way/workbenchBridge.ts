@@ -5,6 +5,7 @@
  */
 
 import { readUiLang, type UiLang } from "./i18n";
+import { navigateToPortalPath } from "../lib/ssoBridge";
 
 const TOKEN_KEY = "argiai_auth_token";
 const LEGACY_TOKEN_KEY = "argiai_token";
@@ -448,7 +449,7 @@ export function workbenchUrl(opts?: { sessionId?: string; ask?: string; next?: s
 }
 
 export function openWorkbench(opts?: { sessionId?: string; ask?: string; next?: string; tab?: string; channel?: string; refRoute?: string }): void {
-  window.location.href = workbenchUrl(opts);
+  navigateToPortalPath(workbenchUrl(opts), "community", false);
 }
 
 export async function saveArticleToPersonalKb(opts: { contentId?: string; sourceRoute?: string }): Promise<{ ok: boolean; item: any; space: any }> {
