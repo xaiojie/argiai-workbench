@@ -358,7 +358,7 @@ export const App: React.FC = () => {
     setActiveChannelId(ch.id);
     setMobileChatOpen(true);
     setRail('messages');
-    void refreshData(ch.id);
+    void refreshData();
   };
 
   const handleCopyArgiId = () => {

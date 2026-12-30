@@ -191,6 +191,7 @@ export const ChatPane: React.FC<{
   activeChannelRef.current = channel?.id || '';
   const prevChannelIdRef = useRef('');
   const loadSeqRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
   const sendEpochRef = useRef(0);
   const sendingRef = useRef(false);
   sendingRef.current = sending;
@@ -230,11 +231,20 @@ export const ChatPane: React.FC<{
     if (!cid) return;
     const seq = silent ? loadSeqRef.current : ++loadSeqRef.current;
     const startSendEpoch = sendEpochRef.current;
-    if (!silent && !msgCacheRef.current.has(cid)) {
-      setLoadingChannel(true);
+    const prevCached = msgCacheRef.current.get(cid);
+    const hadCache = Boolean(prevCached && prevCached.messages.length > 0);
+    const prevLen = prevCached?.messages.length ?? 0;
+    let ctrl: AbortController | null = null;
+    if (!silent) {
+      fetchAbortRef.current?.abort();
+      ctrl = new AbortController();
+      fetchAbortRef.current = ctrl;
+      if (!hadCache) {
+        setLoadingChannel(true);
+      }
     }
     try {
-      const res = await imApi.listMessages(cid);
+      const res = await imApi.listMessages(cid, ctrl?.signal);
       // 严格防串台与防旧轮询覆盖刚发出的新消息
       if (activeChannelRef.current !== cid) return;
       if (!silent && seq !== loadSeqRef.current) return;
@@ -243,20 +253,21 @@ export const ChatPane: React.FC<{
       const nextItems = res.items || [];
       const nextBots = Array.isArray(res.bots) ? res.bots : [];
       const nextGreeting = res.greeting || null;
+      const grew = nextItems.length > prevLen;
       msgCacheRef.current.set(cid, { messages: nextItems, bots: nextBots, greeting: nextGreeting });
 
-      let grew = false;
-      setMessages((prev) => {
-        if (messagesSig(prev) === messagesSig(nextItems)) return prev;
-        grew = nextItems.length > prev.length;
-        return nextItems;
-      });
+      setMessages((prev) => (messagesSig(prev) === messagesSig(nextItems) ? prev : nextItems));
       setChannelBots(nextBots);
       setGreeting(nextGreeting);
 
       if (!silent) {
-        isNearBottomRef.current = true;
-        window.requestAnimationFrame(scrollToBottom);
+        // 仅在首次加载（无缓存）或用户本就在底部且有新消息时滚到底，绝不打断用户正在往上翻历史记录
+        if (!hadCache) {
+          isNearBottomRef.current = true;
+          window.requestAnimationFrame(scrollToBottom);
+        } else if (grew && isNearBottomRef.current) {
+          window.requestAnimationFrame(scrollToBottom);
+        }
         const lastId = nextItems.length ? nextItems[nextItems.length - 1].id : '';
         onChannelReadLocally?.(cid);
         imApi.markRead(cid, lastId).catch(() => {});
@@ -267,7 +278,7 @@ export const ChatPane: React.FC<{
         imApi.markRead(cid, lastId).catch(() => {});
       }
     } catch (err: any) {
-      if (activeChannelRef.current !== cid) return;
+      if (err?.name === 'AbortError' || activeChannelRef.current !== cid) return;
       if (!silent) {
         onToast(err?.message || '加载消息失败', false);
         if (err?.status === 403 || err?.status === 404) {
@@ -275,7 +286,7 @@ export const ChatPane: React.FC<{
         }
       }
     } finally {
-      if (!silent && activeChannelRef.current === cid) {
+      if (!silent && activeChannelRef.current === cid && (!ctrl || fetchAbortRef.current === ctrl)) {
         setLoadingChannel(false);
       }
     }
@@ -290,6 +301,8 @@ export const ChatPane: React.FC<{
     }
     prevChannelIdRef.current = nextCid;
 
+    fetchAbortRef.current?.abort();
+    fetchAbortRef.current = null;
     cleanupStream();
     sendEpochRef.current += 1;
     setReplyTo(null);
@@ -312,7 +325,10 @@ export const ChatPane: React.FC<{
       window.requestAnimationFrame(scrollToBottom);
     }
     if (nextCid) void loadMessages(nextCid);
-    return () => cleanupStream();
+    return () => {
+      fetchAbortRef.current?.abort();
+      cleanupStream();
+    };
   }, [channel?.id]);
 
   // Background poll every 6s (does not restart on sending state change; guarded by sendingRef & sendEpochRef)

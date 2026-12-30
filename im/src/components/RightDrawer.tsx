@@ -57,17 +57,21 @@ export const RightDrawer: React.FC<{
   const activeChannelIdRef = useRef(channel?.id || '');
   activeChannelIdRef.current = channel?.id || '';
   const loadSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = async (cidOverride?: string) => {
     const cid = cidOverride || channel?.id;
     if (!cid) return;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     const seq = ++loadSeqRef.current;
     try {
       const [tRes, mRes, fRes, p2Res] = await Promise.all([
-        imApi.listChannelTasks(cid),
-        imApi.listMembers(cid),
-        imApi.listChannelFiles(cid),
-        imApi.getChannelP2Settings(cid).catch(() => ({ auto_card_on_mention: false, relay_max_rounds: 3 })),
+        imApi.listChannelTasks(cid, ctrl.signal),
+        imApi.listMembers(cid, ctrl.signal),
+        imApi.listChannelFiles(cid, ctrl.signal),
+        imApi.getChannelP2Settings(cid, ctrl.signal).catch(() => ({ auto_card_on_mention: false, relay_max_rounds: 3 })),
       ]);
       if (activeChannelIdRef.current !== cid || seq !== loadSeqRef.current) return;
       setTasks(tRes.items || []);
@@ -80,15 +84,19 @@ export const RightDrawer: React.FC<{
       setExtName(channel?.external_notice?.name || '');
       setExtHow(channel?.external_notice?.how || '');
     } catch {
-      // ignore
+      // ignore (including AbortError)
     }
   };
 
   useEffect(() => {
+    abortRef.current?.abort();
     setTasks([]);
     setMembers([]);
     setFiles([]);
     if (channel?.id) void load(channel.id);
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [channel?.id]);
 
   useEffect(() => {

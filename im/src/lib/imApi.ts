@@ -144,15 +144,18 @@ export const imApi = {
     req<any>(`/api/im/channels/${encodeURIComponent(cid)}/read`, { method: 'POST', body: JSON.stringify({ last_msg_id }) }),
   setMute: (cid: string, muted: boolean) =>
     req<any>(`/api/im/channels/${encodeURIComponent(cid)}/mute`, { method: 'POST', body: JSON.stringify({ muted }) }),
-  listMembers: (cid: string) => req<{ items: any[]; total: number }>(`/api/im/channels/${encodeURIComponent(cid)}/members`),
+  listMembers: (cid: string, signal?: AbortSignal) =>
+    req<{ items: any[]; total: number }>(`/api/im/channels/${encodeURIComponent(cid)}/members`, { signal }),
   addMembers: (cid: string, body: { user_ids?: string[]; bot_ids?: string[] }) =>
     req<any>(`/api/im/channels/${encodeURIComponent(cid)}/members`, { method: 'POST', body: JSON.stringify(body) }),
   removeMember: (cid: string, member_type: string, member_id: string) =>
     req<any>(`/api/im/channels/${encodeURIComponent(cid)}/members/${encodeURIComponent(member_type)}/${encodeURIComponent(member_id)}`, { method: 'DELETE' }),
-  listChannelFiles: (cid: string) => req<{ items: any[]; total: number }>(`/api/im/channels/${encodeURIComponent(cid)}/files`),
+  listChannelFiles: (cid: string, signal?: AbortSignal) =>
+    req<{ items: any[]; total: number }>(`/api/im/channels/${encodeURIComponent(cid)}/files`, { signal }),
 
   // Messages
-  listMessages: (cid: string) => req<{ channel: any; items: any[]; bots: any[]; greeting: any }>(`/api/im/channels/${encodeURIComponent(cid)}/messages`),
+  listMessages: (cid: string, signal?: AbortSignal) =>
+    req<{ channel: any; items: any[]; bots: any[]; greeting: any }>(`/api/im/channels/${encodeURIComponent(cid)}/messages`, { signal }),
   recallMessage: (mid: string) => req<{ item: any }>(`/api/im/messages/${encodeURIComponent(mid)}/recall`, { method: 'POST' }),
   deleteMessage: (mid: string) => req<any>(`/api/im/messages/${encodeURIComponent(mid)}`, { method: 'DELETE' }),
   forwardMessage: (mid: string, target_channel_id: string) =>
@@ -168,7 +171,8 @@ export const imApi = {
   // Tasks & 「转为工作」
   promoteMessageToTask: (mid: string, body: { title?: string; assignee_bot_handle?: string; run_immediately?: boolean }) =>
     req<any>(`/api/im/messages/${encodeURIComponent(mid)}/promote-task`, { method: 'POST', body: JSON.stringify(body) }),
-  listChannelTasks: (cid: string) => req<{ items: any[]; total: number }>(`/api/im/channels/${encodeURIComponent(cid)}/tasks`),
+  listChannelTasks: (cid: string, signal?: AbortSignal) =>
+    req<{ items: any[]; total: number }>(`/api/im/channels/${encodeURIComponent(cid)}/tasks`, { signal }),
   createChannelTask: (cid: string, body: { title: string; description?: string; assignee_bot_handle?: string; run_immediately?: boolean }) =>
     req<any>(`/api/im/channels/${encodeURIComponent(cid)}/tasks`, { method: 'POST', body: JSON.stringify(body) }),
   runTask: (tid: string, channel_id = '', card_msg_id = '') => {
@@ -269,9 +273,10 @@ export const imApi = {
       `/api/im/channels/${encodeURIComponent(cid)}/members/${memberType}/${encodeURIComponent(memberId)}/seat`,
       { method: 'PATCH', body: JSON.stringify({ agent_seat: agentSeat }) },
     ),
-  getChannelP2Settings: (cid: string) =>
+  getChannelP2Settings: (cid: string, signal?: AbortSignal) =>
     req<{ channel_id: string; auto_card_on_mention: boolean; relay_max_rounds: number }>(
       `/api/im/channels/${encodeURIComponent(cid)}/p2-settings`,
+      { signal },
     ),
   updateChannelP2Settings: (cid: string, body: { auto_card_on_mention?: boolean; relay_max_rounds?: number }) =>
     req<{ channel_id: string; auto_card_on_mention: boolean; relay_max_rounds: number }>(
