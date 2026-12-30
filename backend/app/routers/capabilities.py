@@ -278,7 +278,7 @@ def save_model_config(
         "base_url": body.base_url.strip(),
         "model": body.model.strip(),
     }
-    if body.default_runner in ("hermes", "direct"):
+    if body.default_runner in ("hermes", "octop", "direct"):
         patch["default_runner"] = body.default_runner
     raw_key = body.api_key.strip()
     if raw_key and not raw_key.startswith("••"):
@@ -317,6 +317,93 @@ def probe_model(
     client = ctn.make_model_client(override)
     result = client.probe()
     return {**result, "base_url": client.base_url}
+
+
+class EngineConfigBody(BaseModel):
+    default_runner: str | None = None       # hermes | octop | direct
+    octop_endpoint: str | None = None       # 可选外部 Octop Harness Sidecar 地址，如 http://argiai-octop:8765
+    octop_bearer: str | None = None
+    octop_timeout_s: int | None = None
+
+
+@router.get("/engines/config")
+def get_engines_config(
+    principal: Principal = Depends(require_perm("session.read", "capability.read")),
+    ctn: Container = Depends(get_container),
+):
+    """查询三引擎实时状态（Hermes Agent / Octop Harness / Direct 直连）与当前默认执行引擎。"""
+    health = ctn.health_summary(tenant_id=principal.tenant_id)
+    oct_cfg = ctn.octop_config()
+    return {
+        "default_runner": ctn.default_runner(principal.tenant_id),
+        "engines": [
+            {
+                "id": "hermes",
+                "name": "Hermes Agent",
+                "tagline": "自主执行 / 沙箱终端 / 技能自进化",
+                "license": "MIT",
+                "health": health.get("hermes") or {},
+            },
+            {
+                "id": "octop",
+                "name": "Octop Harness",
+                "tagline": "状态图执行 / 多智能体协作 / 可接腾讯 Octop Sidecar",
+                "license": "MIT",
+                "health": health.get("octop") or {},
+            },
+            {
+                "id": "direct",
+                "name": "Direct 直连引擎",
+                "tagline": "轻量多模态 / 租户隔离 / BYOK 零密钥透传",
+                "license": "ArgiAI",
+                "health": health.get("direct") or {},
+            },
+        ],
+        "octop": {
+            "endpoint": oct_cfg.get("endpoint") or "",
+            "has_bearer": bool(oct_cfg.get("bearer")),
+            "timeout_s": int(oct_cfg.get("timeout_s") or 180),
+        },
+        "memory_shared_across_engines": True,
+    }
+
+
+@router.put("/engines/config")
+def save_engines_config(
+    body: EngineConfigBody,
+    request: Request,
+    principal: Principal = Depends(require_perm("capability.manage", "tenant.settings")),
+    ctn: Container = Depends(get_container),
+):
+    if body.default_runner is not None:
+        rname = body.default_runner.strip().lower()
+        if rname not in ("hermes", "octop", "direct"):
+            raise err("CONFIG_INVALID", f"不支持的执行引擎：{rname}")
+        if principal.is_super_admin:
+            ctn.store.set_settings_bulk("model_channel", {"default_runner": rname})
+        else:
+            ctn.store.set_settings_bulk(f"model_channel:{principal.tenant_id}", {"default_runner": rname})
+    oct_patch: dict[str, Any] = {}
+    if body.octop_endpoint is not None and principal.is_super_admin:
+        oct_patch["endpoint"] = body.octop_endpoint.strip().rstrip("/")
+    if body.octop_bearer is not None and principal.is_super_admin and not body.octop_bearer.startswith("••"):
+        oct_patch["bearer"] = body.octop_bearer.strip()
+    if body.octop_timeout_s is not None and principal.is_super_admin:
+        oct_patch["timeout_s"] = max(15, min(600, int(body.octop_timeout_s)))
+    if oct_patch:
+        ctn.store.set_settings_bulk("octop_engine", oct_patch)
+        if hasattr(ctn, "_octop_health_cache"):
+            delattr(ctn, "_octop_health_cache")
+    ctn.record_audit(
+        principal,
+        action="engine.config.update",
+        target_type="engine",
+        target_id=body.default_runner or "octop",
+        summary=f"更新执行引擎配置（默认引擎={body.default_runner or '未变更'}）",
+        detail={"default_runner": body.default_runner, "octop_endpoint": oct_patch.get("endpoint")},
+        ip=get_client_ip(request),
+    )
+    return get_engines_config(principal=principal, ctn=ctn)
 
 
 # ---------------- Skill 管理 ----------------

@@ -243,9 +243,9 @@ def send_message(
         threading.Thread(target=_auto_title, daemon=True, name=f"argi-title-{session_id}").start()
 
     history = [{"role": m["role"], "content": m["content"]} for m in existing_msgs[-16:]]
-    runner = (body.runner or ctn.default_runner()).strip().lower()
-    if runner not in ("hermes", "direct"):
-        runner = ctn.default_runner()
+    runner = (body.runner or session.get("runner") or ctn.default_runner(principal.tenant_id)).strip().lower()
+    if runner not in ("hermes", "octop", "direct"):
+        runner = ctn.default_runner(principal.tenant_id)
     chosen_model_key = (body.model_key if body.model_key is not None else session.get("model_key") or "").strip()
     assert_sufficient_credits(
         ctn,
@@ -311,6 +311,21 @@ def send_message(
         except (FuturesTimeoutError, Exception):
             kb_block, kb_sources = "", []
 
+    # 四层统一记忆中枢精准 Top-K 召回（个人 / 项目 / 团队 / 数字员工，引擎切换零丢失）
+    mem_block = ""
+    mem_hits: list[dict] = []
+    if ctn.is_feature_enabled(principal.tenant_id, "memory") and ctn.memory:
+        try:
+            mem_block, mem_hits = ctn.memory.retrieve_for_prompt(
+                prompt,
+                tenant_id=principal.tenant_id,
+                owner_id=principal.username,
+                project_id=str(session.get("project_id") or ""),
+                limit=8,
+            )
+        except Exception:
+            mem_block, mem_hits = "", []
+
     sys_parts = [p for p in (tenant_sys, proj_block, kb_block) if p]
     combined_sys = "\n\n".join(sys_parts)
 
@@ -322,6 +337,7 @@ def send_message(
             tenant_id=principal.tenant_id,
             session_id=session_id,
             task_id=session.get("task_id", ""),
+            project_id=str(session.get("project_id") or ""),
             kind="chat",
             runner=runner,
             model_key=chosen_model_key,
@@ -330,8 +346,26 @@ def send_message(
             file_refs=body.file_refs,
             history=history,
             system=combined_sys,
+            memory_context=mem_block,
         )
     )
+    if mem_hits:
+        mem_preview = "；".join(f"[{m['scope_label']}] {m['content'][:28]}" for m in mem_hits[:3])
+        ctn.receipts.emit(
+            run_id=run["id"],
+            session_id=session_id,
+            task_id=session.get("task_id", ""),
+            event_type="tool",
+            actor="memory_hub",
+            payload={
+                "tool": "memory.retrieve",
+                "phase": "done",
+                "ok": True,
+                "count": len(mem_hits),
+                "summary": f"参考了 {len(mem_hits)} 条长期记忆：{mem_preview}",
+                "memories": mem_hits,
+            },
+        )
     if proj_meta:
         ctn.receipts.emit(
             run_id=run["id"],

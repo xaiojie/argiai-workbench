@@ -186,6 +186,19 @@ export const imApi = {
   deleteBot: (bid: string) => req<any>(`/api/im/bots/${encodeURIComponent(bid)}`, { method: 'DELETE' }),
   listKbSpaces: () => req<{ items: any[] }>('/api/kb/spaces').catch(() => ({ items: [] })),
   listWorkspaceFiles: () => req<{ items: any[] }>('/api/files/tree').catch(() => ({ items: [] })),
+  uploadFile: async (file: File, dir = 'uploads', saveToKb = false) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('dir', dir);
+    if (saveToKb) fd.append('save_to_kb', 'true');
+    const token = getToken();
+    const headers: Record<string, string> = { 'X-Argi-Lang': readUiLang() };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const resp = await fetch('/api/files/upload', { method: 'POST', headers, body: fd });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new ApiError(data?.message || `上传失败 (${resp.status})`, resp.status, data?.code || 'HTTP_ERROR');
+    return data as { file: { path: string; name: string; size: number; mime?: string }; preview?: { kind?: string; meta_note?: string }; kb_doc?: any };
+  },
 
   // Contacts & Friends
   orgContacts: () => req<{ tenant_name: string; allow_cross_tenant_social: boolean; users: any[]; bots: any[] }>('/api/im/contacts/org'),
@@ -285,7 +298,7 @@ export interface ImStreamHandlers {
 
 export function streamChannelMessage(
   channelId: string,
-  payload: { content: string; invoke_bots?: boolean; reply_to_msg_id?: string; msg_type?: string; meta?: Record<string, any> },
+  payload: { content: string; invoke_bots?: boolean; reply_to_msg_id?: string; msg_type?: string; meta?: Record<string, any>; file_refs?: string[] },
   handlers: ImStreamHandlers,
 ): () => void {
   const controller = new AbortController();
@@ -307,6 +320,7 @@ export function streamChannelMessage(
           reply_to_msg_id: payload.reply_to_msg_id || '',
           msg_type: payload.msg_type || 'text',
           meta: payload.meta || {},
+          file_refs: payload.file_refs || [],
         }),
         signal: controller.signal,
       });

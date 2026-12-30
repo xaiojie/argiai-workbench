@@ -99,7 +99,8 @@ export const SandboxLabWorkspace: React.FC<{
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
   onSwitchPromptEvo?: () => void;
-}> = ({ me, onToast, fullscreen = false, onToggleFullscreen, onSwitchPromptEvo }) => {
+  onSwitchBenchmark?: () => void;
+}> = ({ me, onToast, fullscreen = false, onToggleFullscreen, onSwitchPromptEvo, onSwitchBenchmark }) => {
   const [overview, setOverview] = useState<any>(null);
   const [rules, setRules] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
@@ -655,6 +656,15 @@ export const SandboxLabWorkspace: React.FC<{
               >
                 提示词进化
               </button>
+              {onSwitchBenchmark && (
+                <button
+                  type="button"
+                  onClick={onSwitchBenchmark}
+                  className="px-2.5 py-1 rounded-md text-[11px] text-muted hover:text-ink cursor-pointer"
+                >
+                  引擎评测
+                </button>
+              )}
             </div>
           )}
         </div>

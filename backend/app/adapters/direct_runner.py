@@ -12,6 +12,7 @@ import json
 import time
 from typing import Any
 
+from app.core.file_parser import build_multimodal_user_content, extract_file_for_ai, format_files_prompt_block
 from app.core.pricing import normalize_usage
 from app.core.redact import collect_runtime_secrets, redact_secrets
 from app.core.runtime import RunContext, RunRequest
@@ -111,26 +112,35 @@ class DirectAgentRunner:
         self.max_steps = max(2, int(max_steps))
         self.billing_settle = billing_settle
 
-    def _build_system_prompt(self, req: RunRequest) -> str:
+    def _parse_refs(self, req: RunRequest) -> list[Any]:
+        if not req.file_refs or not self.files:
+            return []
+        return [extract_file_for_ai(self.files, rel, max_chars=10000, include_image_data=True) for rel in req.file_refs[:6]]
+
+    def _build_system_prompt(self, req: RunRequest, parsed_refs: list[Any] | None = None) -> str:
         parts = [
             req.system.strip()
             or "你是 ArgiAI 工作台助理。请基于工作区真实文件与工具结果作答，不编造不存在的数据。需要读写文件或调用外部工具时直接使用函数工具。"
         ]
-        mem_ctx = self.memory.prompt_context(tenant_id=req.tenant_id) if self.memory else ""
+        mem_ctx = req.memory_context or (
+            self.memory.prompt_context(
+                tenant_id=req.tenant_id,
+                owner_id=req.subject,
+                query=req.prompt,
+                project_id=req.project_id,
+                bot_id=req.bot_id,
+            )
+            if self.memory
+            else ""
+        )
         if mem_ctx:
             parts.append(mem_ctx)
         skill_ctx = self.skills.prompt_context() if self.skills else ""
         if skill_ctx:
             parts.append(skill_ctx)
-        if req.file_refs and self.files:
-            blocks = ["【本轮引用的工作区文件】"]
-            for rel in req.file_refs[:6]:
-                try:
-                    f = self.files.read_text(rel)
-                    blocks.append(f"--- 文件: {rel} ---\n{f['content'][:8000]}")
-                except Exception as exc:
-                    blocks.append(f"--- 文件: {rel}（读取失败: {exc}）---")
-            parts.append("\n".join(blocks))
+        refs = parsed_refs if parsed_refs is not None else self._parse_refs(req)
+        if refs:
+            parts.append(format_files_prompt_block(refs, header="【本轮上传/引用的工作区文件】"))
         return "\n\n".join(parts)
 
     def _available_tools(self) -> list[dict[str, Any]]:
@@ -279,11 +289,13 @@ class DirectAgentRunner:
             )
             return
 
-        messages: list[dict[str, Any]] = [{"role": "system", "content": self._build_system_prompt(req)}]
+        parsed_refs = self._parse_refs(req)
+        messages: list[dict[str, Any]] = [{"role": "system", "content": self._build_system_prompt(req, parsed_refs)}]
         for h in req.history[-16:]:
             if h.get("role") in ("user", "assistant") and h.get("content"):
                 messages.append({"role": h["role"], "content": h["content"]})
-        messages.append({"role": "user", "content": req.prompt})
+        user_content = build_multimodal_user_content(req.prompt, parsed_refs)
+        messages.append({"role": "user", "content": user_content})
 
         tools = self._available_tools()
         all_text: list[str] = []
@@ -291,6 +303,7 @@ class DirectAgentRunner:
         tool_log: list[dict[str, Any]] = []
         model_used = self.model.default_model
         raw_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        vision_fallback_used = False
 
         for step in range(1, self.max_steps + 1):
             if ctx.cancelled():
@@ -299,8 +312,28 @@ class DirectAgentRunner:
             step_reasoning: list[str] = []
             pending_calls: list[dict[str, Any]] = []
 
+            def _iter_model_step():
+                nonlocal vision_fallback_used
+                try:
+                    yield from self.model.stream_chat(messages, tools=tools)
+                except Exception as exc:
+                    # 若当前模型不支持多模态 image_url（常见于纯文本模型返回 HTTP 400），自动降级为纯文本重试并温馨提示切换视觉模型
+                    if (
+                        not vision_fallback_used
+                        and isinstance(messages[-1].get("content"), list)
+                        and ("400" in str(exc) or "image" in str(exc).lower() or "vision" in str(exc).lower() or "multimodal" in str(exc).lower())
+                    ):
+                        vision_fallback_used = True
+                        messages[-1] = {
+                            "role": "user",
+                            "content": f"{req.prompt}\n\n（注：用户附带了图片文件，但当前模型不支持视觉识别，请告知用户切换带「视觉」标签的模型即可看图分析）",
+                        }
+                        yield from self.model.stream_chat(messages, tools=tools)
+                    else:
+                        raise
+
             try:
-                for chunk in self.model.stream_chat(messages, tools=tools):
+                for chunk in _iter_model_step():
                     if ctx.cancelled():
                         break
                     ctype = chunk["type"]

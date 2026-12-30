@@ -16,6 +16,7 @@ from typing import Any, Iterator
 import httpx
 
 from app.core.billing import pop_proxy_llm_usage_since
+from app.core.file_parser import extract_file_for_ai, format_files_prompt_block
 from app.core.pricing import normalize_usage
 from app.core.redact import collect_runtime_secrets, redact_secrets
 from app.core.runtime import RunContext, RunRequest
@@ -83,22 +84,25 @@ class HermesRunner:
         )
         if req.approval_mode == "always":
             parts.append("【严格审批模式】当前对话处于严格逐项审批模式：执行任何修改文件、删除、写回或终端命令前，务必谨慎说明将要执行的具体操作并等待系统安全确认门放行。")
-        mem_ctx = self.memory.prompt_context(tenant_id=req.tenant_id) if self.memory else ""
+        mem_ctx = req.memory_context or (
+            self.memory.prompt_context(
+                tenant_id=req.tenant_id,
+                owner_id=req.subject,
+                query=req.prompt,
+                project_id=req.project_id,
+                bot_id=req.bot_id,
+            )
+            if self.memory
+            else ""
+        )
         if mem_ctx:
             parts.append(mem_ctx)
         skill_ctx = self.skills.prompt_context() if self.skills else ""
         if skill_ctx:
             parts.append(skill_ctx)
         if req.file_refs and self.files:
-            ref_blocks: list[str] = ["【用户本轮引用的工作区文件】"]
-            for rel in req.file_refs[:6]:
-                try:
-                    item = self.files.read_text(rel)
-                    snippet = item["content"][:8000]
-                    ref_blocks.append(f"--- 文件: {rel} ---\n{snippet}")
-                except Exception as exc:
-                    ref_blocks.append(f"--- 文件: {rel}（读取失败: {exc}）---")
-            parts.append("\n".join(ref_blocks))
+            parsed_refs = [extract_file_for_ai(self.files, rel, max_chars=10000, include_image_data=False) for rel in req.file_refs[:6]]
+            parts.append(format_files_prompt_block(parsed_refs, header="【用户本轮上传/引用的工作区文件】"))
         return "\n\n".join(parts)
 
     def _submit(self, req: RunRequest) -> str:

@@ -67,10 +67,11 @@ export interface HealthSummary {
   db: boolean;
   files: { name: string; ok: boolean; detail: string };
   hermes: { name: string; ok: boolean; detail: string; ms: number };
+  octop?: { name: string; ok: boolean; detail: string; mode?: string; ms: number };
   direct: { name: string; ok: boolean; detail: string; ms: number };
   skills: { name: string; ok: boolean; total: number; enabled: number };
   mcp: { name: string; ok: boolean; enabled_servers: number; total_servers: number };
-  default_runner: 'hermes' | 'direct';
+  default_runner: 'hermes' | 'octop' | 'direct';
   stats: {
     sessions: number;
     tasks: number;
@@ -89,7 +90,7 @@ export interface Session {
   title: string;
   task_id: string;
   project_id?: string;
-  runner: 'hermes' | 'direct';
+  runner: 'hermes' | 'octop' | 'direct';
   model_key?: string;
   approval_mode?: ApprovalMode;
   created_at: string;
@@ -253,6 +254,12 @@ export interface FileItem {
 export interface MemoryItem {
   id: string;
   scope: string;
+  project_id?: string;
+  bot_id?: string;
+  category?: string;
+  confidence?: number;
+  hit_count?: number;
+  last_used_at?: string;
   content: string;
   state: 'adopted' | 'cand' | 'revoked';
   source_ref: string;

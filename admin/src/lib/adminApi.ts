@@ -951,4 +951,10 @@ export const adminApi = {
     }),
   getSecurityMetrics: () => req<any>('/api/admin/security/metrics'),
   unlockSecurityLocks: () => req<{ unlocked: number; metrics: any }>('/api/admin/security/unlock', { method: 'POST' }),
+  getEnginesConfig: () => req<{ default_runner: 'hermes' | 'octop' | 'direct'; engines: any[]; octop: { endpoint: string; has_bearer: boolean; timeout_s: number }; memory_shared_across_engines: boolean }>('/api/engines/config'),
+  saveEnginesConfig: (body: { default_runner?: string; octop_endpoint?: string; octop_bearer?: string; octop_timeout_s?: number }) =>
+    req<any>('/api/engines/config', { method: 'PUT', body: JSON.stringify(body) }),
+  listLabBenchmarks: () => req<{ items: any[]; default_runner: string }>('/api/evo-lab/benchmarks'),
+  runLabBenchmark: (body: { prompt: string; targets: Array<{ runner: string; model_key?: string; label?: string }>; file_refs?: string[]; use_memory?: boolean }) =>
+    req<any>('/api/evo-lab/benchmark', { method: 'POST', body: JSON.stringify(body) }),
 };

@@ -647,11 +647,36 @@ export interface StreamHandlers {
   onError: (message: string, unauthorized?: boolean) => void;
 }
 
+export async function uploadCommunityFile(
+  file: File,
+  dir = "uploads",
+  saveToKb = false,
+): Promise<{ file: { path: string; name: string; size: number; mime?: string }; preview?: { kind?: string; meta_note?: string }; kb_doc?: any }> {
+  const token = getAuthToken();
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("dir", dir);
+  if (saveToKb) fd.append("save_to_kb", "true");
+  const headers: Record<string, string> = { "X-Argi-Lang": readUiLang() };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const resp = await fetch("/api/files/upload", { method: "POST", headers, body: fd });
+  if (resp.status === 401) {
+    clearAuthToken();
+    const err = new Error("登录状态已过期，请重新登录");
+    (err as any).status = 401;
+    throw err;
+  }
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data?.message || `上传失败 (${resp.status})`);
+  return data;
+}
+
 export async function startCommunityChat(
   question: string,
   ctxLabel: string,
   currentPath: string,
   handlers: StreamHandlers,
+  fileRefs: string[] = [],
 ): Promise<{ sessionId: string; runId: string; stop: () => void }> {
   let sessionId = await ensureCommunitySession();
   const contextualPrompt = `[用户在阿吉社区「${ctxLabel}」页面（${currentPath}）提问]\n${question}`;
@@ -659,7 +684,7 @@ export async function startCommunityChat(
   try {
     sent = await apiJson<{ run_id: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: "POST",
-      body: JSON.stringify({ prompt: contextualPrompt, file_refs: [], kb_scope: "all", ref_route: currentPath }),
+      body: JSON.stringify({ prompt: contextualPrompt, file_refs: fileRefs, kb_scope: "all", ref_route: currentPath }),
     });
   } catch (err: any) {
     const msg = String(err?.message || "");
@@ -669,7 +694,7 @@ export async function startCommunityChat(
       sessionId = await ensureCommunitySession(true);
       sent = await apiJson<{ run_id: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
         method: "POST",
-        body: JSON.stringify({ prompt: contextualPrompt, file_refs: [], kb_scope: "all", ref_route: currentPath }),
+        body: JSON.stringify({ prompt: contextualPrompt, file_refs: fileRefs, kb_scope: "all", ref_route: currentPath }),
       });
     } else {
       throw err;

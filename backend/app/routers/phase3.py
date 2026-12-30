@@ -366,15 +366,21 @@ async def upload_kb_document(
     principal: Principal = Depends(require_feature("knowledge_base")),
     ctn: Container = Depends(get_container),
 ):
+    from app.core.file_parser import MAX_DOC_PARSE_BYTES, extract_file_for_ai
+
     sp = ctn.store.get_kb_space(space_id)
     if not sp:
         raise err("NOT_FOUND", "所属知识库空间不存在")
     _assert_kb_space_write(principal, sp)
-    raw = await file.read(2 * 1024 * 1024 + 1)
-    if len(raw) > 2 * 1024 * 1024:
-        raise err("CONFIG_INVALID", "单个知识文档上传不能超过 2MB")
-    text = raw.decode("utf-8", errors="replace")
-    fname = (file.filename or "未命名文档.md").strip()
+    raw = await file.read(MAX_DOC_PARSE_BYTES + 1)
+    if len(raw) > MAX_DOC_PARSE_BYTES:
+        raise err("CONFIG_INVALID", "单个知识文档上传不能超过 18MB")
+    fname = (file.filename or "未命名文档.md").replace("\\", "/").split("/")[-1].strip() or "未命名文档.md"
+    # 先落盘到租户 uploads 目录再复用统一多格式解析器（完整支持 PDF / Word / Excel / PPT / GBK 文本）
+    fs = ctn.files_for_tenant(principal.tenant_id)
+    saved = fs.write_bytes(f"uploads/kb_{fname}", raw)
+    parsed = extract_file_for_ai(fs, saved["path"], max_chars=40000, include_image_data=False)
+    text = (parsed.text or "").strip() or parsed.error or parsed.meta_note or raw.decode("utf-8", errors="replace")
     doc = ctn.store.upsert_kb_document(
         tenant_id=sp["tenant_id"],
         space_id=space_id,
@@ -382,11 +388,12 @@ async def upload_kb_document(
         owner_id=sp.get("owner_id") or "",
         title=fname,
         content=text,
+        summary=(parsed.meta_note or text[:160])[:240],
         source_type="upload",
-        tags=["文件上传"],
+        tags=["文件上传", parsed.kind],
         updated_by=principal.username,
     )
-    return {"item": doc}
+    return {"item": doc, "preview": parsed.to_preview()}
 
 
 @kb_router.delete("/documents/{did}")

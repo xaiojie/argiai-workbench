@@ -2,8 +2,10 @@ import React from "react";
 import {
   ArrowUpRight,
   Bot,
+  FileText,
   Loader2,
   Lock,
+  Paperclip,
   Send,
   ShieldAlert,
   Sparkles,
@@ -13,7 +15,7 @@ import {
 import type { V2Module } from "../data/v2PageCatalog";
 import { MODULE_LABEL } from "./wayLang";
 import type { Nav } from "./WayBits";
-import { clearCommunitySession, startCommunityChat, workbenchUrl, type AuthState } from "./workbenchBridge";
+import { clearCommunitySession, startCommunityChat, uploadCommunityFile, workbenchUrl, type AuthState } from "./workbenchBridge";
 import { CommunityMarkdown } from "./CommunityMarkdown";
 import { SmoothTypewriter } from "./smoothTypewriter";
 
@@ -52,6 +54,7 @@ interface ChatItem {
   id: string;
   role: "ai" | "me";
   text: string;
+  files?: string[];
   streaming?: boolean;
   toolHint?: string;
   approvalTitle?: string;
@@ -169,6 +172,43 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
   const bodyRef = React.useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = React.useRef<boolean>(true);
   const endRef = React.useRef<HTMLDivElement | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [attachedFiles, setAttachedFiles] = React.useState<Array<{ path: string; name: string; note?: string }>>([]);
+  const [uploadingFile, setUploadingFile] = React.useState(false);
+  const [uploadErr, setUploadErr] = React.useState("");
+  const [dragOver, setDragOver] = React.useState(false);
+
+  const handleUploadFiles = async (files: File[]) => {
+    const picked = files.filter(Boolean).slice(0, 5);
+    if (!picked.length) return;
+    if (!auth.authenticated) {
+      onOpenLogin("登录后即可上传文档或截图给阿吉助理分析。");
+      return;
+    }
+    setUploadingFile(true);
+    setUploadErr("");
+    try {
+      const added: Array<{ path: string; name: string; note?: string }> = [];
+      for (const f of picked) {
+        const res = await uploadCommunityFile(f, "uploads");
+        added.push({ path: res.file.path, name: res.file.name || f.name, note: res.preview?.meta_note });
+      }
+      setAttachedFiles((prev) => {
+        const map = new Map(prev.map((x) => [x.path, x]));
+        for (const a of added) map.set(a.path, a);
+        return Array.from(map.values());
+      });
+    } catch (err: any) {
+      if (err?.status === 401) {
+        onAuthExpired();
+        onOpenLogin("登录已过期，请重新登录后再上传文件。");
+      } else {
+        setUploadErr(err?.message || "文件上传失败");
+      }
+    } finally {
+      setUploadingFile(false);
+    }
+  };
 
   const scrollBottom = () => {
     const el = bodyRef.current;
@@ -231,7 +271,9 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
   };
 
   const sendPrompt = async (rawText: string) => {
-    const text = rawText.trim();
+    const refsToSend = attachedFiles.map((f) => f.path);
+    const refNames = attachedFiles.map((f) => f.name);
+    const text = rawText.trim() || (refsToSend.length > 0 ? "请帮我阅读并分析上传的文件内容。" : "");
     if (!text || streaming) return;
     if (!auth.authenticated) {
       onOpenLogin("登录后即可直接在这里与真实 Argi 智能助理对话，并自动同步至 AI 工作台。");
@@ -241,8 +283,10 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
     const userId = `u-${Date.now()}`;
     const aiId = `a-${Date.now()}`;
     isNearBottomRef.current = true;
-    setChat((c) => [...c, { id: userId, role: "me", text }, { id: aiId, role: "ai", text: "", streaming: true }]);
+    setChat((c) => [...c, { id: userId, role: "me", text, files: refNames.length ? refNames : undefined }, { id: aiId, role: "ai", text: "", streaming: true }]);
     setDraft("");
+    setAttachedFiles([]);
+    setUploadErr("");
     setStreaming(true);
     writerRef.current?.cancel();
 
@@ -301,7 +345,7 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
             ),
           );
         },
-      });
+      }, refsToSend);
       setActiveSessionId(handle.sessionId);
       stopRef.current = () => {
         handle.stop();
@@ -336,6 +380,19 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
         style={{ width }}
         role="dialog"
         aria-label="Argi 智能助理"
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!dragOver) setDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDragOver(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          const dropped = Array.from(e.dataTransfer.files || []);
+          if (dropped.length) void handleUploadFiles(dropped);
+        }}
       >
         <div
           className={`argi-drawer-resizer ${resizing ? "active" : ""}`}
@@ -459,7 +516,30 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
                       </span>
                     )
                   ) : (
-                    m.text
+                    <div>
+                      {m.files && m.files.length > 0 ? (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
+                          {m.files.map((fn) => (
+                            <span
+                              key={fn}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                                fontSize: 11,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                background: "rgba(255,255,255,0.18)",
+                              }}
+                            >
+                              <FileText size={11} />
+                              {fn}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      <div>{m.text}</div>
+                    </div>
                   )}
                   {m.toolHint ? (
                     <div className="joyce-status">
@@ -484,6 +564,44 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
               <div ref={endRef} />
             </div>
 
+            {attachedFiles.length > 0 || uploadErr || dragOver ? (
+              <div style={{ padding: "6px 12px 0", display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                {dragOver ? (
+                  <span style={{ fontSize: 11, color: "var(--w-brand, #2563eb)", fontWeight: 600 }}>松开即可上传文件给阿吉助理分析…</span>
+                ) : null}
+                {attachedFiles.map((f) => (
+                  <span
+                    key={f.path}
+                    title={f.note || f.path}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      fontSize: 11,
+                      padding: "3px 8px",
+                      borderRadius: 999,
+                      border: "1px solid rgba(37,99,235,0.28)",
+                      background: "rgba(37,99,235,0.08)",
+                      color: "var(--w-brand, #2563eb)",
+                      maxWidth: 210,
+                    }}
+                  >
+                    <FileText size={11} />
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachedFiles((prev) => prev.filter((x) => x.path !== f.path))}
+                      style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, display: "inline-flex", color: "inherit" }}
+                      aria-label="移除附件"
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+                {uploadErr ? <span style={{ fontSize: 11, color: "#dc2626" }}>{uploadErr}</span> : null}
+              </div>
+            ) : null}
+
             <form
               className="argi-drawer-input"
               onSubmit={(e) => {
@@ -492,17 +610,60 @@ const DRAWER_SID_KEY_PREFIX = "argi_community_drawer_sid_v1_";
               }}
             >
               <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.xlsm,.ppt,.pptx,.txt,.md,.csv,.json,.yaml,.yml,.png,.jpg,.jpeg,.webp,.gif,.py,.ts,.tsx,.js,.html,.css,.sql,.log"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const chosen = Array.from(e.target.files || []);
+                  e.target.value = "";
+                  if (chosen.length) void handleUploadFiles(chosen);
+                }}
+              />
+              <button
+                type="button"
+                disabled={streaming || uploadingFile}
+                onClick={() => fileInputRef.current?.click()}
+                title="上传文件或图片（支持 PDF/Word/Excel/PPT/截图粘贴）"
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  cursor: "pointer",
+                  padding: "4px 6px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  color: "var(--w-txt-2, #64748b)",
+                  flexShrink: 0,
+                }}
+              >
+                {uploadingFile ? <Loader2 size={15} className="way-spin" /> : <Paperclip size={15} />}
+              </button>
+              <input
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
+                onPaste={(e) => {
+                  const pasted: File[] = [];
+                  for (const item of Array.from(e.clipboardData?.items || [])) {
+                    if (item.kind === "file") {
+                      const f = item.getAsFile();
+                      if (f) pasted.push(f);
+                    }
+                  }
+                  if (pasted.length) {
+                    e.preventDefault();
+                    void handleUploadFiles(pasted);
+                  }
+                }}
                 disabled={streaming}
-                placeholder={`围绕「${ctxLabel}」问点什么…`}
+                placeholder={`围绕「${ctxLabel}」问点什么，或直接上传/粘贴文件…`}
               />
               {streaming ? (
                 <button type="button" className="argi-stop-btn" onClick={() => stopRef.current?.()} title="停止生成">
                   <Square size={13} />
                 </button>
               ) : (
-                <button type="submit" className="argi-send-btn" disabled={!draft.trim()} aria-label="发送">
+                <button type="submit" className="argi-send-btn" disabled={!draft.trim() && attachedFiles.length === 0} aria-label="发送">
                   <Send size={14} />
                 </button>
               )}

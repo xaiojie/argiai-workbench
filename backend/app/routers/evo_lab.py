@@ -561,3 +561,156 @@ def serve_lab_standalone_html(
 ):
     fp = _svc(ctn).resolve_sandbox_html(run_id, path)
     return _serve_preview_response(request, fp, run_id)
+
+
+# ==================== 进化实验室 L02/L03 · 引擎与模型同题对照评测台 ====================
+class BenchmarkTarget(BaseModel):
+    runner: str = "direct"        # hermes | octop | direct
+    model_key: str = ""
+    label: str = ""
+
+
+class RunBenchmarkBody(BaseModel):
+    prompt: str = Field(..., min_length=2, max_length=6000)
+    targets: list[BenchmarkTarget] = Field(default_factory=list)
+    file_refs: list[str] = Field(default_factory=list)
+    use_memory: bool = True
+
+
+@router.get("/benchmarks")
+def list_lab_benchmarks(
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    saved = ctn.store.get_settings("evo_benchmarks") or {}
+    items = saved.get("items") if isinstance(saved.get("items"), list) else []
+    return {"items": items[:20], "default_runner": ctn.default_runner(principal.tenant_id)}
+
+
+@router.post("/benchmark")
+def run_lab_benchmark(
+    body: RunBenchmarkBody,
+    principal: Principal = Depends(_require_super_admin),
+    ctn: Container = Depends(get_container),
+):
+    """同题并行实测多个引擎/模型组合（Hermes vs Octop vs Direct 或多模型 A/B），记录真实耗时、Token、记忆命中与回复效果。"""
+    import time as _time
+    import uuid as _uuid
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.core.file_parser import extract_file_for_ai, format_files_prompt_block
+    from app.core.runtime import RunRequest
+    from app.store.sqlite_store import utcnow
+
+    targets = body.targets or [
+        BenchmarkTarget(runner="hermes", label="Hermes Agent"),
+        BenchmarkTarget(runner="octop", label="Octop Harness"),
+        BenchmarkTarget(runner="direct", label="Direct 直连"),
+    ]
+    targets = targets[:4]
+
+    mem_block = ""
+    mem_hits: list[dict] = []
+    if body.use_memory and ctn.memory:
+        try:
+            mem_block, mem_hits = ctn.memory.retrieve_for_prompt(
+                body.prompt,
+                tenant_id=principal.tenant_id,
+                owner_id=principal.username,
+                limit=6,
+            )
+        except Exception:
+            mem_block, mem_hits = "", []
+
+    file_block = ""
+    if body.file_refs:
+        fs = ctn.files_for_tenant(principal.tenant_id)
+        parsed = [extract_file_for_ai(fs, rel, max_chars=8000, include_image_data=False) for rel in body.file_refs[:4]]
+        file_block = format_files_prompt_block(parsed)
+
+    def _eval_one(t: BenchmarkTarget) -> dict[str, Any]:
+        rname = t.runner.strip().lower()
+        if rname not in ("hermes", "octop", "direct"):
+            rname = "direct"
+        label = t.label.strip() or (
+            "Hermes Agent" if rname == "hermes" else "Octop Harness" if rname == "octop" else "Direct 直连"
+        )
+        t0 = _time.time()
+        try:
+            sess = ctn.store.create_session(
+                title=f"[评测] {label}",
+                runner=rname,
+                tenant_id=principal.tenant_id,
+                owner_id=principal.username,
+                model_key=t.model_key,
+                approval_mode="high_risk",
+            )
+            run = ctn.runs.start(
+                RunRequest(
+                    prompt=body.prompt,
+                    subject=principal.username,
+                    user_id=principal.user_id,
+                    tenant_id=principal.tenant_id,
+                    session_id=sess["id"],
+                    kind="benchmark",
+                    runner=rname,
+                    model_key=t.model_key,
+                    approval_mode="high_risk",
+                    subject_is_admin=True,
+                    file_refs=body.file_refs,
+                    system=file_block,
+                    memory_context=mem_block,
+                )
+            )
+            done = ctn.runs.wait(run["id"], timeout=75.0) or {}
+            msgs = ctn.store.list_messages(session_id=sess["id"], tenant_id=principal.tenant_id)
+            reply_txt = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
+            # 清理评测临时会话，不污染工作台左侧会话栏
+            ctn.store.update_session(sess["id"], {"deleted_at": utcnow()})
+            ms = int((_time.time() - t0) * 1000)
+            return {
+                "label": label,
+                "runner": done.get("runner") or rname,
+                "requested_runner": rname,
+                "model": done.get("model") or t.model_key or ctn.active_model_name(tenant_id=principal.tenant_id),
+                "status": done.get("status") or "timeout",
+                "latency_ms": ms,
+                "prompt_tokens": int(done.get("prompt_tokens") or 0),
+                "completion_tokens": int(done.get("completion_tokens") or 0),
+                "total_tokens": int(done.get("total_tokens") or 0),
+                "memory_hits": len(mem_hits),
+                "reply": reply_txt[:4000],
+                "error": done.get("error") or "",
+            }
+        except Exception as exc:
+            return {
+                "label": label,
+                "runner": rname,
+                "requested_runner": rname,
+                "model": t.model_key or "",
+                "status": "failed",
+                "latency_ms": int((_time.time() - t0) * 1000),
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "memory_hits": len(mem_hits),
+                "reply": "",
+                "error": str(exc)[:240],
+            }
+
+    with ThreadPoolExecutor(max_workers=min(4, len(targets))) as ex:
+        results = list(ex.map(_eval_one, targets))
+
+    record = {
+        "id": f"BM-{_uuid.uuid4().hex[:8]}",
+        "created_at": utcnow(),
+        "prompt": body.prompt,
+        "file_refs": body.file_refs,
+        "memory_hits": len(mem_hits),
+        "results": results,
+    }
+    saved = ctn.store.get_settings("evo_benchmarks") or {}
+    history = saved.get("items") if isinstance(saved.get("items"), list) else []
+    history = [record, *history][:20]
+    ctn.store.set_settings_bulk("evo_benchmarks", {"items": history})
+    return record

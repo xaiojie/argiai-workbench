@@ -24,8 +24,10 @@ class RunRequest:
     tenant_id: str = "default"
     session_id: str = ""
     task_id: str = ""
+    project_id: str = ""
+    bot_id: str = ""
     kind: str = "chat"           # chat | task
-    runner: str = "hermes"       # hermes | direct
+    runner: str = "hermes"       # hermes | octop | direct
     model_tier: str = "default"
     model_key: str = ""          # 可选："provider_id::model_id" / "user::..." / "tenant::..."
     billing_source: str = ""     # platform_credits | tenant_byok | user_byok
@@ -34,6 +36,7 @@ class RunRequest:
     file_refs: list[str] = field(default_factory=list)
     history: list[dict[str, str]] = field(default_factory=list)
     system: str = ""
+    memory_context: str = ""     # 已由统一记忆中枢精准召回的上下文（跨引擎一致）
 
 
 @dataclass
@@ -232,6 +235,9 @@ class RunManager:
         if not req.model_key and resolved_route.get("model_key"):
             req.model_key = resolved_route["model_key"]
 
+        from app.core.file_parser import is_image_path
+
+        has_images = any(is_image_path(p) for p in (req.file_refs or []))
         runner_name = (req.runner or self.container.default_runner(req.tenant_id)).strip().lower()
         runner_obj = self.container.make_runner(
             runner_name,
@@ -240,6 +246,7 @@ class RunManager:
             subject_is_admin=req.subject_is_admin,
             user_id=req.user_id,
             resolved_route=resolved_route,
+            has_images=has_images,
         )
         run = self.container.store.create_run(
             run_id=rid,
@@ -328,6 +335,24 @@ class RunManager:
                         },
                     )
                 latest = self.container.store.get_run(rid)
+                # 成功完成对话后，异步从高价值轮次/上传文件中提炼长期记忆（完全不阻塞回复、跨引擎共享）
+                if latest and latest["status"] == "succeeded" and req.kind == "chat" and self.container.is_feature_enabled(req.tenant_id, "memory"):
+                    try:
+                        msgs_for_mem = self.container.store.list_messages(session_id=req.session_id, tenant_id=req.tenant_id) if req.session_id else []
+                        last_ai_txt = next((m["content"] for m in reversed(msgs_for_mem) if m.get("run_id") == rid and m.get("role") == "assistant"), "")
+                        self.container.memory.distill_from_turn_async(
+                            self.container,
+                            tenant_id=req.tenant_id,
+                            owner_id=req.subject,
+                            prompt=req.prompt,
+                            reply=last_ai_txt,
+                            session_id=req.session_id,
+                            project_id=req.project_id,
+                            bot_id=req.bot_id,
+                            file_refs=req.file_refs,
+                        )
+                    except Exception:
+                        pass
                 if req.task_id and latest:
                     st = latest["status"]
                     if st == "succeeded":

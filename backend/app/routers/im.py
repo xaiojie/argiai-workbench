@@ -91,6 +91,7 @@ class SendImMessageBody(BaseModel):
     reply_to_msg_id: str = ""
     msg_type: str = "text"
     meta: dict[str, Any] = Field(default_factory=dict)
+    file_refs: list[str] = Field(default_factory=list)
 
 
 class PromoteImTaskBody(BaseModel):
@@ -685,6 +686,37 @@ def _check_stranger_bot_quota(ctn: Container, principal: Principal, bot: dict[st
     return None
 
 
+def _collect_im_file_refs(
+    file_refs: list[str] | None,
+    meta: dict[str, Any] | None,
+    history: list[dict[str, Any]],
+) -> list[str]:
+    found: list[str] = []
+    for p in file_refs or []:
+        if p and str(p).strip() and str(p).strip() not in found:
+            found.append(str(p).strip())
+    if isinstance(meta, dict):
+        if meta.get("file_path") and str(meta["file_path"]).strip() not in found:
+            found.append(str(meta["file_path"]).strip())
+        for p in meta.get("file_refs") or []:
+            if p and str(p).strip() not in found:
+                found.append(str(p).strip())
+    # 也自动带上最近 3 条中刚发送的文件附件，方便用户先传文件再接着发一句“帮我总结上面的表格”
+    if not found:
+        for m in reversed(history[-4:]):
+            if m.get("recalled"):
+                continue
+            mm = m.get("meta") if isinstance(m.get("meta"), dict) else {}
+            if mm.get("file_path") and str(mm["file_path"]).strip() not in found:
+                found.append(str(mm["file_path"]).strip())
+            for p in mm.get("file_refs") or []:
+                if p and str(p).strip() not in found:
+                    found.append(str(p).strip())
+            if len(found) >= 3:
+                break
+    return found[:5]
+
+
 def _build_bot_prompt_messages(
     ctn: Container,
     *,
@@ -694,7 +726,11 @@ def _build_bot_prompt_messages(
     history: list[dict[str, Any]],
     user_prompt: str,
     username: str = "owner",
+    file_refs: list[str] | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    from app.core.file_parser import build_multimodal_user_content, extract_file_for_ai, format_files_prompt_block
+
     # 按数字员工显式授权知识库范围召回（未显式指定时默认按发言人三层知识库召回）
     kb_ctx = ""
     if ctn.is_feature_enabled(tenant_id, "knowledge_base"):
@@ -712,6 +748,36 @@ def _build_bot_prompt_messages(
         except Exception:
             kb_ctx = ""
 
+    # 统一记忆中枢按相关性召回（个人 + 团队 + 本数字员工岗位记忆）
+    mem_ctx = ""
+    if ctn.is_feature_enabled(tenant_id, "memory") and ctn.memory:
+        try:
+            mem_block, _ = ctn.memory.retrieve_for_prompt(
+                user_prompt,
+                tenant_id=tenant_id,
+                owner_id=username,
+                bot_id=str(bot.get("id") or ""),
+                limit=6,
+            )
+            if mem_block:
+                mem_ctx = f"\n\n{mem_block}"
+        except Exception:
+            mem_ctx = ""
+
+    # 解析消息附带或刚上传的文件/图片（支持 PDF/Word/Excel/PPT/文本/图片视觉）
+    effective_refs = _collect_im_file_refs(file_refs, meta, history)
+    parsed_files = []
+    file_ctx = ""
+    if effective_refs:
+        try:
+            fs = ctn.files_for_tenant(tenant_id)
+            parsed_files = [extract_file_for_ai(fs, rel, max_chars=9000, include_image_data=True) for rel in effective_refs]
+            block = format_files_prompt_block(parsed_files, header="【本次会话上传/附带的文件内容】")
+            if block:
+                file_ctx = f"\n\n{block}"
+        except Exception:
+            file_ctx = ""
+
     caps = bot.get("capabilities") if isinstance(bot.get("capabilities"), dict) else {}
     forbidden = str(caps.get("forbidden_rules") or "").strip()
     redlines = str(caps.get("approval_redlines") or "").strip()
@@ -723,7 +789,7 @@ def _build_bot_prompt_messages(
 
     sys_prompt = (
         f"{bot.get('system_prompt') or '你是 Argi IM 数字员工。'}{extra_guard}\n"
-        f"当前会话：{channel['name']}。请直接针对最新消息给出专业、简洁、可落地的中文回复，可使用清晰的 Markdown 排版。{kb_ctx}"
+        f"当前会话：{channel['name']}。请直接针对最新消息及附带文件内容给出专业、简洁、可落地的中文回复，可使用清晰的 Markdown 排版。{mem_ctx}{kb_ctx}{file_ctx}"
     )
     conv_lines = []
     for m in history[-8:]:
@@ -731,12 +797,11 @@ def _build_bot_prompt_messages(
             continue
         conv_lines.append(f"[{m['sender_name']}]: {m['content'][:500]}")
     conv_text = "\n".join(conv_lines)
+    user_text = f"近期会话记录：\n{conv_text}\n\n请以 @{bot['handle']}（{bot['name']}）数字员工身份回复最新消息。"
+    user_content = build_multimodal_user_content(user_text, parsed_files)
     return [
         {"role": "system", "content": sys_prompt},
-        {
-            "role": "user",
-            "content": f"近期会话记录：\n{conv_text}\n\n请以 @{bot['handle']}（{bot['name']}）数字员工身份回复最新消息。",
-        },
+        {"role": "user", "content": user_content},
     ]
 
 
@@ -747,7 +812,18 @@ def _bot_fallback_reply(bot: dict[str, Any], user_prompt: str) -> str:
     )
 
 
-def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], channel: dict[str, Any], history: list[dict[str, Any]], user_prompt: str, username: str = "owner") -> str:
+def _generate_bot_reply(
+    ctn: Container,
+    *,
+    tenant_id: str,
+    bot: dict[str, Any],
+    channel: dict[str, Any],
+    history: list[dict[str, Any]],
+    user_prompt: str,
+    username: str = "owner",
+    file_refs: list[str] | None = None,
+    meta: dict[str, Any] | None = None,
+) -> str:
     from app.core.model_routing import format_byok_failure_message, resolve_effective_model
 
     prompt_msgs = _build_bot_prompt_messages(
@@ -758,6 +834,8 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
         history=history,
         user_prompt=user_prompt,
         username=username,
+        file_refs=file_refs,
+        meta=meta,
     )
     resolved: dict[str, Any] = {}
     try:
@@ -774,7 +852,15 @@ def _generate_bot_reply(ctn: Container, *, tenant_id: str, bot: dict[str, Any], 
                 {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
                 tenant_id=tenant_id,
             )
-            resp = mc.chat(messages=prompt_msgs, max_tokens=900)
+            try:
+                resp = mc.chat(messages=prompt_msgs, max_tokens=900)
+            except Exception as img_exc:
+                if isinstance(prompt_msgs[-1].get("content"), list) and ("400" in str(img_exc) or "image" in str(img_exc).lower() or "vision" in str(img_exc).lower()):
+                    plain_txt = next((p.get("text", "") for p in prompt_msgs[-1]["content"] if isinstance(p, dict) and p.get("type") == "text"), user_prompt)
+                    prompt_msgs[-1] = {"role": "user", "content": f"{plain_txt}\n\n（注：消息包含图片，当前模型不支持视觉看图，请提醒用户切换视觉模型）"}
+                    resp = mc.chat(messages=prompt_msgs, max_tokens=900)
+                else:
+                    raise
             content = (resp.get("content") or "").strip()
             if content:
                 try:
@@ -851,6 +937,9 @@ def send_channel_message(
             is_super_admin=principal.is_super_admin,
             model_key=targets[0].get("model_key") or "",
         )
+    merged_meta = dict(body.meta or {})
+    if body.file_refs:
+        merged_meta["file_refs"] = list(dict.fromkeys([str(x).strip() for x in body.file_refs if str(x).strip()]))
     user_msg = ctn.store.add_im_message(
         tenant_id=ch["tenant_id"],
         channel_id=cid,
@@ -862,7 +951,7 @@ def send_channel_message(
         mentions=raw_mentions,
         reply_to_msg_id=body.reply_to_msg_id,
         msg_type=body.msg_type or "text",
-        meta=body.meta,
+        meta=merged_meta,
         moderation_status=mod_in["status"],
     )
     # 真人发言清零接力计数并更新本人已读游标
@@ -887,6 +976,8 @@ def send_channel_message(
                     history=history,
                     user_prompt=safe_content,
                     username=principal.username,
+                    file_refs=body.file_refs,
+                    meta=merged_meta,
                 )
                 mod_out = moderate_im_content(
                     ctn,
@@ -985,6 +1076,9 @@ async def send_channel_message_stream(
             is_super_admin=principal.is_super_admin,
             model_key=targets[0].get("model_key") or "",
         )
+    merged_meta = dict(body.meta or {})
+    if body.file_refs:
+        merged_meta["file_refs"] = list(dict.fromkeys([str(x).strip() for x in body.file_refs if str(x).strip()]))
     user_msg = await asyncio.to_thread(
         ctn.store.add_im_message,
         tenant_id=ch["tenant_id"],
@@ -997,7 +1091,7 @@ async def send_channel_message_stream(
         mentions=raw_mentions,
         reply_to_msg_id=body.reply_to_msg_id,
         msg_type=body.msg_type or "text",
-        meta=body.meta,
+        meta=merged_meta,
         moderation_status=mod_in["status"],
     )
     await asyncio.to_thread(ctn.store.mark_channel_read, cid, principal.user_id, user_msg["id"])
@@ -1066,6 +1160,8 @@ async def send_channel_message_stream(
                             history=h,
                             user_prompt=content_text,
                             username=principal.username,
+                            file_refs=body.file_refs,
+                            meta=merged_meta,
                         )
                         from app.core.model_routing import format_byok_failure_message, resolve_effective_model
 
@@ -1086,7 +1182,19 @@ async def send_channel_message_stream(
                             parts: list[str] = []
                             stream_usage: dict[str, Any] | None = None
                             t_bot0 = time.time()
-                            for chnk in mc.stream_chat(prompt_msgs, temperature=0.4):
+
+                            def _iter_im_stream():
+                                try:
+                                    yield from mc.stream_chat(prompt_msgs, temperature=0.4)
+                                except Exception as img_exc:
+                                    if isinstance(prompt_msgs[-1].get("content"), list) and ("400" in str(img_exc) or "image" in str(img_exc).lower() or "vision" in str(img_exc).lower()):
+                                        plain_txt = next((p.get("text", "") for p in prompt_msgs[-1]["content"] if isinstance(p, dict) and p.get("type") == "text"), content_text)
+                                        prompt_msgs[-1] = {"role": "user", "content": f"{plain_txt}\n\n（注：消息包含图片，当前模型不支持视觉看图，请提醒用户切换视觉模型）"}
+                                        yield from mc.stream_chat(prompt_msgs, temperature=0.4)
+                                    else:
+                                        raise
+
+                            for chnk in _iter_im_stream():
                                 if chnk.get("type") == "content" and chnk.get("text"):
                                     txt = str(chnk["text"])
                                     parts.append(txt)

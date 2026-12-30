@@ -9,6 +9,7 @@ from typing import Any
 from app.adapters.direct_runner import DirectAgentRunner
 from app.adapters.hermes_adapter import HermesRunner
 from app.adapters.hermes_bridge import HermesBridge
+from app.adapters.octop_adapter import OctopHarnessRunner
 from app.adapters.local_fs import LocalFiles
 from app.adapters.mcp_adapter import McpManager
 from app.adapters.openai_client import OpenAICompatClient, mask_key
@@ -538,7 +539,7 @@ class Container:
             key_source = "saved" if saved_key else ("env" if env_key else "none")
 
         runner = str(saved.get("default_runner") or saved_global.get("default_runner") or self.config.get("executor.default_runner", "hermes")).strip()
-        if runner not in ("hermes", "direct"):
+        if runner not in ("hermes", "octop", "direct"):
             runner = "hermes"
 
         return {
@@ -605,6 +606,35 @@ class Container:
             billing_settle=lambda **kw: settle_usage_and_charge(self, **kw),
         )
 
+    def octop_config(self) -> dict[str, Any]:
+        saved = self.store.get_settings("octop_engine") or {}
+        endpoint = str(saved.get("endpoint") or os.environ.get("OCTOP_ENDPOINT") or self.config.get("octop.endpoint", "")).strip().rstrip("/")
+        bearer = str(saved.get("bearer") or os.environ.get("OCTOP_BEARER") or self.config.get("octop.bearer", "")).strip()
+        timeout_s = int(saved.get("timeout_s") or self.config.get("octop.timeout_s", 180) or 180)
+        return {"endpoint": endpoint, "bearer": bearer, "timeout_s": timeout_s}
+
+    def make_octop_runner(self, tenant_id: str | None = None, model_override: dict[str, Any] | None = None) -> OctopHarnessRunner:
+        try:
+            mc = self.make_model_client(model_override, tenant_id=tenant_id)
+        except TypeError:
+            mc = self.make_model_client(model_override)
+        ocfg = self.octop_config()
+        return OctopHarnessRunner(
+            endpoint=ocfg["endpoint"],
+            bearer=ocfg["bearer"],
+            timeout_s=ocfg["timeout_s"],
+            model_client=mc,
+            store=self.store,
+            receipts=self.receipts,
+            files=self.files_for_tenant(tenant_id),
+            memory=self.memory if self.is_feature_enabled(tenant_id, "memory") else None,
+            skills=self.skills if self.is_feature_enabled(tenant_id, "skills") else None,
+            mcp=self.mcp.for_tenant(tenant_id) if self.is_feature_enabled(tenant_id, "mcp") else None,
+            policy=self.policy,
+            max_steps=int(self.config.get("executor.max_steps", 10) or 10),
+            billing_settle=lambda **kw: settle_usage_and_charge(self, **kw),
+        )
+
     def make_runner(
         self,
         name: str | None = None,
@@ -614,44 +644,58 @@ class Container:
         subject_is_admin: bool = True,
         user_id: str = "",
         resolved_route: dict[str, Any] | None = None,
+        has_images: bool = False,
     ):
         tid = (tenant_id or DEFAULT_TENANT_ID).strip() or DEFAULT_TENANT_ID
-        if resolved_route and resolved_route.get("billing_source") in ("user_byok", "tenant_byok"):
-            # 个人/企业自有 API：严格走独立直连通道，零密钥进入共享 Hermes 容器，且免扣平台积分
-            return self.make_direct_runner(
-                tenant_id=tid,
-                model_override={
-                    "base_url": resolved_route["base_url"],
-                    "api_key": resolved_route["api_key"],
-                    "model": resolved_route["model"],
-                },
-            )
-
         cfg = self.model_config(tenant_id=tid)
-        # 1) 独立租户 Key 覆写 -> 租户隔离直连代理，避免密钥与计费串入共享 Hermes 容器
+        chosen = (name or cfg["default_runner"]).strip().lower()
+        if chosen not in ("hermes", "octop", "direct"):
+            chosen = cfg["default_runner"]
+
+        if resolved_route and resolved_route.get("billing_source") in ("user_byok", "tenant_byok"):
+            # 个人/企业自有 API：严格走独立通道，零密钥进入共享 Hermes 容器，且免扣平台积分
+            m_ov = {
+                "base_url": resolved_route["base_url"],
+                "api_key": resolved_route["api_key"],
+                "model": resolved_route["model"],
+            }
+            if chosen == "octop":
+                return self.make_octop_runner(tenant_id=tid, model_override=m_ov)
+            return self.make_direct_runner(tenant_id=tid, model_override=m_ov)
+
+        # 1) 独立租户 Key 覆写 -> 租户隔离代理，避免密钥与计费串入共享 Hermes 容器
         if cfg.get("scope") == "tenant":
+            if chosen == "octop":
+                return self.make_octop_runner(tenant_id=tid)
             return self.make_direct_runner(tenant_id=tid)
 
-        # 2) 多租户与 C 端普通成员隔离：
-        #    非默认租户、关闭了 shell_exec 开关、或非管理员 C 端普通成员（开启 ARGI_NON_ADMIN_SANDBOX 时），
-        #    自动路由至无 Shell、严格锁死在本租户目录 /workspace/tenants/{tid} 的隔离执行器（完整保留用户点击审批门）
+        # 2) Octop Harness 引擎随时热切换（完整复用租户隔离目录、审批门、多模态看图与统一记忆中枢）
+        effective_key = model_key or (resolved_route.get("model_key") if resolved_route else "") or ""
+        resolved = (
+            (resolved_route if (resolved_route and resolved_route.get("base_url")) else self.resolve_model_selection(effective_key, tenant_id=tid))
+            if effective_key
+            else None
+        )
+        m_override = (
+            {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]}
+            if resolved
+            else None
+        )
+        if chosen == "octop":
+            return self.make_octop_runner(tenant_id=tid, model_override=m_override)
+
+        # 3) 当用户上传了图片需要视觉识别时，自动切多模态直连通道（Hermes 字符串网关不透传 image_url）
+        if has_images:
+            return self.make_direct_runner(tenant_id=tid, model_override=m_override)
+
+        # 4) 多租户与 C 端普通成员隔离：
         sandbox_non_admin = (os.environ.get("ARGI_NON_ADMIN_SANDBOX") or "on").strip().lower() not in ("0", "off", "false", "no")
         shell_allowed = self.is_feature_enabled(tid, "shell_exec")
         force_sandbox = (tid != DEFAULT_TENANT_ID) or (not shell_allowed) or (sandbox_non_admin and not subject_is_admin)
 
-        chosen = (name or cfg["default_runner"]).strip().lower()
-        effective_key = model_key or (resolved_route.get("model_key") if resolved_route else "") or ""
-        if effective_key:
-            resolved = resolved_route if (resolved_route and resolved_route.get("base_url")) else self.resolve_model_selection(effective_key, tenant_id=tid)
+        if effective_key and resolved:
             if force_sandbox or chosen == "direct" or not resolved.get("use_hermes"):
-                return self.make_direct_runner(
-                    tenant_id=tid,
-                    model_override={
-                        "base_url": resolved["base_url"],
-                        "api_key": resolved["api_key"],
-                        "model": resolved["model"],
-                    },
-                )
+                return self.make_direct_runner(tenant_id=tid, model_override=m_override)
             return self.make_hermes_runner(tenant_id=tid)
         if force_sandbox or chosen == "direct":
             return self.make_direct_runner(tenant_id=tid)
@@ -680,14 +724,27 @@ class Container:
         setattr(self, "_hermes_health_cache", {"key": cache_key, "ts": now, "val": dict(val)})
         return val
 
+    def _cached_octop_health(self) -> dict[str, Any]:
+        ocfg = self.octop_config()
+        cache_key = (ocfg.get("endpoint", ""), bool(ocfg.get("bearer")))
+        now = time.monotonic()
+        cached = getattr(self, "_octop_health_cache", None)
+        if cached and cached.get("key") == cache_key and (now - cached.get("ts", 0.0)) < 5.0:
+            return dict(cached["val"])
+        val = self.make_octop_runner().health()
+        setattr(self, "_octop_health_cache", {"key": cache_key, "ts": now, "val": dict(val)})
+        return val
+
     def health_summary(self, *, tenant_id: str | None = None) -> dict[str, Any]:
         hermes_h = self._cached_hermes_health()
+        octop_h = self._cached_octop_health()
         direct_h = self.make_direct_runner().health()
         return {
             "db": self.store.health(),
             "db_info": self.store.db_info(),
             "files": self.files.health(),
             "hermes": hermes_h,
+            "octop": octop_h,
             "direct": direct_h,
             "skills": self.skills.health(),
             "mcp": self.mcp.health(),

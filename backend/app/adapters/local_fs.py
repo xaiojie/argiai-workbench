@@ -19,7 +19,7 @@ class LocalFiles:
         self,
         root: str | Path,
         max_read_bytes: int = 524288,
-        max_upload_bytes: int = 10485760,
+        max_upload_bytes: int = 26214400,
         hidden_top_dirs: set[str] | None = None,
         blocked_top_dirs: set[str] | None = None,
     ):

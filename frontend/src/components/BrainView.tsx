@@ -42,9 +42,12 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
   // Memory state
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [memFilter, setMemFilter] = useState('');
+  const [memScopeFilter, setMemScopeFilter] = useState('');
   const [memQuery, setMemQuery] = useState('');
   const [newMemContent, setNewMemContent] = useState('');
   const [newMemScope, setNewMemScope] = useState('personal');
+  const [autoExtractMem, setAutoExtractMem] = useState(true);
+  const [distillingMem, setDistillingMem] = useState(false);
   const [editingMemId, setEditingMemId] = useState('');
   const [editingMemText, setEditingMemText] = useState('');
 
@@ -76,10 +79,12 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
     }
   };
 
-  const loadMemories = async () => {
+  const loadMemories = async (scopeOverride?: string) => {
     try {
-      const res = await api.listMemories(memFilter, memQuery);
+      const sc = scopeOverride !== undefined ? scopeOverride : memScopeFilter;
+      const res = await api.listMemories(memFilter, memQuery, sc);
       setMemories(res.items);
+      if (typeof res.auto_extract === 'boolean') setAutoExtractMem(res.auto_extract);
     } catch (err: any) {
       setNotice(err?.message || '读取记忆失败');
     }
@@ -246,9 +251,36 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
       await api.createMemory(newMemContent.trim(), newMemScope, false);
       setNewMemContent('');
       await loadMemories();
-      setNotice('长期记忆已保存，新会话将自动召回');
+      setNotice('长期记忆已保存，跨引擎（Hermes / Octop / 直连）自动按相关性召回');
     } catch (err: any) {
       setNotice(err?.message || '新增记忆失败');
+    }
+  };
+
+  const handleDistillFromInput = async () => {
+    if (!newMemContent.trim() || distillingMem) return;
+    setDistillingMem(true);
+    try {
+      const res = await api.distillMemory(newMemContent.trim());
+      setNewMemContent('');
+      await loadMemories();
+      setNotice(res.count > 0 ? `已智能提炼并写入 ${res.count} 条去重记忆` : '未检测到需要长期沉淀的新增事实');
+    } catch (err: any) {
+      setNotice(err?.message || '智能提炼失败');
+    } finally {
+      setDistillingMem(false);
+    }
+  };
+
+  const handleToggleAutoExtract = async () => {
+    const next = !autoExtractMem;
+    setAutoExtractMem(next);
+    try {
+      await api.saveMemorySettings(next);
+      setNotice(next ? '已开启对话自动提炼记忆（去重合并）' : '已暂停对话自动提炼记忆');
+    } catch (err: any) {
+      setAutoExtractMem(!next);
+      setNotice(err?.message || '保存设置失败');
     }
   };
 
@@ -582,47 +614,78 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
           </div>
         </div>
       ) : subTab === 'memory' ? (
-        /* Long-Term Memory Manager */
+        /* Long-Term Memory Manager (4-Layer Engine-Independent Memory Hub) */
         <div className="flex-1 overflow-y-auto p-4 md:p-6">
           <div className="max-w-3xl mx-auto space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-brand-soft/50 border border-brand/20 text-xs">
+              <div className="text-ink">
+                <span className="font-semibold text-brand">统一记忆中枢（跨引擎零丢失）</span>
+                <span className="text-muted ml-2">由 ArgiAI 独立托管，切换 Hermes / Octop / 直连引擎或 Argi IM 均自动精准召回</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleAutoExtract}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer shrink-0 ${
+                  autoExtractMem
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                    : 'bg-surface text-muted border-line'
+                }`}
+              >
+                对话自动提炼：{autoExtractMem ? '已开启' : '已关闭'}
+              </button>
+            </div>
+
             <form onSubmit={handleCreateMemory} className="bg-panel border border-line rounded-lg p-4 space-y-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                 <Save className="w-3.5 h-3.5 text-muted" />
-                写入长期记忆 / 偏好（新会话自动召回）
+                写入或智能提炼长期记忆（按相关性精准 Top-K 召回）
               </div>
               <textarea
                 rows={2}
                 value={newMemContent}
                 onChange={(e) => setNewMemContent(e.target.value)}
-                placeholder="例如：输出方案时优先给出结论与风险清单；默认使用中文与 Markdown 表格..."
+                placeholder="例如：输出方案时优先给出结论与风险清单；或粘贴一段会议纪要点击右侧「智能提炼」自动拆解去重..."
                 className="w-full px-3 py-2 text-sm bg-surface border border-line rounded-xl text-ink focus:outline-none focus:border-brand"
               />
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <select
                   value={newMemScope}
                   onChange={(e) => setNewMemScope(e.target.value)}
                   className="px-3 py-1.5 text-xs bg-surface border border-line rounded-full text-ink"
                 >
-                  <option value="personal">个人偏好 (personal)</option>
+                  <option value="personal">个人记忆 (personal · 仅本人可见)</option>
+                  <option value="preference">输出偏好 (preference · 仅本人可见)</option>
+                  <option value="team">团队共享记忆 (team · 企业共享)</option>
+                  <option value="project">项目专属记忆 (project)</option>
+                  <option value="bot">数字员工岗位记忆 (bot)</option>
                   <option value="workspace">工作区事实 (workspace)</option>
-                  <option value="preference">输出习惯 (preference)</option>
                 </select>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  保存记忆
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={distillingMem || !newMemContent.trim()}
+                    onClick={handleDistillFromInput}
+                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full border border-brand/30 bg-brand-soft/60 text-brand text-xs font-medium hover:bg-brand hover:text-white transition cursor-pointer disabled:opacity-40"
+                  >
+                    {distillingMem ? '提炼中…' : '智能提炼去重'}
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent text-surface text-xs font-medium cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    直接保存
+                  </button>
+                </div>
               </div>
             </form>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 {[
-                  { id: '', label: '全部' },
+                  { id: '', label: '全部状态' },
                   { id: 'adopted', label: '已生效' },
-                  { id: 'cand', label: '候选' },
+                  { id: 'cand', label: '待确认候选' },
                   { id: 'revoked', label: '已撤销' },
                 ].map((f) => (
                   <button
@@ -637,6 +700,23 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
                     {f.label}
                   </button>
                 ))}
+                <select
+                  value={memScopeFilter}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setMemScopeFilter(v);
+                    void loadMemories(v);
+                  }}
+                  className="px-2.5 py-1 text-xs bg-surface border border-line rounded-full text-ink"
+                >
+                  <option value="">全部层级</option>
+                  <option value="personal">个人记忆</option>
+                  <option value="preference">输出偏好</option>
+                  <option value="project">项目记忆</option>
+                  <option value="team">团队记忆</option>
+                  <option value="workspace">工作区事实</option>
+                  <option value="bot">数字员工记忆</option>
+                </select>
               </div>
               <div className="flex items-center gap-1.5">
                 <input
@@ -646,7 +726,7 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
                   placeholder="检索记忆关键词..."
                   className="px-3 py-1 text-xs bg-panel border border-line rounded-full text-ink focus:outline-none focus:border-brand"
                 />
-                <button onClick={loadMemories} className="px-3 py-1 rounded-full border border-line text-xs text-ink cursor-pointer">
+                <button onClick={() => loadMemories()} className="px-3 py-1 rounded-full border border-line text-xs text-ink cursor-pointer">
                   搜索
                 </button>
               </div>
@@ -655,14 +735,26 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
             <div className="space-y-2.5">
               {memories.length === 0 ? (
                 <div className="py-12 text-center text-xs text-muted border border-dashed border-line rounded-2xl">
-                  暂无记忆条目，在上方写入后即可跨会话生效
+                  暂无记忆条目，在上方写入或正常对话后将自动提炼并跨引擎生效
                 </div>
               ) : (
                 memories.map((m) => (
                   <div key={m.id} className="p-4 rounded-2xl bg-panel/60 border border-line space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-full bg-surface border border-line font-mono text-muted">{m.scope}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-full bg-surface border border-line font-medium text-ink">
+                          {m.scope === 'personal'
+                            ? '个人记忆'
+                            : m.scope === 'preference'
+                              ? '输出偏好'
+                              : m.scope === 'project'
+                                ? '项目记忆'
+                                : m.scope === 'team' || m.scope === 'workspace'
+                                  ? '团队记忆'
+                                  : m.scope === 'bot'
+                                    ? '数字员工记忆'
+                                    : m.scope}
+                        </span>
                         <span
                           className={`px-2 py-0.5 rounded-full font-medium ${
                             m.state === 'adopted'
@@ -672,8 +764,18 @@ export const BrainView: React.FC<BrainViewProps> = ({ kbEnabled = true }) => {
                                 : 'bg-subtle text-muted'
                           }`}
                         >
-                          {m.state === 'adopted' ? '已生效' : m.state === 'cand' ? '候选' : '已撤销'}
+                          {m.state === 'adopted' ? '已生效' : m.state === 'cand' ? '待确认候选' : '已撤销'}
                         </span>
+                        {m.source_ref && (
+                          <span className="px-2 py-0.5 rounded-full bg-surface border border-line text-muted font-mono">
+                            来源：{m.source_ref.startsWith('session:') ? '对话自动提炼' : m.source_ref.startsWith('file:') ? '文件提炼' : m.source_ref === 'manual' ? '手动写入' : m.source_ref}
+                          </span>
+                        )}
+                        {typeof m.hit_count === 'number' && m.hit_count > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400 font-medium">
+                            已命中 {m.hit_count} 次
+                          </span>
+                        )}
                       </div>
                       <span className="text-muted font-mono">{m.updated_at}</span>
                     </div>

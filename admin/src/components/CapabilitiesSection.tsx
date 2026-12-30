@@ -46,12 +46,16 @@ export const CapabilitiesSection: React.FC<{
   const [mcpDesc, setMcpDesc] = useState('');
   const [mcpTestRes, setMcpTestRes] = useState<Record<string, any>>({});
 
-  // Hermes state
+  // Hermes + Multi-Engine (Hermes / Octop / Direct) state
   const [hermesStatus, setHermesStatus] = useState<any>(null);
   const [hermesParams, setHermesParams] = useState<any[]>([]);
   const [dirtyParams, setDirtyParams] = useState<Record<string, any>>({});
   const [logsModal, setLogsModal] = useState(false);
   const [hermesLogs, setHermesLogs] = useState('');
+  const [enginesInfo, setEnginesInfo] = useState<{ default_runner: 'hermes' | 'octop' | 'direct'; engines: any[]; octop: { endpoint: string; has_bearer: boolean; timeout_s: number } } | null>(null);
+  const [octopEndpoint, setOctopEndpoint] = useState('');
+  const [octopBearer, setOctopBearer] = useState('');
+  const [savingEngine, setSavingEngine] = useState(false);
 
   const loadSkills = async () => {
     const res = await adminApi.listSkills();
@@ -64,10 +68,35 @@ export const CapabilitiesSection: React.FC<{
   };
 
   const loadHermes = async () => {
-    const [st, pm] = await Promise.all([adminApi.hermesStatus(), adminApi.hermesParams()]);
+    const [st, pm, eng] = await Promise.all([
+      adminApi.hermesStatus(),
+      adminApi.hermesParams(),
+      adminApi.getEnginesConfig().catch(() => null),
+    ]);
     setHermesStatus(st);
     setHermesParams(pm.items || []);
     setDirtyParams({});
+    if (eng) {
+      setEnginesInfo(eng);
+      setOctopEndpoint(eng.octop?.endpoint || '');
+      setOctopBearer(eng.octop?.has_bearer ? '••••••••' : '');
+    }
+  };
+
+  const handleSaveEngineConfig = async (nextDefault?: 'hermes' | 'octop' | 'direct') => {
+    setSavingEngine(true);
+    try {
+      const res = await adminApi.saveEnginesConfig({
+        ...(nextDefault ? { default_runner: nextDefault } : {}),
+        ...(me.is_super_admin ? { octop_endpoint: octopEndpoint.trim(), octop_bearer: octopBearer } : {}),
+      });
+      setEnginesInfo(res);
+      onToast(nextDefault ? `已将默认执行引擎切换为 ${nextDefault.toUpperCase()}（统一记忆库零丢失）` : 'Octop Sidecar 配置已保存');
+    } catch (err: any) {
+      onToast(err?.message || '保存引擎配置失败', false);
+    } finally {
+      setSavingEngine(false);
+    }
   };
 
   // 首屏预加载 Skills / MCP 计数，避免标签页未点开前显示 (0)（P1-18）
@@ -189,7 +218,7 @@ export const CapabilitiesSection: React.FC<{
           { id: 'models', label: `模型管理${modelCounts.models ? ` (${modelCounts.enabledModels}/${modelCounts.models})` : ''}`, icon: Boxes },
           { id: 'skills', label: `Skills 技能库 (${skills.length})`, icon: BookOpen },
           { id: 'mcp', label: `MCP 工具服务 (${mcps.length})`, icon: Plug },
-          { id: 'hermes', label: 'Hermes 参数与日志', icon: Cpu },
+          { id: 'hermes', label: '执行引擎 (Hermes / Octop)', icon: Cpu },
         ].map((t) => {
           const Icon = t.icon;
           const active = subTab === t.id;
@@ -401,8 +430,109 @@ export const CapabilitiesSection: React.FC<{
         </Card>
       )}
 
-      {/* 4. Hermes */}
+      {/* 4. Multi-Engine Switcher (Hermes / Octop / Direct) + Hermes Params */}
       {subTab === 'hermes' && (
+        <div className="space-y-4">
+        <Card
+          title="执行引擎热切换（Hermes / Octop Harness / Direct）"
+          subtitle="三引擎完全共享 ArgiAI 四层统一记忆中枢、知识库、文件沙箱与安全审批门，随时切换零数据丢失"
+          right={
+            <button type="button" onClick={loadHermes} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs border border-line text-ink hover:bg-subtle cursor-pointer">
+              <RefreshCw className="w-3.5 h-3.5" />
+              刷新状态
+            </button>
+          }
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(enginesInfo?.engines || [
+                { id: 'hermes', name: 'Hermes Agent', tagline: '自主执行 / 沙箱终端 / 技能自进化', license: 'MIT', health: {} },
+                { id: 'octop', name: 'Octop Harness', tagline: '状态图协作 / 可接腾讯 Octop Sidecar', license: 'MIT', health: {} },
+                { id: 'direct', name: 'Direct 直连引擎', tagline: '多模态看图 / 租户隔离 / BYOK 透传', license: 'ArgiAI', health: {} },
+              ]).map((eng: any) => {
+                const isDef = (enginesInfo?.default_runner || 'hermes') === eng.id;
+                const ok = eng.health?.ok !== false;
+                return (
+                  <div
+                    key={eng.id}
+                    className={`p-3.5 rounded-xl border space-y-2 ${
+                      isDef ? 'border-brand bg-brand-soft/40' : 'border-line bg-panel/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-ink">{eng.name}</div>
+                      <Badge tone={ok ? 'green' : 'amber'}>
+                        {eng.id === 'octop' && eng.health?.mode === 'sidecar'
+                          ? 'Sidecar 在线'
+                          : eng.id === 'octop'
+                            ? '内置状态图'
+                            : ok
+                              ? '在线'
+                              : '离线'}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted leading-relaxed">{eng.tagline}</p>
+                    {eng.health?.detail && (
+                      <div className="text-[10px] text-muted truncate" title={eng.health.detail}>
+                        {eng.health.detail}
+                      </div>
+                    )}
+                    <div className="pt-1 flex items-center justify-between">
+                      <span className="text-[10px] font-mono text-muted">{eng.license}</span>
+                      {canManage && (
+                        <button
+                          type="button"
+                          disabled={isDef || savingEngine}
+                          onClick={() => handleSaveEngineConfig(eng.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                            isDef
+                              ? 'bg-brand text-white opacity-90 cursor-default'
+                              : 'bg-surface border border-line text-ink hover:border-brand hover:text-brand'
+                          }`}
+                        >
+                          {isDef ? '当前默认引擎' : '设为默认'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {me.is_super_admin && (
+              <div className="p-3.5 rounded-xl bg-panel border border-line flex flex-wrap items-end gap-3">
+                <label className="flex-1 min-w-[220px] space-y-1 text-xs">
+                  <span className="text-muted font-medium">独立 Octop Harness Sidecar 地址（可选，留空则使用内置状态图模式）</span>
+                  <input
+                    value={octopEndpoint}
+                    onChange={(e) => setOctopEndpoint(e.target.value)}
+                    placeholder="例如：http://argiai-octop:8765"
+                    className="w-full px-3 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink font-mono"
+                  />
+                </label>
+                <label className="w-48 space-y-1 text-xs">
+                  <span className="text-muted font-medium">Sidecar Bearer 令牌（可选）</span>
+                  <input
+                    type="password"
+                    value={octopBearer}
+                    onChange={(e) => setOctopBearer(e.target.value)}
+                    placeholder="留空不鉴权"
+                    className="w-full px-3 py-1.5 rounded-lg bg-surface border border-line text-xs text-ink font-mono"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={savingEngine}
+                  onClick={() => handleSaveEngineConfig()}
+                  className="px-3.5 py-1.5 rounded-lg bg-brand text-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
+                >
+                  {savingEngine ? '保存中…' : '保存 Octop 配置'}
+                </button>
+              </div>
+            )}
+          </div>
+        </Card>
+
         <Card
           title="Hermes Agent 底层运行参数（31 项）"
           subtitle={`网关状态：${hermesStatus?.available ? '在线' : '未连通'} · ${hermesStatus?.endpoint || ''}`}
@@ -478,6 +608,7 @@ export const CapabilitiesSection: React.FC<{
             })}
           </div>
         </Card>
+        </div>
       )}
 
       {/* Import Skill Modal */}

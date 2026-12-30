@@ -18,6 +18,7 @@ import {
   Loader2,
   PanelRightClose,
   PanelRightOpen,
+  Paperclip,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -202,9 +203,11 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   const [mentionStart, setMentionStart] = useState<number>(-1);
   const [mentionIdx, setMentionIdx] = useState(0);
 
-  // Drag & drop upload state
+  // Drag & drop / click / paste upload state
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [savingKbPath, setSavingKbPath] = useState('');
+  const fileUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [live, setLive] = useState<LiveState | null>(null);
   const [showReasoning, setShowReasoning] = useState(true);
@@ -222,6 +225,11 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
 
   const [previewFile, setPreviewFile] = useState<{ path: string; content: string } | null>(null);
   const [toast, setToast] = useState('');
+
+  // Selectable execution engine (Hermes / Octop / Direct — shares unified Memory Hub & workspace files)
+  const [selectedRunner, setSelectedRunner] = useState<'hermes' | 'octop' | 'direct' | ''>('');
+  const [runnerMenuOpen, setRunnerMenuOpen] = useState(false);
+  const runnerPickerRef = useRef<HTMLDivElement | null>(null);
 
   // Selectable chat models from configured providers
   const [modelCatalog, setModelCatalog] = useState<AvailableModelsCatalog | null>(null);
@@ -423,6 +431,24 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
       return;
     }
     await commitApprovalMode(mode);
+  };
+
+  const effectiveRunner: 'hermes' | 'octop' | 'direct' =
+    selectedRunner || session?.runner || health?.default_runner || 'hermes';
+
+  const handleSelectRunner = async (next: 'hermes' | 'octop' | 'direct') => {
+    setSelectedRunner(next);
+    setRunnerMenuOpen(false);
+    const label = next === 'hermes' ? 'Hermes Agent' : next === 'octop' ? 'Octop Harness' : 'Direct 直连';
+    if (sessionId) {
+      try {
+        await api.updateSession(sessionId, { runner: next });
+        setSession((prev) => (prev ? { ...prev, runner: next } : prev));
+      } catch {
+        // ignore
+      }
+    }
+    setToast(`已切换执行引擎为 ${label}（统一记忆中枢与工作区文件无缝共享）`);
   };
 
   const activeModel: AvailableModelItem | null = useMemo(() => {
@@ -653,25 +679,63 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     textareaRef.current?.focus();
   };
 
+  const uploadLocalFiles = async (files: File[]) => {
+    const list = files.filter(Boolean).slice(0, 6);
+    if (!list.length) return;
+    setUploading(true);
+    try {
+      const uploadedPaths: string[] = [];
+      const notes: string[] = [];
+      for (const f of list) {
+        const res = await api.uploadFile(f, 'uploads');
+        uploadedPaths.push(res.file.path);
+        if (res.preview?.meta_note) notes.push(res.preview.meta_note);
+      }
+      setFileRefs((prev) => Array.from(new Set([...prev, ...uploadedPaths])));
+      await refreshTree();
+      setToast(`已上传并挂载 ${uploadedPaths.length} 个文件${notes.length ? `（${notes[0]}）` : ''}`);
+      textareaRef.current?.focus();
+    } catch (err: any) {
+      setToast(err?.message || '文件上传失败');
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const handleDropFiles = async (e: React.DragEvent) => {
     e.preventDefault();
     setDragging(false);
     const dropped = Array.from(e.dataTransfer.files || []);
     if (!dropped.length) return;
-    setUploading(true);
-    try {
-      const uploadedPaths: string[] = [];
-      for (const f of dropped.slice(0, 5)) {
-        const res = await api.uploadFile(f, 'uploads');
-        uploadedPaths.push(res.file.path);
+    await uploadLocalFiles(dropped);
+  };
+
+  const handlePasteFiles = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (readOnly) return;
+    const pasted: File[] = [];
+    for (const item of Array.from(e.clipboardData?.items || [])) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) pasted.push(f);
       }
-      setFileRefs((prev) => Array.from(new Set([...prev, ...uploadedPaths])));
-      await refreshTree();
-      setToast(`已上传并引用 ${uploadedPaths.length} 个文件：${uploadedPaths.join(', ')}`);
+    }
+    if (pasted.length > 0) {
+      e.preventDefault();
+      void uploadLocalFiles(pasted);
+    }
+  };
+
+  const handleSaveRefToKb = async (refPath: string) => {
+    if (savingKbPath) return;
+    setSavingKbPath(refPath);
+    try {
+      const curProj = projects.find((p) => p.id === session?.project_id);
+      await api.saveFileToKb(refPath, curProj?.kb_space_id || '');
+      setToast(`已将「${refPath.split('/').pop()}」存入${curProj?.kb_space_id ? '当前项目' : '个人'}知识库`);
     } catch (err: any) {
-      setToast(err?.message || '拖拽上传失败');
+      setToast(err?.message || '存入知识库失败');
     } finally {
-      setUploading(false);
+      setSavingKbPath('');
     }
   };
 
@@ -696,13 +760,15 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
   };
 
   const handleSend = async (overridePrompt?: string) => {
-    const prompt = (overridePrompt !== undefined ? overridePrompt : input).trim();
+    const rawPrompt = (overridePrompt !== undefined ? overridePrompt : input).trim();
+    const refsPreview = overridePrompt === undefined ? [...fileRefs] : [];
+    const prompt = rawPrompt || (refsPreview.length > 0 ? '请帮我阅读并分析上传的文件内容，提取重点并给出建议。' : '');
     const targetSid = latestSessionIdRef.current;
     if (!prompt || !targetSid || live) return;
     const isFirstTurn = messages.length === 0;
     if (overridePrompt === undefined) setInput('');
     setMentionQuery(null);
-    const refsToSend = overridePrompt === undefined ? [...fileRefs] : [];
+    const refsToSend = refsPreview;
     if (overridePrompt === undefined) setFileRefs([]);
     setShowFilePicker(false);
 
@@ -725,12 +791,12 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
     try {
       const refRouteToSend = pendingRefRoute;
       if (pendingRefRoute) setPendingRefRoute('');
-      // 发送用户所选模型 + 三层知识库 RAG 召回范围（严格绑定当前 targetSid，杜绝新建→发送串话竞态）
+      // 发送用户所选引擎 + 模型 + 三层知识库 RAG 召回范围（严格绑定当前 targetSid，杜绝新建→发送串话竞态）
       const started = await api.sendMessage(
         targetSid,
         prompt,
         refsToSend,
-        undefined,
+        effectiveRunner,
         activeModel?.id || selectedModelKey || undefined,
         effectiveApprovalMode,
         kbScope,
@@ -1885,8 +1951,17 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-soft border border-brand/20 text-xs text-brand font-medium"
                   >
                     <FileTypeIcon name={ref} size={13} />
-                    <span className="font-mono">{ref}</span>
-                    <button onClick={() => toggleFileRef(ref)} className="hover:opacity-70 cursor-pointer">
+                    <span className="font-mono max-w-[200px] truncate" title={ref}>{ref.split('/').pop() || ref}</span>
+                    <button
+                      type="button"
+                      disabled={savingKbPath === ref}
+                      onClick={() => handleSaveRefToKb(ref)}
+                      title="顺手沉淀到个人/项目知识库"
+                      className="px-1.5 py-0.2 rounded-full bg-surface/80 border border-brand/20 text-[10px] text-brand hover:bg-brand hover:text-white transition cursor-pointer disabled:opacity-50"
+                    >
+                      {savingKbPath === ref ? '存入中…' : '存知识库'}
+                    </button>
+                    <button type="button" onClick={() => toggleFileRef(ref)} className="hover:opacity-70 cursor-pointer" title="移除附件">
                       <X className="w-3 h-3" />
                     </button>
                   </span>
@@ -1927,11 +2002,24 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
             )}
 
             <div className="bg-panel border border-line rounded-xl p-2.5 focus-within:border-ink/35 transition">
+              <input
+                ref={fileUploadInputRef}
+                type="file"
+                multiple
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.xlsm,.ppt,.pptx,.txt,.md,.csv,.tsv,.json,.yaml,.yml,.png,.jpg,.jpeg,.webp,.gif,.py,.ts,.tsx,.js,.jsx,.html,.css,.sql,.log"
+                className="hidden"
+                onChange={(e) => {
+                  const chosen = Array.from(e.target.files || []);
+                  e.target.value = '';
+                  if (chosen.length) void uploadLocalFiles(chosen);
+                }}
+              />
               <textarea
                 ref={textareaRef}
                 rows={2}
                 value={input}
                 disabled={readOnly}
+                onPaste={handlePasteFiles}
                 onChange={(e) => handleInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                 onKeyDown={(e) => {
                   if (readOnly) return;
@@ -1961,7 +2049,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     handleSend();
                   }
                 }}
-                placeholder={readOnly ? '当前角色为只读访客权限，仅支持浏览历史对话与工作区文件...' : '输入指令（Enter 发送，Shift+Enter 换行，键入 @ 引用工作区文件，或直接拖拽上传）...'}
+                placeholder={readOnly ? '当前角色为只读访客权限，仅支持浏览历史对话与工作区文件...' : '输入指令（Enter 发送，Shift+Enter 换行，支持点击上传、拖拽文件或直接 Ctrl/Cmd+V 粘贴截图）...'}
                 className="w-full bg-transparent text-sm text-ink placeholder:text-muted resize-none px-1.5 py-1 focus:outline-none max-h-40 disabled:opacity-60"
               />
 
@@ -1969,14 +2057,24 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                 <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
                   <button
                     type="button"
+                    disabled={readOnly || uploading}
+                    onClick={() => fileUploadInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:border-brand/50 hover:text-brand transition cursor-pointer disabled:opacity-50 shrink-0"
+                    title="上传本地文件或图片（支持 PDF / Word / Excel / PPT / 代码 / 截图粘贴）"
+                  >
+                    {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" /> : <Paperclip className="w-3.5 h-3.5" />}
+                    <span className="font-medium">{uploading ? '上传中' : '上传'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={openFilePicker}
                     className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs transition cursor-pointer shrink-0 ${
                       showFilePicker ? 'bg-brand-soft text-brand font-medium' : 'text-muted hover:text-brand hover:bg-subtle'
                     }`}
-                    title="引用工作区文件 (@文件)"
+                    title="引用工作区已有文件 (@文件)"
                   >
                     <AtSign className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">文件</span>
+                    <span className="hidden sm:inline">引用</span>
                   </button>
 
                   {/* Chat Model Selector Pill */}
@@ -2175,6 +2273,60 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                     )}
                   </div>
 
+                  {/* Execution Engine Hot-Switcher (Hermes / Octop / Direct) */}
+                  <div className="relative" ref={runnerPickerRef}>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        setModelMenuOpen(false);
+                        setKbMenuOpen(false);
+                        setApprovalMenuOpen(false);
+                        setRunnerMenuOpen((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs bg-surface border border-line text-ink hover:border-brand/50 transition cursor-pointer disabled:opacity-50 shrink-0"
+                      title="随时热切换执行引擎（Hermes / Octop / Direct），统一记忆库与文件无缝共享"
+                    >
+                      <Cpu className="w-3.5 h-3.5 text-brand shrink-0" />
+                      <span className="font-medium whitespace-nowrap">
+                        {effectiveRunner === 'octop' ? 'Octop' : effectiveRunner === 'direct' ? '直连' : 'Hermes'}
+                      </span>
+                      <ChevronDown className="w-3 h-3 text-muted shrink-0" />
+                    </button>
+
+                    {runnerMenuOpen && (
+                      <div className="absolute bottom-full left-0 mb-2 w-72 max-w-[88vw] bg-surface border border-line rounded-2xl shadow-2xl p-2 z-40 space-y-1">
+                        <div className="px-2 py-1 text-[11px] font-semibold text-ink border-b border-line mb-1 flex items-center justify-between">
+                          <span>执行引擎热切换</span>
+                          <span className="text-[10px] text-emerald-600 font-normal">记忆零丢失</span>
+                        </div>
+                        {[
+                          { id: 'hermes' as const, label: 'Hermes Agent', desc: '自主执行、沙箱终端与技能进化（MIT）' },
+                          { id: 'octop' as const, label: 'Octop Harness', desc: '状态图协作引擎，支持对接腾讯 Octop Sidecar（MIT）' },
+                          { id: 'direct' as const, label: 'Direct 直连', desc: '低延迟多模态看图、租户隔离与 BYOK 通道' },
+                        ].map((eng) => {
+                          const on = effectiveRunner === eng.id;
+                          return (
+                            <button
+                              key={eng.id}
+                              type="button"
+                              onClick={() => void handleSelectRunner(eng.id)}
+                              className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                                on ? 'bg-brand-soft/80 text-brand' : 'text-ink hover:bg-panel'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold">{eng.label}</div>
+                                <div className="text-[10.5px] text-muted leading-snug mt-0.5">{eng.desc}</div>
+                              </div>
+                              {on && <Check className="w-3.5 h-3.5 text-brand shrink-0 mt-0.5" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   {/* 3-Tier Knowledge Base RAG Scope Popover */}
                   <div className="relative" ref={kbPickerRef}>
                     <button
@@ -2305,7 +2457,7 @@ export const WorkspaceChat: React.FC<WorkspaceChatProps> = ({
                   ) : (
                     <button
                       onClick={() => handleSend()}
-                      disabled={readOnly || !input.trim() || !sessionId}
+                      disabled={readOnly || (!input.trim() && fileRefs.length === 0) || !sessionId}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent text-surface dark:bg-brand dark:text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 transition cursor-pointer shrink-0"
                       title={readOnly ? '只读权限不可发送' : '发送 (Enter)'}
                     >

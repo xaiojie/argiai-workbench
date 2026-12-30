@@ -121,6 +121,10 @@ export const ChatPane: React.FC<{
   const [promoteBot, setPromoteBot] = useState('argi');
   const [promoteRunNow, setPromoteRunNow] = useState(true);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<Array<{ path: string; name: string; size?: number; note?: string }>>([]);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const fileUploadRef = useRef<HTMLInputElement | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [callIceServers, setCallIceServers] = useState<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
   const [startingCall, setStartingCall] = useState(false);
@@ -253,11 +257,48 @@ export const ChatPane: React.FC<{
     }
   }, [highlightMessageId]);
 
-  const sendMessage = (overrideText?: string, opts?: { msgType?: string; meta?: Record<string, any>; retryKey?: string }) => {
-    const text = (overrideText ?? draft).trim();
+  const uploadLocalFiles = async (files: File[]) => {
+    const picked = files.filter(Boolean).slice(0, 5);
+    if (!picked.length) return;
+    setUploadingFile(true);
+    try {
+      const added: Array<{ path: string; name: string; size?: number; note?: string }> = [];
+      for (const f of picked) {
+        const res = await imApi.uploadFile(f, 'uploads');
+        added.push({
+          path: res.file.path,
+          name: res.file.name || f.name,
+          size: res.file.size,
+          note: res.preview?.meta_note,
+        });
+      }
+      setPendingFiles((prev) => {
+        const map = new Map(prev.map((x) => [x.path, x]));
+        for (const a of added) map.set(a.path, a);
+        return Array.from(map.values());
+      });
+      setAttachOpen(false);
+      onToast(`已上传 ${added.length} 个文件，发送消息即可让数字员工阅读分析`);
+      inputRef.current?.focus();
+    } catch (e: any) {
+      onToast(e?.message || '上传文件失败', false);
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
+  const sendMessage = (overrideText?: string, opts?: { msgType?: string; meta?: Record<string, any>; retryKey?: string; fileRefs?: string[]; invokeBots?: boolean }) => {
+    const attached = opts?.fileRefs ?? pendingFiles.map((f) => f.path);
+    const attachedNames = pendingFiles.map((f) => f.name);
+    const rawText = (overrideText ?? draft).trim();
+    const text = rawText || (attached.length > 0 ? `📎 上传了 ${attached.length} 个文件（${attachedNames.join('、') || attached.join('、')}），请帮我阅读并分析要点。` : '');
     if (!text || !channel?.id || sending) return;
     const targetCid = channel.id;
     const optimisticKey = opts?.retryKey || `im-local-${Date.now()}`;
+    const mergedMeta: Record<string, any> = {
+      ...(opts?.meta || {}),
+      ...(attached.length > 0 ? { file_refs: attached } : {}),
+    };
     const optimisticMsg = {
       id: optimisticKey,
       _clientKey: optimisticKey,
@@ -268,7 +309,7 @@ export const ChatPane: React.FC<{
       sender_avatar: me.avatar_color,
       content: text,
       msg_type: opts?.msgType || 'text',
-      meta: opts?.meta || {},
+      meta: mergedMeta,
       reply_to_msg_id: replyTo?.id || '',
       reply_preview: replyTo ? { id: replyTo.id, sender_name: replyTo.sender_name, content: replyTo.content.slice(0, 100) } : undefined,
       created_at: new Date().toISOString(),
@@ -276,6 +317,7 @@ export const ChatPane: React.FC<{
 
     const currentReplyId = replyTo?.id || '';
     if (!overrideText) setDraft('');
+    if (!opts?.fileRefs) setPendingFiles([]);
     setReplyTo(null);
     setSending(true);
     isNearBottomRef.current = true;
@@ -310,14 +352,19 @@ export const ChatPane: React.FC<{
       tryRelease();
     };
 
+    const shouldInvokeBots =
+      opts?.invokeBots !== undefined
+        ? opts.invokeBots
+        : opts?.msgType !== 'file_ref' || channel.kind === 'bot_dm' || attached.length > 0;
     stopRef.current = streamChannelMessage(
       targetCid,
       {
         content: text,
-        invoke_bots: opts?.msgType !== 'file_ref',
+        invoke_bots: shouldInvokeBots,
         reply_to_msg_id: currentReplyId,
         msg_type: opts?.msgType || 'text',
-        meta: opts?.meta || {},
+        meta: mergedMeta,
+        file_refs: attached,
       },
       {
         onUserMessage: (persisted) => {
@@ -504,10 +551,19 @@ export const ChatPane: React.FC<{
 
   const handleSendFileRef = (file: any) => {
     setAttachOpen(false);
-    sendMessage(`📎 共享工作区文件：\`${file.path || file.name}\``, {
-      msgType: 'file_ref',
-      meta: { file_name: file.name || file.path, file_path: file.path || file.name, size: file.size || 0 },
-    });
+    const fpath = file.path || file.name;
+    // 在数字员工 1v1 私聊中，直接作为附件发送并自动唤醒数字员工阅读分析；在群聊中挂载到输入框方便 @ 指定数字员工
+    if (channel?.kind === 'bot_dm') {
+      sendMessage(`📎 共享文件：\`${fpath}\`，请帮我阅读并分析要点。`, {
+        msgType: 'file_ref',
+        meta: { file_name: file.name || fpath, file_path: fpath, file_refs: [fpath], size: file.size || 0 },
+        fileRefs: [fpath],
+        invokeBots: true,
+      });
+    } else {
+      setPendingFiles((prev) => (prev.some((x) => x.path === fpath) ? prev : [...prev, { path: fpath, name: file.name || fpath, size: file.size }]));
+      inputRef.current?.focus();
+    }
   };
 
   const handleSubmitReport = async (e: React.FormEvent) => {
@@ -1145,7 +1201,56 @@ export const ChatPane: React.FC<{
       </div>
 
       {/* Composer */}
-      <div className="p-3 md:p-4 border-t border-line bg-surface shrink-0 space-y-2">
+      <div
+        className={`p-3 md:p-4 border-t border-line bg-surface shrink-0 space-y-2 transition ${draggingFile ? 'ring-2 ring-brand/50 bg-brand-soft/20' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!draggingFile) setDraggingFile(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDraggingFile(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDraggingFile(false);
+          const dropped = Array.from(e.dataTransfer.files || []);
+          if (dropped.length) void uploadLocalFiles(dropped);
+        }}
+      >
+        <input
+          ref={fileUploadRef}
+          type="file"
+          multiple
+          accept=".pdf,.doc,.docx,.xls,.xlsx,.xlsm,.ppt,.pptx,.txt,.md,.csv,.tsv,.json,.yaml,.yml,.png,.jpg,.jpeg,.webp,.gif,.py,.ts,.tsx,.js,.html,.css,.sql,.log"
+          className="hidden"
+          onChange={(e) => {
+            const chosen = Array.from(e.target.files || []);
+            e.target.value = '';
+            if (chosen.length) void uploadLocalFiles(chosen);
+          }}
+        />
+        {pendingFiles.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {pendingFiles.map((pf) => (
+              <span
+                key={pf.path}
+                title={pf.note || pf.path}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-soft border border-brand/25 text-xs text-brand font-medium"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="max-w-[180px] truncate">{pf.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setPendingFiles((prev) => prev.filter((x) => x.path !== pf.path))}
+                  className="hover:opacity-70 cursor-pointer"
+                  title="移除附件"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         {replyTo && (
           <div className="px-3 py-1.5 rounded-xl bg-panel border border-line flex items-center justify-between gap-2 text-xs text-muted">
             <span className="truncate">
@@ -1226,17 +1331,31 @@ export const ChatPane: React.FC<{
         >
           <button
             type="button"
+            disabled={uploadingFile}
             onClick={handleOpenAttach}
-            className="p-2 rounded-xl text-muted hover:text-brand hover:bg-surface transition cursor-pointer shrink-0"
-            title="发送工作区文件引用"
+            className="p-2 rounded-xl text-muted hover:text-brand hover:bg-surface transition cursor-pointer shrink-0 disabled:opacity-50"
+            title="上传本地文件 / 图片，或引用工作区文件（支持 PDF / Word / Excel / PPT / 截图粘贴）"
           >
-            <Paperclip className="w-4 h-4" />
+            {uploadingFile ? <Loader2 className="w-4 h-4 animate-spin text-brand" /> : <Paperclip className="w-4 h-4" />}
           </button>
           <textarea
             ref={inputRef}
             rows={1}
             value={draft}
             disabled={sending}
+            onPaste={(e) => {
+              const pasted: File[] = [];
+              for (const item of Array.from(e.clipboardData?.items || [])) {
+                if (item.kind === 'file') {
+                  const f = item.getAsFile();
+                  if (f) pasted.push(f);
+                }
+              }
+              if (pasted.length) {
+                e.preventDefault();
+                void uploadLocalFiles(pasted);
+              }
+            }}
             onChange={(e) => {
               const v = e.target.value;
               setDraft(v);
@@ -1289,7 +1408,7 @@ export const ChatPane: React.FC<{
           />
           <button
             type="submit"
-            disabled={!draft.trim() || sending}
+            disabled={(!draft.trim() && pendingFiles.length === 0) || sending}
             className="px-3.5 py-2 rounded-xl bg-brand text-white text-xs font-semibold hover:opacity-95 disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
@@ -1393,22 +1512,32 @@ export const ChatPane: React.FC<{
         </div>
       )}
 
-      {/* Modal: 发送工作区文件引用 */}
+      {/* Modal: 上传本地文件或引用工作区文件 */}
       {attachOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-surface border border-line shadow-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-ink">选择工作区文件发送到会话</h3>
+              <h3 className="text-sm font-bold text-ink">上传文件或引用工作区文档</h3>
               <button type="button" onClick={() => setAttachOpen(false)} className="text-muted hover:text-ink cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <button
+              type="button"
+              disabled={uploadingFile}
+              onClick={() => fileUploadRef.current?.click()}
+              className="w-full py-3 px-4 rounded-xl border-2 border-dashed border-brand/40 bg-brand-soft/40 hover:bg-brand-soft text-brand text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+            >
+              {uploadingFile ? <Loader2 className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
+              <span>{uploadingFile ? '正在上传并解析文件…' : '选择本地文件 / 图片上传（支持 PDF、Word、Excel、PPT、截图）'}</span>
+            </button>
+            <div className="text-[11px] text-muted pt-1">或快速挂载已有工作区文件（数字员工可直接读取内容）：</div>
             {workspaceFiles.length === 0 ? (
-              <div className="py-8 text-center text-xs text-muted">
-                当前工作区暂无可引用文件，可在 <a href="/workbench/" className="text-brand underline">AI 工作台</a> 上传后直接引用。
+              <div className="py-5 text-center text-xs text-muted">
+                工作区暂无历史文件，点击上方按钮即可直接上传本地文件。
               </div>
             ) : (
-              <div className="max-h-64 overflow-y-auto space-y-1.5">
+              <div className="max-h-56 overflow-y-auto space-y-1.5">
                 {workspaceFiles.map((f) => (
                   <button
                     key={f.path || f.name}
@@ -1420,7 +1549,7 @@ export const ChatPane: React.FC<{
                       <FileText className="w-3.5 h-3.5 text-brand shrink-0" />
                       {f.path || f.name}
                     </span>
-                    <span className="text-[10px] text-brand shrink-0">发送</span>
+                    <span className="text-[10px] text-brand shrink-0">{channel?.kind === 'bot_dm' ? '发给TA分析' : '挂载'}</span>
                   </button>
                 ))}
               </div>

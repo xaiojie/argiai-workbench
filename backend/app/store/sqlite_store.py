@@ -37,7 +37,7 @@ from app.store.im_p1p2_ext import IM_P1P2_TABLES, init_im_p1p2_schema
 from app.store.solution_requests import init_solution_requests
 from app.store.v12_ext import V12_TABLES, V12StoreMixin
 
-SCHEMA_VERSION = "14"
+SCHEMA_VERSION = "15"
 
 # -------------------- SQLite DDL (local dev / unit tests) --------------------
 SQLITE_SCHEMA = """
@@ -1726,6 +1726,13 @@ _MIGRATION_COLUMNS: list[tuple[str, str, str]] = [
     ("im_bots", "kb_space_ids_json", "TEXT"),
     ("im_bots", "capabilities_json", "TEXT"),
     ("im_bots", "status", "VARCHAR(24) NOT NULL DEFAULT 'active'"),
+    ("im_bots", "preferred_runner", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("memories", "project_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("memories", "bot_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("memories", "category", "VARCHAR(32) NOT NULL DEFAULT 'fact'"),
+    ("memories", "confidence", "DOUBLE NOT NULL DEFAULT 1.0"),
+    ("memories", "hit_count", "INT NOT NULL DEFAULT 0"),
+    ("memories", "last_used_at", "VARCHAR(40) NOT NULL DEFAULT ''"),
     ("im_channels", "source_object_type", "VARCHAR(32) NOT NULL DEFAULT ''"),
     ("im_channels", "source_object_id", "VARCHAR(128) NOT NULL DEFAULT ''"),
     ("im_channels", "external_notice_json", "TEXT"),
@@ -3235,6 +3242,10 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         source_ref: str = "manual",
         tenant_id: str = DEFAULT_TENANT_ID,
         owner_id: str = "owner",
+        project_id: str = "",
+        bot_id: str = "",
+        category: str = "fact",
+        confidence: float = 1.0,
     ) -> dict[str, Any]:
         mid = f"M-{uuid.uuid4().hex[:10]}"
         now = utcnow()
@@ -3242,9 +3253,24 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         with self._lock, self._conn() as conn:
             cur = self._exec(
                 conn,
-                "INSERT INTO memories(id, tenant_id, owner_id, scope, content, state, source_ref, effective_at, expires_at, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,NULL,?,?)",
-                (mid, tenant_id or DEFAULT_TENANT_ID, owner_id or "owner", scope, content.strip(), state, source_ref, eff, now, now),
+                "INSERT INTO memories(id, tenant_id, owner_id, scope, project_id, bot_id, category, confidence, hit_count, last_used_at, content, state, source_ref, effective_at, expires_at, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,0,'',?,?,?,?,NULL,?,?)",
+                (
+                    mid,
+                    tenant_id or DEFAULT_TENANT_ID,
+                    owner_id or "owner",
+                    scope,
+                    project_id or "",
+                    bot_id or "",
+                    category or "fact",
+                    float(confidence),
+                    content.strip(),
+                    state,
+                    source_ref,
+                    eff,
+                    now,
+                    now,
+                ),
             )
             if self.dialect == "mysql":
                 cur.close()
@@ -3267,6 +3293,10 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         state: str | None = None,
         q: str = "",
         tenant_id: str | None = None,
+        owner_id: str | None = None,
+        project_id: str | None = None,
+        bot_id: str | None = None,
+        category: str | None = None,
         limit: int = 300,
     ) -> list[dict[str, Any]]:
         sc = _scope_tenant(tenant_id)
@@ -3281,6 +3311,18 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
         if state:
             sql += " AND state=?"
             args.append(state)
+        if owner_id:
+            sql += " AND owner_id=?"
+            args.append(owner_id)
+        if project_id:
+            sql += " AND project_id=?"
+            args.append(project_id)
+        if bot_id:
+            sql += " AND bot_id=?"
+            args.append(bot_id)
+        if category:
+            sql += " AND category=?"
+            args.append(category)
         if q.strip():
             sql += " AND content LIKE ?"
             args.append(f"%{q.strip()}%")
@@ -3290,7 +3332,7 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
             return self._fetchall(conn, sql, args)
 
     def update_memory(self, mid: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        allowed = {"scope", "content", "state", "effective_at", "expires_at"}
+        allowed = {"scope", "content", "state", "effective_at", "expires_at", "project_id", "bot_id", "category", "confidence", "source_ref"}
         clean = {k: v for k, v in patch.items() if k in allowed}
         if not clean:
             return self.get_memory(mid)
@@ -3300,6 +3342,21 @@ class SqliteStore(PlatformStoreMixin, ImV8StoreMixin, BillingV9StoreMixin, PackS
             if self.dialect == "mysql":
                 cur.close()
         return self.get_memory(mid)
+
+    def touch_memory_hits(self, memory_ids: list[str]) -> None:
+        clean_ids = [str(x).strip() for x in memory_ids if str(x).strip()]
+        if not clean_ids:
+            return
+        now = utcnow()
+        with self._lock, self._conn() as conn:
+            for mid in clean_ids[:20]:
+                cur = self._exec(
+                    conn,
+                    "UPDATE memories SET hit_count = COALESCE(hit_count, 0) + 1, last_used_at=? WHERE id=?",
+                    (now, mid),
+                )
+                if self.dialect == "mysql":
+                    cur.close()
 
     def delete_memory(self, mid: str, *, tenant_id: str | None = None) -> bool:
         sc = _scope_tenant(tenant_id)

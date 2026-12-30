@@ -461,7 +461,7 @@ export const api = {
   // Sessions & Chat
   listSessions: (q = '') =>
     request<{ items: Session[]; total: number }>(`/api/sessions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  createSession: (title = '新对话', runner?: 'hermes' | 'direct', model_key?: string, approval_mode?: ApprovalMode) =>
+  createSession: (title = '新对话', runner?: 'hermes' | 'octop' | 'direct', model_key?: string, approval_mode?: ApprovalMode) =>
     request<Session>('/api/sessions', { method: 'POST', body: JSON.stringify({ title, runner, model_key, approval_mode }) }),
   getSession: (id: string) =>
     request<{
@@ -480,7 +480,7 @@ export const api = {
     sessionId: string,
     prompt: string,
     file_refs: string[] = [],
-    runner?: 'hermes' | 'direct',
+    runner?: 'hermes' | 'octop' | 'direct',
     model_key?: string,
     approval_mode?: ApprovalMode,
     kb_scope: 'all' | 'personal' | 'tenant' | 'site' | 'off' = 'all',
@@ -655,12 +655,22 @@ export const api = {
     request<{ file: FileItem }>('/api/files/write', { method: 'POST', body: JSON.stringify({ path, content }) }),
   mkdir: (path: string) =>
     request<{ dir: FileItem }>('/api/files/mkdir', { method: 'POST', body: JSON.stringify({ path }) }),
-  uploadFile: (file: File, dir = '') => {
+  uploadFile: (file: File, dir = '', saveToKb = false, kbSpaceId = '') => {
     const fd = new FormData();
     fd.append('file', file);
     fd.append('dir', dir);
-    return request<{ file: FileItem }>('/api/files/upload', { method: 'POST', body: fd });
+    if (saveToKb) fd.append('save_to_kb', 'true');
+    if (kbSpaceId) fd.append('kb_space_id', kbSpaceId);
+    return request<{ file: FileItem; preview?: { kind?: string; chars?: number; meta_note?: string; error?: string }; kb_doc?: any }>(
+      '/api/files/upload',
+      { method: 'POST', body: fd },
+    );
   },
+  saveFileToKb: (path: string, space_id = '', title = '') =>
+    request<{ item: any; preview?: any }>('/api/files/save-to-kb', {
+      method: 'POST',
+      body: JSON.stringify({ path, space_id, title }),
+    }),
   deleteFile: (path: string) =>
     request<{ deleted: boolean }>(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
   searchFiles: (q: string) =>
@@ -669,16 +679,23 @@ export const api = {
     ),
 
   // Memory
-  listMemories: (state = '', q = '') => {
+  listMemories: (state = '', q = '', scope = '') => {
     const qs = new URLSearchParams();
     if (state) qs.set('state', state);
     if (q) qs.set('q', q);
+    if (scope) qs.set('scope', scope);
     const s = qs.toString();
-    return request<{ items: MemoryItem[]; total: number; scopes: string[] }>(`/api/memory${s ? `?${s}` : ''}`);
+    return request<{ items: MemoryItem[]; total: number; scopes: string[]; scope_labels?: Record<string, string>; auto_extract?: boolean }>(
+      `/api/memory${s ? `?${s}` : ''}`,
+    );
   },
-  createMemory: (content: string, scope = 'personal', candidate = false) =>
-    request<MemoryItem>('/api/memory', { method: 'POST', body: JSON.stringify({ content, scope, candidate }) }),
-  updateMemory: (id: string, patch: { content?: string; scope?: string }) =>
+  createMemory: (content: string, scope = 'personal', candidate = false, extra: { project_id?: string; bot_id?: string; category?: string } = {}) =>
+    request<MemoryItem>('/api/memory', { method: 'POST', body: JSON.stringify({ content, scope, candidate, ...extra }) }),
+  distillMemory: (text: string, project_id = '') =>
+    request<{ items: MemoryItem[]; count: number }>('/api/memory/distill', { method: 'POST', body: JSON.stringify({ text, project_id }) }),
+  saveMemorySettings: (auto_extract: boolean) =>
+    request<{ auto_extract: boolean }>('/api/memory/settings', { method: 'PUT', body: JSON.stringify({ auto_extract }) }),
+  updateMemory: (id: string, patch: { content?: string; scope?: string; category?: string }) =>
     request<MemoryItem>(`/api/memory/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   adoptMemory: (id: string) => request<MemoryItem>(`/api/memory/${encodeURIComponent(id)}/adopt`, { method: 'POST' }),
   revokeMemory: (id: string) => request<MemoryItem>(`/api/memory/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
