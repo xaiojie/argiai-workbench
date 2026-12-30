@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Bell,
@@ -54,33 +54,46 @@ export const RightDrawer: React.FC<{
   const [autoCardOnMention, setAutoCardOnMention] = useState(false);
   const [relayMaxRounds, setRelayMaxRounds] = useState(3);
   const [savingP2, setSavingP2] = useState(false);
+  const activeChannelIdRef = useRef(channel?.id || '');
+  activeChannelIdRef.current = channel?.id || '';
+  const loadSeqRef = useRef(0);
 
-  const load = async () => {
-    if (!channel?.id) return;
+  const load = async (cidOverride?: string) => {
+    const cid = cidOverride || channel?.id;
+    if (!cid) return;
+    const seq = ++loadSeqRef.current;
     try {
       const [tRes, mRes, fRes, p2Res] = await Promise.all([
-        imApi.listChannelTasks(channel.id),
-        imApi.listMembers(channel.id),
-        imApi.listChannelFiles(channel.id),
-        imApi.getChannelP2Settings(channel.id).catch(() => ({ auto_card_on_mention: false, relay_max_rounds: 3 })),
+        imApi.listChannelTasks(cid),
+        imApi.listMembers(cid),
+        imApi.listChannelFiles(cid),
+        imApi.getChannelP2Settings(cid).catch(() => ({ auto_card_on_mention: false, relay_max_rounds: 3 })),
       ]);
+      if (activeChannelIdRef.current !== cid || seq !== loadSeqRef.current) return;
       setTasks(tRes.items || []);
       setMembers(mRes.items || []);
       setFiles(fRes.items || []);
       setAutoCardOnMention(Boolean(p2Res.auto_card_on_mention));
       setRelayMaxRounds(typeof p2Res.relay_max_rounds === 'number' ? p2Res.relay_max_rounds : 3);
-      setAnnouncement(channel.announcement || '');
-      setExtChannel(channel.external_notice?.channel || '微信');
-      setExtName(channel.external_notice?.name || '');
-      setExtHow(channel.external_notice?.how || '');
+      setAnnouncement(channel?.announcement || '');
+      setExtChannel(channel?.external_notice?.channel || '微信');
+      setExtName(channel?.external_notice?.name || '');
+      setExtHow(channel?.external_notice?.how || '');
     } catch {
       // ignore
     }
   };
 
   useEffect(() => {
-    load();
-  }, [channel?.id, refreshTick]);
+    setTasks([]);
+    setMembers([]);
+    setFiles([]);
+    if (channel?.id) void load(channel.id);
+  }, [channel?.id]);
+
+  useEffect(() => {
+    if (refreshTick > 0 && channel?.id) void load(channel.id);
+  }, [refreshTick]);
 
   if (!channel) return null;
 

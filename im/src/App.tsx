@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BellOff,
@@ -107,6 +107,7 @@ export const App: React.FC = () => {
   const [bots, setBots] = useState<any[]>([]);
   const [allTasks, setAllTasks] = useState<any[]>([]);
   const [activeChannelId, setActiveChannelId] = useState('');
+  const refreshSeqRef = useRef(0);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [filterKind, setFilterKind] = useState<FilterKind>('all');
   const [convSearch, setConvSearch] = useState('');
@@ -207,22 +208,52 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const refreshData = async (preferredChannelId = '') => {
+  // 仅当调用方显式要求跳转（如建群/私聊/URL深链）才切会话；常规刷新绝不篡改用户当前正在聊的对象
+  const refreshData = useCallback(async (forceSelectChannelId = '') => {
+    const seq = ++refreshSeqRef.current;
     try {
       const [cRes, bRes, pRes] = await Promise.all([imApi.listChannels(), imApi.listBots(), imApi.getProfile()]);
+      if (seq !== refreshSeqRef.current) return;
       const chs = cRes.items || [];
-      setChannels(chs);
+      setChannels((prev) => {
+        const sig = (list: any[]) =>
+          list
+            .map(
+              (c) =>
+                `${c.id}:${c.display_name || c.name}:${c.unread_count || 0}:${c.pinned ? 1 : 0}:${c.muted ? 1 : 0}:${c.announcement || ''}:${c.updated_at || ''}`,
+            )
+            .join('|');
+        return sig(prev) === sig(chs) ? prev : chs;
+      });
       setBots(bRes.items || []);
       setTenantPolicy(pRes.tenant_policy || null);
-      if (preferredChannelId && chs.some((c: any) => c.id === preferredChannelId)) {
-        setActiveChannelId(preferredChannelId);
-      } else if (!activeChannelId && chs.length > 0) {
-        setActiveChannelId(chs[0].id);
+      if (forceSelectChannelId && chs.some((c: any) => c.id === forceSelectChannelId)) {
+        setActiveChannelId(forceSelectChannelId);
+      } else {
+        setActiveChannelId((cur) => {
+          if (cur && chs.some((c: any) => c.id === cur)) return cur;
+          return chs.length > 0 ? chs[0].id : '';
+        });
       }
     } catch {
       // ignore
     }
-  };
+  }, []);
+
+  const markChannelReadLocally = useCallback((cid: string) => {
+    if (!cid) return;
+    setChannels((prev) => {
+      let changed = false;
+      const next = prev.map((c) => {
+        if (c.id === cid && Number(c.unread_count || 0) > 0) {
+          changed = true;
+          return { ...c, unread_count: 0 };
+        }
+        return c;
+      });
+      return changed ? next : prev;
+    });
+  }, []);
 
   const bootstrap = async () => {
     const tok = readImToken();
@@ -323,10 +354,11 @@ export const App: React.FC = () => {
   const totalUnread = channels.reduce((acc, c) => acc + (c.muted ? 0 : Number(c.unread_count || 0)), 0);
 
   const openAndSelectChannel = async (ch: any) => {
-    await refreshData(ch.id);
+    setChannels((prev) => (prev.some((c) => c.id === ch.id) ? prev : [ch, ...prev]));
     setActiveChannelId(ch.id);
     setMobileChatOpen(true);
     setRail('messages');
+    void refreshData(ch.id);
   };
 
   const handleCopyArgiId = () => {
@@ -608,7 +640,8 @@ export const App: React.FC = () => {
                   setRightDrawerOpen((v) => !v);
                 }
               }}
-              onChannelUpdated={() => refreshData(activeChannelId)}
+              onChannelUpdated={() => refreshData()}
+              onChannelReadLocally={markChannelReadLocally}
               onTasksChanged={() => setDrawerTick((n) => n + 1)}
               onOpenRecharge={(hint) => {
                 setRechargeHint(hint || '');
@@ -629,7 +662,7 @@ export const App: React.FC = () => {
               onChangeTab={setRightTab}
               onClose={() => setRightDrawerOpen(false)}
               onLocateMessage={(mid) => setHighlightMid(mid)}
-              onChannelUpdated={() => refreshData(activeChannelId)}
+              onChannelUpdated={() => refreshData()}
               onToast={showToast}
             />
           )}
@@ -647,7 +680,7 @@ export const App: React.FC = () => {
           <DigitalEmployeesPane
             me={me}
             onOpenChannel={openAndSelectChannel}
-            onBotsChanged={() => refreshData(activeChannelId)}
+            onBotsChanged={() => refreshData()}
             onToast={showToast}
           />
         </Suspense>

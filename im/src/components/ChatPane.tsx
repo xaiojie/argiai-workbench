@@ -76,6 +76,7 @@ export const ChatPane: React.FC<{
   onMobileBack?: () => void;
   onToggleRightDrawer: (tab?: 'tasks' | 'settings') => void;
   onChannelUpdated: () => Promise<void>;
+  onChannelReadLocally?: (cid: string) => void;
   onTasksChanged: () => void;
   onOpenRecharge?: (hint?: string) => void;
   onCreditsChanged?: () => void;
@@ -91,6 +92,7 @@ export const ChatPane: React.FC<{
   onMobileBack,
   onToggleRightDrawer,
   onChannelUpdated,
+  onChannelReadLocally,
   onTasksChanged,
   onOpenRecharge,
   onCreditsChanged,
@@ -187,6 +189,27 @@ export const ChatPane: React.FC<{
   const pendingBotDoneRef = useRef<Map<string, any>>(new Map());
   const activeChannelRef = useRef(channel?.id || '');
   activeChannelRef.current = channel?.id || '';
+  const prevChannelIdRef = useRef('');
+  const loadSeqRef = useRef(0);
+  const sendEpochRef = useRef(0);
+  const sendingRef = useRef(false);
+  sendingRef.current = sending;
+  const draftRef = useRef('');
+  draftRef.current = draft;
+  const pendingFilesRef = useRef(pendingFiles);
+  pendingFilesRef.current = pendingFiles;
+  const msgCacheRef = useRef<Map<string, { messages: any[]; bots: any[]; greeting: any }>>(new Map());
+  const draftByChannelRef = useRef<Map<string, string>>(new Map());
+  const filesByChannelRef = useRef<Map<string, Array<{ path: string; name: string; size?: number; note?: string }>>>(new Map());
+  const [loadingChannel, setLoadingChannel] = useState(false);
+
+  const messagesSig = (list: any[]) =>
+    list
+      .map(
+        (m) =>
+          `${m.id}:${m.recalled ? 1 : 0}:${m.pinned ? 1 : 0}:${String(m.content || '').length}:${m.meta?.stage || ''}:${m.meta?.task_status || ''}:${m._sendStatus || ''}`,
+      )
+      .join('|');
 
   const scrollToBottom = () => {
     const el = scrollRef.current;
@@ -205,47 +228,104 @@ export const ChatPane: React.FC<{
 
   const loadMessages = async (cid: string, silent = false) => {
     if (!cid) return;
+    const seq = silent ? loadSeqRef.current : ++loadSeqRef.current;
+    const startSendEpoch = sendEpochRef.current;
+    if (!silent && !msgCacheRef.current.has(cid)) {
+      setLoadingChannel(true);
+    }
     try {
       const res = await imApi.listMessages(cid);
+      // 严格防串台与防旧轮询覆盖刚发出的新消息
       if (activeChannelRef.current !== cid) return;
-      setMessages(res.items || []);
-      setChannelBots(Array.isArray(res.bots) ? res.bots : []);
-      setGreeting(res.greeting || null);
+      if (!silent && seq !== loadSeqRef.current) return;
+      if (silent && (sendingRef.current || sendEpochRef.current !== startSendEpoch)) return;
+
+      const nextItems = res.items || [];
+      const nextBots = Array.isArray(res.bots) ? res.bots : [];
+      const nextGreeting = res.greeting || null;
+      msgCacheRef.current.set(cid, { messages: nextItems, bots: nextBots, greeting: nextGreeting });
+
+      let grew = false;
+      setMessages((prev) => {
+        if (messagesSig(prev) === messagesSig(nextItems)) return prev;
+        grew = nextItems.length > prev.length;
+        return nextItems;
+      });
+      setChannelBots(nextBots);
+      setGreeting(nextGreeting);
+
       if (!silent) {
         isNearBottomRef.current = true;
         window.requestAnimationFrame(scrollToBottom);
-        const lastId = res.items?.length ? res.items[res.items.length - 1].id : '';
-        imApi.markRead(cid, lastId).then(() => onChannelUpdated()).catch(() => {});
+        const lastId = nextItems.length ? nextItems[nextItems.length - 1].id : '';
+        onChannelReadLocally?.(cid);
+        imApi.markRead(cid, lastId).catch(() => {});
+      } else if (grew && isNearBottomRef.current) {
+        window.requestAnimationFrame(scrollToBottom);
+        const lastId = nextItems.length ? nextItems[nextItems.length - 1].id : '';
+        onChannelReadLocally?.(cid);
+        imApi.markRead(cid, lastId).catch(() => {});
       }
     } catch (err: any) {
+      if (activeChannelRef.current !== cid) return;
       if (!silent) {
         onToast(err?.message || '加载消息失败', false);
         if (err?.status === 403 || err?.status === 404) {
           onChannelUpdated().catch(() => {});
         }
       }
+    } finally {
+      if (!silent && activeChannelRef.current === cid) {
+        setLoadingChannel(false);
+      }
     }
   };
 
   useEffect(() => {
+    const prevCid = prevChannelIdRef.current;
+    const nextCid = channel?.id || '';
+    if (prevCid && prevCid !== nextCid) {
+      draftByChannelRef.current.set(prevCid, draftRef.current);
+      filesByChannelRef.current.set(prevCid, pendingFilesRef.current);
+    }
+    prevChannelIdRef.current = nextCid;
+
     cleanupStream();
+    sendEpochRef.current += 1;
     setReplyTo(null);
     setSearchOpen(false);
     setSearchKw('');
     setSearchHits([]);
     setExtNoticeOpen(false);
-    if (channel?.id) loadMessages(channel.id);
+    setMentionQuery(null);
+
+    // 切换联系人时立即恢复目标会话缓存（或清空旧人消息），杜绝“切到张却先闪出李的聊天记录”
+    const cached = nextCid ? msgCacheRef.current.get(nextCid) : undefined;
+    setMessages(cached ? cached.messages : []);
+    setChannelBots(cached ? cached.bots : []);
+    setGreeting(cached ? cached.greeting : null);
+    setDraft(nextCid ? draftByChannelRef.current.get(nextCid) || '' : '');
+    setPendingFiles(nextCid ? filesByChannelRef.current.get(nextCid) || [] : []);
+    if (cached) {
+      setLoadingChannel(false);
+      isNearBottomRef.current = true;
+      window.requestAnimationFrame(scrollToBottom);
+    }
+    if (nextCid) void loadMessages(nextCid);
     return () => cleanupStream();
   }, [channel?.id]);
 
-  // Background poll every 6s to keep 4-stage task cards & incoming messages fresh
+  // Background poll every 6s (does not restart on sending state change; guarded by sendingRef & sendEpochRef)
   useEffect(() => {
-    if (!channel?.id) return;
+    const cid = channel?.id;
+    if (!cid) return;
     const t = window.setInterval(() => {
-      if (!sending) loadMessages(channel.id, true);
+      if (!sendingRef.current && !document.hidden) {
+        void loadMessages(cid, true);
+      }
     }, 6000);
     return () => window.clearInterval(t);
-  }, [channel?.id, sending]);
+  }, [channel?.id]);
 
   useEffect(() => {
     if (!highlightMessageId) return;
@@ -316,16 +396,30 @@ export const ChatPane: React.FC<{
     };
 
     const currentReplyId = replyTo?.id || '';
-    if (!overrideText) setDraft('');
-    if (!opts?.fileRefs) setPendingFiles([]);
+    sendEpochRef.current += 1;
+    if (!overrideText) {
+      setDraft('');
+      draftByChannelRef.current.set(targetCid, '');
+    }
+    if (!opts?.fileRefs) {
+      setPendingFiles([]);
+      filesByChannelRef.current.set(targetCid, []);
+    }
     setReplyTo(null);
     setSending(true);
     isNearBottomRef.current = true;
-    setMessages((prev) =>
-      opts?.retryKey
+    setMessages((prev) => {
+      const next = opts?.retryKey
         ? prev.map((m) => (m.id === opts.retryKey ? { ...m, _sendStatus: 'sending' } : m))
-        : [...prev, optimisticMsg],
-    );
+        : [...prev, optimisticMsg];
+      const existing = msgCacheRef.current.get(targetCid);
+      msgCacheRef.current.set(targetCid, {
+        messages: next,
+        bots: existing?.bots || channelBots,
+        greeting: existing?.greeting ?? greeting,
+      });
+      return next;
+    });
     window.requestAnimationFrame(scrollToBottom);
 
     let pendingFinishCount = 0;
@@ -345,7 +439,18 @@ export const ChatPane: React.FC<{
       pendingBotDoneRef.current.delete(tempId);
       setLiveBots((prev) => prev.filter((b) => b.tempId !== tempId));
       if (persistedMsg) {
-        setMessages((prev) => (prev.some((m) => m.id === persistedMsg.id) ? prev : [...prev, { ...persistedMsg, _clientKey: tempId }]));
+        setMessages((prev) => {
+          const next = prev.some((m) => m.id === persistedMsg.id)
+            ? prev
+            : [...prev, { ...persistedMsg, _clientKey: tempId }];
+          const existing = msgCacheRef.current.get(targetCid);
+          msgCacheRef.current.set(targetCid, {
+            messages: next,
+            bots: existing?.bots || channelBots,
+            greeting: existing?.greeting ?? greeting,
+          });
+          return next;
+        });
       }
       pendingFinishCount = Math.max(0, pendingFinishCount - 1);
       if (isNearBottomRef.current) window.requestAnimationFrame(scrollToBottom);
@@ -369,13 +474,20 @@ export const ChatPane: React.FC<{
       {
         onUserMessage: (persisted) => {
           if (activeChannelRef.current !== targetCid || !persisted) return;
-          setMessages((prev) =>
-            prev.map((m) =>
+          setMessages((prev) => {
+            const next = prev.map((m) =>
               m.id === optimisticKey
                 ? { ...persisted, _clientKey: optimisticKey, reply_preview: m.reply_preview }
                 : m,
-            ),
-          );
+            );
+            const existing = msgCacheRef.current.get(targetCid);
+            msgCacheRef.current.set(targetCid, {
+              messages: next,
+              bots: existing?.bots || channelBots,
+              greeting: existing?.greeting ?? greeting,
+            });
+            return next;
+          });
           if (greeting?.restricted) {
             setGreeting((g: any) => (g ? { ...g, used: (g.used || 0) + 1, remaining: Math.max(0, (g.remaining || 1) - 1) } : g));
           }
@@ -827,7 +939,14 @@ export const ChatPane: React.FC<{
           isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
         }}
         className="flex-1 overflow-y-auto px-4 md:px-6 py-4 space-y-4"
+        style={{ overflowAnchor: 'auto' }}
       >
+        {loadingChannel && messages.length === 0 && (
+          <div className="py-12 text-center text-xs text-muted flex items-center justify-center gap-2">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
+            <span>正在加载会话记录…</span>
+          </div>
+        )}
         {messages.map((m) => {
           const isMe = m.sender_type === 'user' && m.sender_id === me.user_id;
           const isBot = m.sender_type === 'bot';
