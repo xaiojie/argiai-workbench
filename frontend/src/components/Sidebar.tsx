@@ -8,6 +8,7 @@ import {
   Coins,
   Compass,
   FolderKanban,
+  HardHat,
   KeyRound,
   Layers,
   LogOut,
@@ -34,7 +35,7 @@ import { BrandMark } from './BrandMark';
 import { UserAvatar } from './UserAvatar';
 import type { ProfileSubTab } from './ProfileView';
 
-export type NavTab = 'chat' | 'projects' | 'im' | 'tasks' | 'brain' | 'apps' | 'settings' | 'profile';
+export type NavTab = 'chat' | 'projects' | 'im' | 'tasks' | 'brain' | 'services' | 'apps' | 'settings' | 'profile';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -73,6 +74,7 @@ const NAV_ITEMS: Array<{ id: Exclude<NavTab, 'profile'>; label: string; icon: Re
   { id: 'tasks', label: '任务', icon: CheckSquare },
   { id: 'im', label: '外部渠道与推送', icon: Webhook },
   { id: 'brain', label: '第二大脑', icon: Brain },
+  { id: 'services', label: '专业服务', icon: HardHat },
   { id: 'apps', label: '企业应用', icon: Briefcase },
   { id: 'settings', label: '能力与扩展', icon: Settings },
 ];
@@ -293,7 +295,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <span className="flex items-center gap-2">
           <Briefcase className="w-3.5 h-3.5 text-muted" />
-          进入小蓝云
+          进入小蓝云 AI
         </span>
         <ArrowUpRight className="w-3.5 h-3.5 text-muted" />
       </a>
@@ -743,7 +745,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </a>
         <a
           href="/lanyun/"
-          title="进入小蓝云"
+          title="进入小蓝云 AI"
           className="w-9 h-9 rounded-xl flex items-center justify-center text-muted hover:text-brand hover:bg-brand-soft/50 transition cursor-pointer"
         >
           <Briefcase className="w-4 h-4" />

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>小蓝云 · 蔚蓝智能专业服务与协作网络</title>
+<title>小蓝云 AI · 专业工作者 AI 协作与服务平台</title>
 <style>
 :root{
   --bg:#f5f6f7; --card:#fff; --ink:#141a1f; --sub:#5b6673; --line:#e0e4e8; --line2:#eef1f3;
@@ -1872,8 +1872,8 @@ body:has(.x5-im) #a102dock { display: none !important; }
 </head>
 <body>
 
-<style id="argi-eco-bar-css">
-.argi-eco-bar{position:sticky;top:0;z-index:90;height:36px;background:#0f172a;color:#cbd5e1;border-bottom:1px solid rgba(255,255,255,.08);display:flex;align-items:center;justify-content:space-between;padding:0 16px;font:12px/1 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;gap:12px}
+<style id="argi-lanyun-ai-css">
+.argi-eco-bar{position:sticky;top:0;z-index:95;height:36px;background:#0f172a;color:#cbd5e1;border-bottom:1px solid rgba(255,255,255,.08);display:flex;align-items:center;justify-content:space-between;padding:0 16px;font:12px/1 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;gap:12px}
 .argi-eco-left{display:flex;align-items:center;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:none}
 .argi-eco-left::-webkit-scrollbar{display:none}
 .argi-eco-brand{color:#f8fafc;font-weight:700;letter-spacing:.3px;margin-right:8px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
@@ -1888,20 +1888,127 @@ body:has(.x5-im) #a102dock { display: none !important; }
 .argi-eco-login:hover{background:rgba(56,189,248,.26);color:#fff}
 .x5-topbar{top:36px !important}
 .rail,.x5-rail{top:36px !important;height:calc(100vh - 36px) !important}
-@media(max-width:640px){.argi-eco-brand span:last-child{display:none}.argi-eco-bar{padding:0 10px}}
+
+/* 小蓝云 AI 主交互区：「今天，你想做什么？」 */
+.xly-ai-wrap{background:linear-gradient(180deg,#f0f7ff 0%,#f8fafc 100%);border-bottom:1px solid #dbe6f2;padding:22px 16px 20px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+.xly-ai-wrap.collapsed{padding:8px 16px}
+.xly-ai-in{max-width:980px;margin:0 auto}
+.xly-ai-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.xly-ai-title-box{display:flex;flex-direction:column;gap:4px}
+.xly-ai-badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#0f5c9c;background:#e0f0ff;padding:3px 9px;border-radius:99px;width:fit-content}
+.xly-ai-h1{font-size:24px;font-weight:800;color:#0f172a;letter-spacing:-.3px;line-height:1.25;margin:0}
+.xly-ai-sub{font-size:12.5px;color:#475569;margin:0}
+.xly-ai-toggle{font-size:12px;color:#475569;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:5px 11px;cursor:pointer}
+.xly-ai-toggle:hover{border-color:#0f5c9c;color:#0f5c9c}
+.xly-ai-box{background:#fff;border:1.5px solid #cbd9ea;border-radius:16px;padding:12px 14px;box-shadow:0 6px 24px rgba(15,92,156,.07);transition:border-color .15s}
+.xly-ai-box:focus-within{border-color:#15588f;box-shadow:0 8px 28px rgba(21,88,143,.12)}
+.xly-ai-files{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.xly-ai-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:99px;background:#e9f3fc;color:#15588f;font-size:11.5px;font-weight:500}
+.xly-ai-chip button{border:0;background:none;color:inherit;cursor:pointer;font-size:13px;line-height:1}
+.xly-ai-ta{width:100%;border:0;outline:0;resize:none;font-size:14.5px;line-height:1.55;color:#0f172a;background:transparent;min-height:46px;max-height:140px}
+.xly-ai-ta::placeholder{color:#94a3b8}
+.xly-ai-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:1px solid #eef2f6;margin-top:6px;flex-wrap:wrap}
+.xly-ai-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.xly-ai-tool{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:9px;border:1px solid #dbe4ee;background:#f8fafc;color:#334155;font-size:12px;font-weight:500;cursor:pointer}
+.xly-ai-tool:hover{border-color:#15588f;color:#15588f;background:#eff6ff}
+.xly-ai-tool.rec{border-color:#dc2626;background:#fef2f2;color:#dc2626}
+.xly-ai-mode-pill{font-size:11.5px;color:#0f5c9c;background:#e8f2fc;padding:4px 9px;border-radius:7px;font-weight:600}
+.xly-ai-send{display:inline-flex;align-items:center;gap:6px;padding:8px 18px;border-radius:10px;background:#15588f;color:#fff;font-size:13px;font-weight:600;border:0;cursor:pointer}
+.xly-ai-send:hover{background:#0f4775}
+.xly-ai-send:disabled{opacity:.5;cursor:not-allowed}
+.xly-ai-entries{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
+.xly-entry{display:flex;flex-direction:column;gap:3px;text-align:left;padding:11px 13px;border-radius:12px;background:#fff;border:1px solid #dde6f0;cursor:pointer;transition:all .15s}
+.xly-entry:hover{border-color:#15588f;transform:translateY(-1px);box-shadow:0 4px 12px rgba(21,88,143,.08)}
+.xly-entry.on{border-color:#15588f;background:#f0f7ff}
+.xly-entry b{font-size:13.5px;color:#0f172a;display:flex;align-items:center;gap:6px}
+.xly-entry span{font-size:11.5px;color:#64748b;line-height:1.4}
+.xly-ai-ans{margin-top:14px;background:#fff;border:1px solid #cfe0f2;border-radius:14px;padding:15px 18px;box-shadow:0 4px 16px rgba(15,23,42,.04);display:none}
+.xly-ai-ans.show{display:block}
+.xly-ai-ans-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:8px;margin-bottom:10px;border-bottom:1px solid #edf2f7;flex-wrap:wrap}
+.xly-ai-ans-body{font-size:13.5px;line-height:1.7;color:#1e293b;white-space:pre-wrap;word-break:break-word}
+.xly-ai-ans-body h3,.xly-ai-ans-body h4{font-size:14.5px;margin:10px 0 6px;color:#0f172a}
+.xly-ai-ans-body strong{color:#0f172a}
+.xly-ai-foot{margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:#64748b;flex-wrap:wrap}
+@media(max-width:760px){.xly-ai-entries{grid-template-columns:repeat(2,minmax(0,1fr))}.xly-ai-h1{font-size:20px}.argi-eco-brand span:last-child{display:none}.argi-eco-bar{padding:0 10px}}
 </style>
+
 <div class="argi-eco-bar" id="argi-eco-bar" role="navigation" aria-label="ARGI 生态导航">
   <div class="argi-eco-left">
     <span class="argi-eco-brand"><span class="argi-eco-dot"></span><span>蔚蓝智能 · ARGI 生态</span></span>
-    <a class="argi-eco-link" href="/" data-argi-portal="community">阿吉社区</a>
-    <a class="argi-eco-link" href="/workbench/" data-argi-portal="workbench">AI 工作台</a>
+    <a class="argi-eco-link" href="/" data-argi-portal="community">Argi·阿吉社区</a>
+    <a class="argi-eco-link" href="/workbench/" data-argi-portal="workbench">Argi 工作台</a>
     <a class="argi-eco-link" href="/im/" data-argi-portal="im">Argi IM</a>
-    <span class="argi-eco-link active">小蓝云</span>
+    <span class="argi-eco-link active">小蓝云 AI</span>
   </div>
   <div class="argi-eco-right" id="argi-eco-auth">
     <a class="argi-eco-login" href="/" data-argi-portal="community">登录 Argi 账号</a>
   </div>
 </div>
+
+<section class="xly-ai-wrap" id="xly-ai-hero" aria-label="小蓝云 AI 工作入口">
+  <div class="xly-ai-in">
+    <div class="xly-ai-head">
+      <div class="xly-ai-title-box">
+        <span class="xly-ai-badge">✨ 小蓝云 AI · 珠海市晓蓝科技运营</span>
+        <h1 class="xly-ai-h1">今天，你想做什么？</h1>
+        <p class="xly-ai-sub">说话、拍照或直接输入一句话——找活、发单、现场工艺指导、岗位技能学习一步到位；下方仍保留传统列表，AI 不强制使用。</p>
+      </div>
+      <button type="button" class="xly-ai-toggle" id="xly-ai-toggle-btn">收起 AI 入口</button>
+    </div>
+
+    <div id="xly-ai-body">
+      <div class="xly-ai-box">
+        <div class="xly-ai-files" id="xly-ai-files"></div>
+        <textarea id="xly-ai-input" class="xly-ai-ta" rows="2" placeholder="试试直接说：『我在深圳南山有高压电工证，帮我推荐这周附近的机电活』或『上传现场照片帮我出标准发单草稿和估价』…"></textarea>
+        <div class="xly-ai-bar">
+          <div class="xly-ai-tools">
+            <input type="file" id="xly-ai-file-input" multiple accept="image/*,.pdf,.xlsx,.xls,.csv,.docx,.doc,.txt,.dwg,.dxf" style="display:none" />
+            <button type="button" class="xly-ai-tool" id="xly-voice-btn" title="语音直接说需求">🎙️ 语音输入</button>
+            <button type="button" class="xly-ai-tool" id="xly-photo-btn" title="拍照、上传现场图、清单或图纸">📷 拍照 / 传图 / 附件</button>
+            <span class="xly-ai-mode-pill" id="xly-mode-label">模式：智能识别</span>
+          </div>
+          <button type="button" class="xly-ai-send" id="xly-send-btn">✨ 交给小蓝云 AI</button>
+        </div>
+      </div>
+
+      <div class="xly-ai-entries" role="group" aria-label="四大快捷工作入口">
+        <button type="button" class="xly-entry" data-xly-mode="find_job" data-xly-placeholder="说说你的技能/证书、空闲时间和所在位置，AI 为你推荐附近高匹配工单…" data-xly-sample="我有二级机电和高压电工证，在深圳南山，这周有 4 天空档，帮我按距离和收益推荐合适的活">
+          <b>🔍 找活</b>
+          <span>按技能、时间、附近地点推荐合适工单</span>
+        </button>
+        <button type="button" class="xly-entry" data-xly-mode="post_job" data-xly-placeholder="描述你要找人干的活或上传现场照片，AI 自动生成标准工单草稿与参考估价…" data-xly-sample="办公室 300 ㎡ 强弱电改造和桥架布线，工期 5 天，请帮我生成标准发单草稿、参考估价和验收标准">
+          <b>📝 发单</b>
+          <span>一句话或拍照，AI 生成标准工单与估价</span>
+        </button>
+        <button type="button" class="xly-entry" data-xly-mode="guide" data-xly-placeholder="输入施工/作业疑问或拍现场照片，AI 做工艺交底、图纸解读与验收检查…" data-xly-sample="配电箱进线和桥架跨接接地施工有哪些最容易返工的验收要点？请给我一份现场检查清单">
+          <b>🛠️ 工作指导</b>
+          <span>语音交底、图纸解释、工艺与验收核查</span>
+        </button>
+        <button type="button" class="xly-entry" data-xly-mode="learn" data-xly-placeholder="说说想接哪类高单价工单或遇到的难点，AI 推荐即学即用的技能路径…" data-xly-sample="我想从普通电工接单升级到承接弱电智能化和机电安装总包工单，给我一个即学即用的技能提升路径">
+          <b>📚 技能学习</b>
+          <span>结合实际工单推荐课程与提价成长路径</span>
+        </button>
+      </div>
+
+      <div class="xly-ai-ans" id="xly-ai-ans">
+        <div class="xly-ai-ans-head">
+          <strong style="font-size:13px;color:#0f5c9c" id="xly-ans-title">小蓝云 AI 专业回复</strong>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:11px;color:#64748b" id="xly-ans-meta"></span>
+            <button type="button" class="xly-ai-tool" id="xly-save-order-btn" style="display:none;padding:4px 10px;border-color:#15588f;color:#15588f;background:#eff6ff">💾 存为委托工单</button>
+            <button type="button" class="xly-ai-tool" id="xly-ans-close" style="padding:3px 8px">关闭</button>
+          </div>
+        </div>
+        <div class="xly-ai-ans-body" id="xly-ans-body"></div>
+      </div>
+
+      <div class="xly-ai-foot">
+        <span>底层与 ARGI 共享账号、Argi IM 与 AI 引擎；业务交易与履约由珠海市晓蓝科技独立运营</span>
+        <span>↓ 下方保留传统找活（含距离推荐）/ 发单 / 履约 / 验收 / 技能园地完整界面</span>
+      </div>
+    </div>
+  </div>
+</section>
 
 <div id="root"></div>
 <div class="drawer" id="drawer"><div class="panel">
@@ -10149,6 +10256,254 @@ body:has(.x5-im) #a102dock { display: none !important; }
       })
       .catch(function(){ location.href = target.toString(); });
   }, true);
+
+  // ---------- 小蓝云 AI 主交互控制逻辑 ----------
+  var currentMode = 'auto';
+  var modeNames = { auto: '智能识别', find_job: '找活推荐', post_job: '发单与估价', guide: '干活与验收指导', learn: '技能学习' };
+  var pendingFiles = [];
+  var lastPrompt = '';
+  var lastReply = '';
+
+  var heroWrap = document.getElementById('xly-ai-hero');
+  var heroBody = document.getElementById('xly-ai-body');
+  var toggleBtn = document.getElementById('xly-ai-toggle-btn');
+  var inputEl = document.getElementById('xly-ai-input');
+  var filesEl = document.getElementById('xly-ai-files');
+  var fileInputEl = document.getElementById('xly-ai-file-input');
+  var photoBtn = document.getElementById('xly-photo-btn');
+  var voiceBtn = document.getElementById('xly-voice-btn');
+  var modeLabel = document.getElementById('xly-mode-label');
+  var sendBtn = document.getElementById('xly-send-btn');
+  var ansBox = document.getElementById('xly-ai-ans');
+  var ansTitle = document.getElementById('xly-ans-title');
+  var ansMeta = document.getElementById('xly-ans-meta');
+  var ansBody = document.getElementById('xly-ans-body');
+  var saveOrderBtn = document.getElementById('xly-save-order-btn');
+  var ansClose = document.getElementById('xly-ans-close');
+
+  if(toggleBtn && heroBody && heroWrap){
+    toggleBtn.addEventListener('click', function(){
+      var hidden = heroBody.style.display === 'none';
+      heroBody.style.display = hidden ? '' : 'none';
+      heroWrap.classList.toggle('collapsed', !hidden);
+      toggleBtn.textContent = hidden ? '收起 AI 入口' : '展开「今天，你想做什么？」';
+    });
+  }
+
+  function renderFiles(){
+    if(!filesEl) return;
+    filesEl.innerHTML = '';
+    pendingFiles.forEach(function(f, idx){
+      var chip = document.createElement('span');
+      chip.className = 'xly-ai-chip';
+      chip.appendChild(document.createTextNode('📎 ' + f.name));
+      var rm = document.createElement('button');
+      rm.type = 'button';
+      rm.textContent = '×';
+      rm.addEventListener('click', function(){ pendingFiles.splice(idx, 1); renderFiles(); });
+      chip.appendChild(rm);
+      filesEl.appendChild(chip);
+    });
+  }
+
+  function setMode(mode, placeholder){
+    currentMode = mode || 'auto';
+    if(modeLabel) modeLabel.textContent = '模式：' + (modeNames[currentMode] || '智能识别');
+    if(placeholder && inputEl) inputEl.placeholder = placeholder;
+    document.querySelectorAll('.xly-entry').forEach(function(b){
+      b.classList.toggle('on', b.getAttribute('data-xly-mode') === currentMode);
+    });
+  }
+
+  document.querySelectorAll('.xly-entry').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var m = btn.getAttribute('data-xly-mode') || 'auto';
+      var ph = btn.getAttribute('data-xly-placeholder') || '';
+      var sample = btn.getAttribute('data-xly-sample') || '';
+      setMode(m, ph);
+      if(inputEl && !inputEl.value.trim() && sample){
+        inputEl.value = sample;
+      }
+      if(inputEl) inputEl.focus();
+    });
+  });
+
+  if(photoBtn && fileInputEl){
+    photoBtn.addEventListener('click', function(){ fileInputEl.click(); });
+    fileInputEl.addEventListener('change', async function(){
+      var list = Array.from(fileInputEl.files || []).slice(0, 4);
+      fileInputEl.value = '';
+      if(!list.length) return;
+      var tok = readToken();
+      if(!tok){
+        showAnswer('提示', '请先点击右上角「登录 Argi 账号」完成登录后再上传现场照片或附件进行 AI 解析。', '');
+        return;
+      }
+      photoBtn.disabled = true;
+      photoBtn.textContent = '⏳ 上传中…';
+      try {
+        for(var i = 0; i < list.length; i++){
+          var fd = new FormData();
+          fd.append('file', list[i]);
+          fd.append('dir', 'lanyun_uploads');
+          var r = await fetch('/api/files/upload', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + tok },
+            body: fd
+          });
+          var d = await r.json().catch(function(){ return {}; });
+          if(r.ok && d.file && d.file.path){
+            pendingFiles.push({ path: d.file.path, name: d.file.name || list[i].name });
+          }
+        }
+        renderFiles();
+      } catch(e){
+        showAnswer('上传失败', '文件上传遇到网络波动，请稍后重试。', '');
+      } finally {
+        photoBtn.disabled = false;
+        photoBtn.textContent = '📷 拍照 / 传图 / 附件';
+      }
+    });
+  }
+
+  // 浏览器原生语音输入支持（Chrome / Safari / Edge）
+  var recognition = null;
+  if(voiceBtn){
+    voiceBtn.addEventListener('click', function(){
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if(!SR){
+        showAnswer('语音输入提示', '当前浏览器不支持原生网页语音识别，建议在 Chrome / Safari 手机端直接使用键盘语音听写输入。', '');
+        return;
+      }
+      if(recognition){
+        try { recognition.stop(); } catch(e){}
+        recognition = null;
+        voiceBtn.classList.remove('rec');
+        voiceBtn.textContent = '🎙️ 语音输入';
+        return;
+      }
+      recognition = new SR();
+      recognition.lang = 'zh-CN';
+      recognition.interimResults = false;
+      voiceBtn.classList.add('rec');
+      voiceBtn.textContent = '🔴 聆听中…点击停止';
+      recognition.onresult = function(ev){
+        var txt = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+        if(txt && inputEl){
+          inputEl.value = (inputEl.value ? inputEl.value + ' ' : '') + txt;
+          inputEl.focus();
+        }
+      };
+      recognition.onerror = recognition.onend = function(){
+        recognition = null;
+        voiceBtn.classList.remove('rec');
+        voiceBtn.textContent = '🎙️ 语音输入';
+      };
+      try { recognition.start(); } catch(e){}
+    });
+  }
+
+  function showAnswer(title, text, meta){
+    if(!ansBox) return;
+    ansBox.classList.add('show');
+    if(ansTitle) ansTitle.textContent = title;
+    if(ansMeta) ansMeta.textContent = meta || '';
+    if(ansBody) ansBody.textContent = text || '';
+    if(saveOrderBtn){
+      saveOrderBtn.style.display = (currentMode === 'post_job' && readToken() && lastReply) ? 'inline-flex' : 'none';
+    }
+  }
+
+  if(ansClose && ansBox){
+    ansClose.addEventListener('click', function(){ ansBox.classList.remove('show'); });
+  }
+
+  async function runAiAssist(){
+    var text = (inputEl ? inputEl.value : '').trim();
+    if(!text && pendingFiles.length === 0){
+      if(inputEl) inputEl.focus();
+      return;
+    }
+    var tok = readToken();
+    if(!tok){
+      showAnswer(
+        '小蓝云 AI · 登录后启用完整智能助手',
+        '你输入的想法：「' + text + '」\n\n请先点击页面右上角「登录 Argi 账号」（从 Argi·阿吉社区 或 Argi 工作台跳转过来会自动免登录），即可调用小蓝云 AI 实时为你推荐附近工单、生成标准发单估价草稿或拍照审图指导。',
+        '未登录'
+      );
+      return;
+    }
+    if(sendBtn){ sendBtn.disabled = true; sendBtn.textContent = '⏳ AI 思考中…'; }
+    lastPrompt = text;
+    lastReply = '';
+    showAnswer('小蓝云 AI · ' + (modeNames[currentMode] || '智能识别'), '正在结合标准事项库与附件生成专业建议，请稍候…', '');
+    try {
+      var r = await fetch('/api/lanyun/ai-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: JSON.stringify({
+          prompt: text,
+          mode: currentMode,
+          file_refs: pendingFiles.map(function(f){ return f.path; })
+        })
+      });
+      var d = await r.json().catch(function(){ return {}; });
+      if(!r.ok){
+        showAnswer('请求失败', d.message || ('服务返回异常 (' + r.status + ')'), '');
+        return;
+      }
+      lastReply = d.reply || '';
+      var meta = d.model ? ('模型：' + d.model + ' · ' + ((d.elapsed_ms || 0) / 1000).toFixed(1) + 's') : '';
+      showAnswer('小蓝云 AI · ' + (modeNames[currentMode] || '智能识别'), lastReply, meta);
+      pendingFiles = [];
+      renderFiles();
+    } catch(e){
+      showAnswer('网络异常', '连接小蓝云 AI 服务失败，请稍后再试。', '');
+    } finally {
+      if(sendBtn){ sendBtn.disabled = false; sendBtn.textContent = '✨ 交给小蓝云 AI'; }
+    }
+  }
+
+  if(sendBtn) sendBtn.addEventListener('click', runAiAssist);
+  if(inputEl){
+    inputEl.addEventListener('keydown', function(ev){
+      if(ev.key === 'Enter' && !ev.shiftKey){
+        ev.preventDefault();
+        void runAiAssist();
+      }
+    });
+  }
+
+  if(saveOrderBtn){
+    saveOrderBtn.addEventListener('click', async function(){
+      var tok = readToken();
+      if(!tok || !lastReply) return;
+      saveOrderBtn.disabled = true;
+      saveOrderBtn.textContent = '⏳ 保存中…';
+      try {
+        var r = await fetch('/api/lanyun/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+          body: JSON.stringify({
+            title: (lastPrompt || '小蓝云 AI 发单草稿').slice(0, 48),
+            requirement: lastPrompt,
+            ai_draft: lastReply,
+            source_portal: 'ailanyun'
+          })
+        });
+        var d = await r.json().catch(function(){ return {}; });
+        if(r.ok && d.item){
+          saveOrderBtn.textContent = '✅ 已存入订单跟踪 (' + d.item.id + ')';
+        } else {
+          saveOrderBtn.textContent = '保存失败，请重试';
+          saveOrderBtn.disabled = false;
+        }
+      } catch(e){
+        saveOrderBtn.textContent = '保存失败，请重试';
+        saveOrderBtn.disabled = false;
+      }
+    });
+  }
 
   bootSso();
 })();

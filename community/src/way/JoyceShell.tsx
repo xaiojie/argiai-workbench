@@ -380,10 +380,10 @@ export function JoyceShell({
           <a
             href="/lanyun/"
             className="joyce-wb-nav"
-            title="进入小蓝云（真人专业服务与协作网络）"
+            title="进入小蓝云 AI（真人专业服务与协作网络）"
           >
             <Briefcase size={16} />
-            <span className="label">{t("小蓝云")}</span>
+            <span className="label">{t("小蓝云 AI")}</span>
           </a>
           <a
             href="/profile/overview"

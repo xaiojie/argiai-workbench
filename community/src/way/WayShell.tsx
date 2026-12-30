@@ -222,7 +222,7 @@ export function WayShell({
                     </a>
                     <a href="/lanyun/" className="argi-ud-item">
                       <Briefcase size={14} />
-                      <span>{t("小蓝云")}</span>
+                      <span>{t("小蓝云 AI")}</span>
                     </a>
                     <a href="/workbench/?tab=profile&sub=billing" className="argi-ud-item">
                       <Coins size={14} />
@@ -317,13 +317,13 @@ export function WayShell({
               <li><a href="/community/daily" onClick={(e) => { e.preventDefault(); onNavigate("/community/daily"); }}>{t("阿吉观察")}</a></li>
               <li><a href="/community/events" onClick={(e) => { e.preventDefault(); onNavigate("/community/events"); }}>{t("线下活动")}</a></li>
               <li><a href="/im/">{t("Argi IM")}</a></li>
-              <li><a href="/workbench/">{t("AI 工作台")}</a></li>
-              <li><a href="/lanyun/">{t("小蓝云")}</a></li>
+              <li><a href="/workbench/">{t("Argi 工作台")}</a></li>
+              <li><a href="/lanyun/">{t("小蓝云 AI")}</a></li>
             </ul>
           </div>
         </div>
         <div className="way-footer-bottom">
-          <span>© 2026 ArgiAI · 阿吉社区</span>
+          <span>© 2026 Argi·阿吉社区 · 蔚蓝智能科技</span>
           <span>{t("内容规范 · 隐私与授权 · 联系我们")}</span>
         </div>
       </footer>

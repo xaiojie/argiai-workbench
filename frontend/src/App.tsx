@@ -15,6 +15,7 @@ const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => 
 const ImWorkspaceView = lazy(() => import('./components/ImWorkspaceView').then((m) => ({ default: m.ImWorkspaceView })));
 const TasksView = lazy(() => import('./components/TasksView').then((m) => ({ default: m.TasksView })));
 const BrainView = lazy(() => import('./components/BrainView').then((m) => ({ default: m.BrainView })));
+const ProServicesView = lazy(() => import('./components/ProServicesView').then((m) => ({ default: m.ProServicesView })));
 const EnterpriseAppsView = lazy(() => import('./components/EnterpriseAppsView').then((m) => ({ default: m.EnterpriseAppsView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 const ProfileView = lazy(() => import('./components/ProfileView').then((m) => ({ default: m.ProfileView })));
@@ -70,14 +71,14 @@ const TabLoadingFallback = (
 );
 
 const WORKBENCH_TITLES = {
-  zh: 'ArgiAI · 智能工作台',
-  ja: 'ArgiAI · AIワークベンチ',
-  en: 'ArgiAI · AI Workbench',
+  zh: 'Argi 工作台 · 行业智能体工作平台',
+  ja: 'Argi ワークベンチ · AI作業プラットフォーム',
+  en: 'Argi Workbench · Industry Agent Platform',
 };
 
 function readInitialTab(): NavTab {
   const t = new URLSearchParams(window.location.search).get('tab');
-  if (t === 'projects' || t === 'tasks' || t === 'brain' || t === 'settings' || t === 'chat' || t === 'profile' || t === 'im' || t === 'apps') return t;
+  if (t === 'projects' || t === 'tasks' || t === 'brain' || t === 'services' || t === 'settings' || t === 'chat' || t === 'profile' || t === 'im' || t === 'apps') return t;
   return 'chat';
 }
 
@@ -447,12 +448,13 @@ export const App: React.FC = () => {
   const hasPerm = (p: string) => permissions.length === 0 || permissions.includes('*') || permissions.includes(p);
   const readOnlyChat = !hasPerm('session.write');
 
-  const visibleTabs: NavTab[] = (['chat', 'projects', 'im', 'tasks', 'brain', 'apps', 'settings'] as NavTab[]).filter((t) => {
+  const visibleTabs: NavTab[] = (['chat', 'projects', 'im', 'tasks', 'brain', 'services', 'apps', 'settings'] as NavTab[]).filter((t) => {
     if (t === 'chat') return isFeatOn('chat');
     if (t === 'projects') return isFeatOn('tasks');
     if (t === 'im') return isFeatOn('im_group_chat');
     if (t === 'tasks') return isFeatOn('tasks');
     if (t === 'brain') return isFeatOn('memory') || isFeatOn('files') || isFeatOn('knowledge_base');
+    if (t === 'services') return true;
     if (t === 'apps') return isFeatOn('mail_butler') || isFeatOn('odoo_erp');
     if (t === 'settings') return true;
     return true;
@@ -619,6 +621,7 @@ export const App: React.FC = () => {
           {activeTab === 'brain' && (isFeatOn('memory') || isFeatOn('files') || isFeatOn('knowledge_base')) && (
             <BrainView kbEnabled={isFeatOn('knowledge_base')} />
           )}
+          {activeTab === 'services' && <ProServicesView />}
           {activeTab === 'apps' && (isFeatOn('mail_butler') || isFeatOn('odoo_erp')) && (
             <EnterpriseAppsView
               mailEnabled={isFeatOn('mail_butler')}

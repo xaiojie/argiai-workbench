@@ -11,7 +11,10 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
+import threading
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +24,8 @@ from app.core.pack_demo import DEMO_SLUGS, build_initial_demo_state, refresh_dem
 from app.core.pack_demo_metrics import money, pct
 from app.core.rbac import Principal
 from app.store.pack_demo_sync import demo_tx, demo_view
+
+logger = logging.getLogger(__name__)
 
 
 def _now_hm() -> str:
@@ -498,6 +503,267 @@ def build_live_relation_report(
     return _project_report(ctn, principal, context_id, focus=focus)
 
 
+def _call_context_llm(
+    ctn: Any,
+    principal: Principal,
+    *,
+    channel: dict[str, Any],
+    bot: dict[str, Any] | None,
+    user_prompt: str,
+    context_type: str,
+    context_id: str,
+    scope_id: str = "",
+    file_refs: list[str] | None = None,
+    task_mode: bool = False,
+) -> tuple[str | None, str]:
+    """调用真实大模型结合当前行业工作区实时数据 + 附带文件/图纸生成专业回复或执行任务成果。"""
+    from app.core.billing import settle_simple_chat_call
+    from app.core.file_parser import build_multimodal_user_content, extract_file_for_ai, format_files_prompt_block
+    from app.core.model_routing import resolve_effective_model
+
+    tenant_id = principal.tenant_id
+    username = principal.username
+    bot_model_key = str((bot or {}).get("model_key") or "")
+    try:
+        resolved = resolve_effective_model(
+            ctn,
+            tenant_id=tenant_id,
+            username=username,
+            explicit_model_key=bot_model_key,
+            prompt_hint=user_prompt,
+            strict_personal=True,
+        )
+    except Exception:
+        return None, ""
+
+    if not (resolved.get("api_key") and resolved.get("base_url")):
+        return None, ""
+
+    live_report = ""
+    try:
+        live_report = build_live_relation_report(
+            ctn, principal, context_type, context_id, scope_id=scope_id, focus="report", question=user_prompt,
+        )[:3200]
+    except Exception:
+        live_report = ""
+
+    clean_refs: list[str] = []
+    for r in file_refs or []:
+        s = str(r).strip()
+        if s and s not in clean_refs:
+            clean_refs.append(s)
+
+    recent_msgs = ctn.store.list_im_messages(channel["id"], limit=10)
+    if not clean_refs:
+        for m in reversed(recent_msgs[-4:]):
+            mm = m.get("meta") if isinstance(m.get("meta"), dict) else {}
+            for r in mm.get("file_refs") or []:
+                s = str(r).strip()
+                if s and s not in clean_refs:
+                    clean_refs.append(s)
+            if clean_refs:
+                break
+
+    parsed_files = []
+    file_ctx = ""
+    if clean_refs:
+        try:
+            fs = ctn.files_for_tenant(tenant_id)
+            parsed_files = [extract_file_for_ai(fs, rel, max_chars=9000, include_image_data=True) for rel in clean_refs[:5]]
+            block = format_files_prompt_block(parsed_files, header="【本群刚提交的图纸/预算/业务文件】")
+            if block:
+                file_ctx = f"\n\n{block}"
+        except Exception:
+            file_ctx = ""
+
+    mem_ctx = ""
+    if ctn.is_feature_enabled(tenant_id, "memory") and getattr(ctn, "memory", None):
+        try:
+            mem_block, _ = ctn.memory.retrieve_for_prompt(
+                user_prompt,
+                tenant_id=tenant_id,
+                owner_id=username,
+                bot_id=str((bot or {}).get("id") or ""),
+                limit=4,
+            )
+            if mem_block:
+                mem_ctx = f"\n\n{mem_block}"
+        except Exception:
+            mem_ctx = ""
+
+    if context_id == "engineering":
+        domain_hint = (
+            "你正在『工程管理 · 项目协作群』里与管理团队协同解决实际工程问题。\n"
+            "能力边界务必坦诚务实：\n"
+            "1) 当前已直接支持：阅读解析 PDF/Excel 工程量清单/Word 合同与说明/图片现场照、核对工单缺料与进度、起草催料单/验收单/进度简报、拆解执行任务并把结果直接发回本群让团队成员查看；\n"
+            "2) 涉及 DWG/DXF 二维 CAD 自动转 3D BIM 模型或精准自动算量时，请如实说明现阶段可先上传 CAD/清单文件归档并由 AI 辅助解读工程量清单与核对异常，全自动 CAD→BIM 精准算量需对接专业 CAD/BIM 解析引擎（后续版本接入），并立即给出当前就能帮用户落地的具体做法。"
+        )
+    elif context_id == "ai-hardware":
+        domain_hint = (
+            "你正在『电商经营 · 业务协作群』里与运营/供应链团队协同处理真实经营问题，请结合实时 SKU/销量/毛利/库存/附件直接给出可执行方案。"
+        )
+    else:
+        domain_hint = (
+            f"你正在项目协作群「{channel['name']}」中与管理团队协同工作，请结合实时项目数据与附带文件直接给出可落地解答。"
+        )
+
+    task_instruction = (
+        "\n当前为【群内任务直接执行交付模式】：请直接产出结构化、可落地的执行成果（含结论要点、分步动作、风险与待团队确认项），让群内管理团队成员打开即可验收或使用，不要只复述任务标题。"
+        if task_mode
+        else "\n请直接、专业、简洁地回答用户问题并推进解决，严禁复读“已记录到协作上下文”这类机械套话。"
+    )
+
+    sys_prompt = (
+        f"你是 Argi 工作台的行业项目协作数字员工（{(bot or {}).get('name') or '阿吉项目助理'}）。\n"
+        f"{domain_hint}{task_instruction}\n\n"
+        f"【当前关联工作区实时业务快照】\n{live_report}{mem_ctx}{file_ctx}"
+    )
+
+    conv_lines = []
+    for m in recent_msgs[-8:]:
+        if m.get("recalled"):
+            continue
+        conv_lines.append(f"[{m['sender_name']}]: {str(m.get('content') or '')[:400]}")
+    user_text = (
+        ("本群最近对话：\n" + "\n".join(conv_lines) + "\n\n") if conv_lines else ""
+    ) + f"最新消息（来自 {principal.display_name or principal.username}）：\n{user_prompt}"
+
+    messages = [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": build_multimodal_user_content(user_text, parsed_files)},
+    ]
+
+    try:
+        mc = ctn.make_model_client(
+            {"base_url": resolved["base_url"], "api_key": resolved["api_key"], "model": resolved["model"]},
+            tenant_id=tenant_id,
+        )
+        try:
+            resp = mc.chat(messages=messages, max_tokens=1100)
+        except Exception as img_exc:
+            if isinstance(messages[-1].get("content"), list) and (
+                "400" in str(img_exc) or "image" in str(img_exc).lower() or "vision" in str(img_exc).lower()
+            ):
+                messages[-1] = {
+                    "role": "user",
+                    "content": f"{user_text}\n\n（注：附带了图片，当前模型不支持视觉看图，请基于文件名和上下文协助并提醒可切换视觉模型）",
+                }
+                resp = mc.chat(messages=messages, max_tokens=1100)
+            else:
+                raise
+        content = (resp.get("content") or "").strip()
+        model_used = str(resp.get("model") or resolved["model"] or "")
+        if content:
+            try:
+                settle_simple_chat_call(
+                    ctn,
+                    tenant_id=tenant_id,
+                    username=username,
+                    model_key=resolved.get("model_key") or bot_model_key,
+                    model=model_used,
+                    raw_usage=resp.get("usage"),
+                    prompt_text=user_prompt,
+                    completion_text=content,
+                    latency_ms=int(resp.get("ms") or 0),
+                    source_scene="industry_im",
+                    billing_source=resolved.get("billing_source") or "platform_credits",
+                )
+            except Exception:
+                pass
+            return content, model_used
+    except Exception as exc:
+        logger.warning("Industry IM LLM call failed: %s", exc)
+    return None, ""
+
+
+def _execute_context_task_in_background(
+    ctn: Any,
+    principal: Principal,
+    *,
+    channel: dict[str, Any],
+    bot: dict[str, Any] | None,
+    bot_id: str,
+    bot_name: str,
+    bot_color: str,
+    task: dict[str, Any],
+    card_msg_id: str,
+    user_prompt: str,
+    context_type: str,
+    context_id: str,
+    scope_id: str = "",
+    file_refs: list[str] | None = None,
+) -> None:
+    """后台直接执行群内交办的任务，并把最终执行结果卡片回发到群里让所有成员实时看见。"""
+    def _worker() -> None:
+        try:
+            ctn.store.update_task(task["id"], {"status": "running"})
+            ai_result, model_used = _call_context_llm(
+                ctn,
+                principal,
+                channel=channel,
+                bot=bot,
+                user_prompt=user_prompt,
+                context_type=context_type,
+                context_id=context_id,
+                scope_id=scope_id,
+                file_refs=file_refs,
+                task_mode=True,
+            )
+            if not ai_result:
+                live_md = build_live_relation_report(
+                    ctn, principal, context_type, context_id, scope_id=scope_id, focus="alerts", question=user_prompt,
+                )
+                ai_result = (
+                    f"已完成任务梳理：**{task['title']}**\n\n"
+                    f"结合当前工作区实时数据整理如下：\n\n{live_md}\n\n"
+                    "请群内相关负责人核对确认后推进执行。"
+                )
+
+            ctn.store.update_task(task["id"], {"status": "completed", "result": ai_result[:8000]})
+            try:
+                old_card = ctn.store.get_im_message(card_msg_id)
+                if old_card:
+                    cm = dict(old_card.get("meta") or {})
+                    cm["stage"] = "delivered"
+                    cm["status"] = "completed"
+                    cm["live_status"] = "completed"
+                    ctn.store.update_im_message(card_msg_id, {"meta": cm})
+            except Exception:
+                pass
+
+            ctn.store.add_im_message(
+                tenant_id=principal.tenant_id,
+                channel_id=channel["id"],
+                sender_type="bot",
+                sender_id=bot_id,
+                sender_name=bot_name,
+                sender_avatar=bot_color,
+                content=f"### ✅ 任务执行完成 · `{task['id']}`\n**目标**：{task['title']}\n\n{ai_result}",
+                task_id=task["id"],
+                reply_to_msg_id=card_msg_id,
+                meta={
+                    "card_type": "task_result",
+                    "task_id": task["id"],
+                    "task_title": task["title"],
+                    "stage": "delivered",
+                    "status": "completed",
+                    "model": model_used,
+                    "context_type": context_type,
+                    "context_id": context_id,
+                },
+            )
+        except Exception as exc:
+            logger.warning("Background context task %s failed: %s", task.get("id"), exc)
+            try:
+                ctn.store.update_task(task["id"], {"status": "failed", "result": str(exc)[:500]})
+            except Exception:
+                pass
+
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    threading.Thread(target=_worker, name=f"ctx-task-{task['id']}", daemon=True).start()
+
+
 def dispatch_context_bot_response(
     ctn: Any,
     principal: Principal,
@@ -508,23 +774,29 @@ def dispatch_context_bot_response(
     context_id: str,
     scope_id: str = "",
     action_mode: str = "auto",
+    file_refs: list[str] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """机器人监听项目/行业群消息：按意图自动出实时报表、派发后台任务卡或联动实体查询。"""
+    """机器人监听项目/行业群消息：实时报表、真执行并群内回显任务成果、以及真 AI 结合文件与业务数据直接解决问题。"""
     text = (user_msg.get("content") or "").strip()
     bot_ids = list(channel.get("bot_ids") or [])
     bot = ctn.store.get_im_bot(bot_ids[0]) if bot_ids else None
     bot_id = bot["id"] if bot else "BOT-argi"
-    bot_name = (bot["name"] if bot else "阿吉") + " · 协作监听"
+    bot_name = (bot["name"] if bot else "阿吉") + " · 项目协作 AI"
     bot_color = (bot.get("avatar_color") if bot else None) or "#1D4ED8"
 
+    has_files = bool(file_refs)
     want_task = action_mode == "create_task" or bool(
         re.search(r"(?:派|建|创建|提交|安排).{0,4}(?:后台)?任务|交办给后台|后台执行|后台帮我", text)
     )
-    want_alerts = action_mode == "alerts" or bool(
-        re.search(r"预警|异常|缺料|阻断|待审|待办|风险|积压|退货|退款|库存偏低|滞销", text)
+    want_alerts = action_mode == "alerts" or (
+        not has_files
+        and action_mode == "auto"
+        and bool(re.search(r"^(?:查看|看看|查一下)?.*(?:预警|缺料|阻断|待审|库存偏低|滞销)(?:情况|清单|报表)?[？?]?$", text))
     )
-    want_report = action_mode == "report" or want_alerts or bool(
-        re.search(r"报表|进度|状态|数据|汇总|看板|销量|毛利|工单|验收|多少|统计|明细|清单|查一下|看看|SKU-|WO-|GC-", text, re.I)
+    want_report = action_mode in ("report", "alerts") or want_alerts or (
+        not has_files
+        and action_mode == "auto"
+        and bool(re.search(r"^(?:看|查看|生成|查一下|看看).{0,12}(?:报表|进度|状态|汇总|看板|清单|明细)|^(?:SKU-|WO-|GC-)", text, re.I))
     )
 
     if want_task:
@@ -536,7 +808,7 @@ def dispatch_context_bot_response(
                 sender_id=bot_id,
                 sender_name=bot_name,
                 sender_avatar=bot_color,
-                content="当前账号为只读权限，无法直接向后台派发执行任务；你仍可随时查询实时状态报表。",
+                content="当前账号为只读权限，无法直接向后台派发执行任务；你仍可随时查询实时状态报表或与 AI 沟通。",
                 reply_to_msg_id=user_msg["id"],
                 meta={"card_type": "context_notice", "context_type": context_type, "context_id": context_id},
             )
@@ -547,7 +819,7 @@ def dispatch_context_bot_response(
         task_prompt = (
             f"【来源：项目关联群「{channel['name']}」｜上下文：{context_type}:{context_id}"
             + (f"｜范围：{scope_id}" if scope_id else "")
-            + f"】\n\n用户指令：{text}\n\n请基于当前工作区数据完成拆解与起草，关键决策与外发操作需保留人工审批确认。"
+            + f"】\n\n用户指令：{text}\n\n请基于当前工作区数据与附件完成拆解与交付，结果将直接发布到项目协作群供团队成员查看。"
         )
         task = ctn.store.create_task(
             title=task_title,
@@ -560,8 +832,8 @@ def dispatch_context_bot_response(
             "card_type": "task_card",
             "task_id": task["id"],
             "task_title": task["title"],
-            "stage": "assigned",
-            "status": task.get("status") or "queued",
+            "stage": "running",
+            "status": "running",
             "source_msg_id": user_msg["id"],
             "context_type": context_type,
             "context_id": context_id,
@@ -574,12 +846,28 @@ def dispatch_context_bot_response(
             sender_name=bot_name,
             sender_avatar=bot_color,
             content=(
-                f"已将任务沉入后台队列：`{task['id']}` · **{task['title']}**\n"
-                "后台自动推进中，涉及高危动作或阶段成果时会直接推回本群由你确认。"
+                f"已接单并开始执行任务：`{task['id']}` · **{task['title']}**\n"
+                "执行完成后我会直接把结果发回本群，群里所有成员都能即时看到。"
             ),
             task_id=task["id"],
             reply_to_msg_id=user_msg["id"],
             meta=card_meta,
+        )
+        _execute_context_task_in_background(
+            ctn,
+            principal,
+            channel=channel,
+            bot=bot,
+            bot_id=bot_id,
+            bot_name=bot_name,
+            bot_color=bot_color,
+            task=task,
+            card_msg_id=bot_msg["id"],
+            user_prompt=text,
+            context_type=context_type,
+            context_id=context_id,
+            scope_id=scope_id,
+            file_refs=file_refs,
         )
         return bot_msg, task
 
@@ -609,9 +897,43 @@ def dispatch_context_bot_response(
         )
         return bot_msg, None
 
-    # 常规协作对话：给出当前关联工作区的实时脉搏 + 清晰引导
+    # 真 AI 协作回复：结合实时业务数据 + 本群上传的文件/图纸直接回答并给出可执行方案
+    ai_reply, model_used = _call_context_llm(
+        ctn,
+        principal,
+        channel=channel,
+        bot=bot,
+        user_prompt=text,
+        context_type=context_type,
+        context_id=context_id,
+        scope_id=scope_id,
+        file_refs=file_refs,
+        task_mode=False,
+    )
+    if ai_reply:
+        bot_msg = ctn.store.add_im_message(
+            tenant_id=principal.tenant_id,
+            channel_id=channel["id"],
+            sender_type="bot",
+            sender_id=bot_id,
+            sender_name=bot_name,
+            sender_avatar=bot_color,
+            content=ai_reply,
+            reply_to_msg_id=user_msg["id"],
+            meta={
+                "card_type": "ai_reply",
+                "model": model_used,
+                "file_refs": list(file_refs or []),
+                "context_type": context_type,
+                "context_id": context_id,
+            },
+        )
+        return bot_msg, None
+
+    # 仅在未配置任何可用大模型 Key 时兜底提示，同时附实时业务脉搏
     live = build_context_live_summary(ctn, principal, context_type, context_id, scope_id=scope_id)
     metrics_str = " · ".join(f"{m['k']} {m['v']}" for m in live["metrics"])
+    file_note = f"\n已收到附件 {len(file_refs or [])} 份。" if file_refs else ""
     bot_msg = ctn.store.add_im_message(
         tenant_id=principal.tenant_id,
         channel_id=channel["id"],
@@ -620,9 +942,8 @@ def dispatch_context_bot_response(
         sender_name=bot_name,
         sender_avatar=bot_color,
         content=(
-            f"已记录到「{channel['name']}」协作上下文（当前实时状态：{metrics_str}）。\n"
-            "如需即时拉取关联数据报表，请直接回复**「看报表」**或输入具体编号（如 `SKU-AM-X1` / `WO-A02`）；"
-            "如需后台拆解执行，回复**「派后台任务：具体目标」**即可自动入队。"
+            f"当前环境未检测到可用大模型 Key，暂无法生成深度 AI 分析（工作区实时状态：{metrics_str}）。{file_note}\n"
+            "你仍可点击上方**「项目进度报表 / 缺料预警」**查实时数据，或在后台配置模型 Key 后直接与我对话和审图。"
         ),
         reply_to_msg_id=user_msg["id"],
         meta={"card_type": "context_ack", "context_type": context_type, "context_id": context_id},

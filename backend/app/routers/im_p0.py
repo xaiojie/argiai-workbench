@@ -1374,9 +1374,10 @@ class ContextDispatchBody(BaseModel):
     context_type: str = Field(..., pattern=r"^(pack_demo|pack_instance|project)$")
     context_id: str = Field(..., min_length=1, max_length=120)
     scope_id: str = Field(default="", max_length=120)
-    content: str = Field(..., min_length=1, max_length=4000)
+    content: str = Field(default="", max_length=4000)
     auto_reply: bool = True
     action_mode: str = Field(default="auto", pattern=r"^(auto|report|alerts|create_task|chat_only)$")
+    file_refs: list[str] = Field(default_factory=list)
 
 
 class SyncContextApprovalsBody(BaseModel):
@@ -1438,7 +1439,14 @@ def dispatch_context_im_message(
     _assert_channel_access(ctn, principal, ch)
     assert_user_can_speak_im(ctn, principal, ch)
 
+    clean_refs = list(dict.fromkeys([str(x).strip() for x in (body.file_refs or []) if str(x).strip()]))[:5]
     text = body.content.strip()
+    if not text and clean_refs:
+        names = "、".join(r.split("/")[-1] for r in clean_refs)
+        text = f"📎 上传了 {len(clean_refs)} 份资料（{names}），请帮我结合当前项目分析要点与下一步建议。"
+    if not text:
+        raise err("CONFIG_INVALID", "请输入消息内容或附带文件")
+
     mod = moderate_im_content(
         ctn,
         tenant_id=ch["tenant_id"],
@@ -1452,6 +1460,14 @@ def dispatch_context_im_message(
         raise err("CONTENT_BLOCKED", mod.get("reason") or "消息未通过合规审核，已拦截")
 
     safe_text = mod.get("text") or text
+    msg_meta: dict[str, Any] = {
+        "context_type": body.context_type,
+        "context_id": body.context_id,
+        "scope_id": body.scope_id,
+    }
+    if clean_refs:
+        msg_meta["file_refs"] = clean_refs
+
     user_msg = ctn.store.add_im_message(
         tenant_id=ch["tenant_id"],
         channel_id=ch["id"],
@@ -1460,12 +1476,14 @@ def dispatch_context_im_message(
         sender_name=principal.display_name or principal.username,
         sender_avatar="",
         content=safe_text,
-        meta={"context_type": body.context_type, "context_id": body.context_id, "scope_id": body.scope_id},
+        meta=msg_meta,
     )
 
     bot_msg = None
     created_task = None
-    should_reply = body.action_mode != "chat_only" and (body.auto_reply or "@" in safe_text or body.action_mode != "auto")
+    should_reply = body.action_mode != "chat_only" and (
+        body.auto_reply or "@" in safe_text or body.action_mode != "auto" or bool(clean_refs)
+    )
     if should_reply:
         bot_msg, created_task = dispatch_context_bot_response(
             ctn,
@@ -1476,6 +1494,7 @@ def dispatch_context_im_message(
             context_id=body.context_id,
             scope_id=body.scope_id,
             action_mode=body.action_mode,
+            file_refs=clean_refs,
         )
 
     msgs = _enrich_context_messages(ctn, ch["id"], limit=50)

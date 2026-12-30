@@ -5,16 +5,21 @@ import {
   Bot,
   Check,
   ClipboardList,
+  FileText,
   Loader2,
   MessagesSquare,
   PanelRightClose,
   PanelRightOpen,
+  Paperclip,
   RefreshCw,
   Send,
   ShieldCheck,
+  UserPlus,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
+import { api } from '../../lib/api';
 import { MarkdownContent } from '../MarkdownContent';
 import { IndustryToolbar } from './IndustryLayout';
 import {
@@ -94,8 +99,17 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
   const [draft, setDraft] = useState('');
   const [autoReply, setAutoReply] = useState(true);
   const [error, setError] = useState('');
+  const [pendingFiles, setPendingFiles] = useState<Array<{ path: string; name: string; note?: string }>>([]);
+  const [uploading, setUploading] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [members, setMembers] = useState<Array<{ member_type: string; member_id: string; name: string; role?: string; role_title?: string }>>([]);
+  const [orgUsers, setOrgUsers] = useState<Array<{ id: string; username: string; display_name: string; department?: string; job_title?: string }>>([]);
+  const [orgBots, setOrgBots] = useState<Array<{ id: string; handle: string; name: string; role_title?: string }>>([]);
+  const [invitingId, setInvitingId] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const seqRef = useRef(0);
+  const fastPollUntilRef = useRef(0);
 
   const loadGroup = useCallback(
     async (silent = false) => {
@@ -136,7 +150,7 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
     if (!open) return;
     const timer = window.setInterval(() => {
       if (!document.hidden && !sending && !decidingId) void loadGroup(true);
-    }, 6000);
+    }, 3000);
     return () => window.clearInterval(timer);
   }, [open, sending, decidingId, loadGroup]);
 
@@ -146,12 +160,66 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
     }
   }, [open, messages.length]);
 
+  const uploadLocalFiles = async (files: File[]) => {
+    const picked = files.filter(Boolean).slice(0, 5);
+    if (!picked.length) return;
+    setUploading(true);
+    setError('');
+    try {
+      const added: Array<{ path: string; name: string; note?: string }> = [];
+      for (const f of picked) {
+        const res = await api.uploadFile(f, contextId === 'engineering' ? 'engineering_drawings' : 'uploads');
+        added.push({ path: res.file.path, name: res.file.name || f.name, note: res.preview?.meta_note });
+      }
+      setPendingFiles((prev) => {
+        const map = new Map(prev.map((x) => [x.path, x]));
+        for (const a of added) map.set(a.path, a);
+        return Array.from(map.values());
+      });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const loadMembersPopover = async (cid: string) => {
+    try {
+      const [mRes, cRes] = await Promise.all([
+        contextIm.listMembers(cid),
+        contextIm.orgContacts().catch(() => ({ tenant_name: '', users: [], bots: [] })),
+      ]);
+      setMembers(mRes.items || []);
+      setOrgUsers(cRes.users || []);
+      setOrgBots(cRes.bots || []);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleInviteMember = async (kind: 'user' | 'bot', id: string) => {
+    if (!channel?.id || invitingId) return;
+    setInvitingId(id);
+    setError('');
+    try {
+      await contextIm.addMembers(channel.id, kind === 'user' ? { user_ids: [id] } : { bot_ids: [id] });
+      await loadMembersPopover(channel.id);
+      await loadGroup(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setInvitingId('');
+    }
+  };
+
   const sendText = async (
     text: string,
     mode: 'auto' | 'report' | 'alerts' | 'create_task' | 'chat_only' = 'auto',
+    overrideFileRefs?: string[],
   ) => {
     const clean = text.trim();
-    if (!clean || sending) return;
+    const refs = overrideFileRefs ?? pendingFiles.map((f) => f.path);
+    if ((!clean && refs.length === 0) || sending) return;
     let activeChannelId = channel?.id || '';
     if (!activeChannelId) {
       try {
@@ -180,17 +248,35 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
         content: clean,
         auto_reply: autoReply,
         action_mode: mode,
+        file_refs: refs,
       });
       setMessages(res.messages || []);
       setSummary(res.live_summary || null);
-      if (mode === 'auto' || mode === 'chat_only') setDraft('');
-      if (res.created_task) onWorkspaceMutated?.();
+      if (mode === 'auto' || mode === 'chat_only') {
+        setDraft('');
+        if (!overrideFileRefs) setPendingFiles([]);
+      }
+      if (res.created_task) {
+        fastPollUntilRef.current = Date.now() + 25000;
+        onWorkspaceMutated?.();
+      }
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setSending(false);
     }
   };
+
+  useEffect(() => {
+    const onExternalSend = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; fileRefs?: string[] }>).detail;
+      if (!detail) return;
+      setOpen(true);
+      void sendText(detail.text || '', 'auto', detail.fileRefs || []);
+    };
+    window.addEventListener('argi:industry-im-send', onExternalSend);
+    return () => window.removeEventListener('argi:industry-im-send', onExternalSend);
+  });
 
   const handleQuickPrompt = (qp: ContextQuickPrompt) => {
     if (!open) setOpen(true);
@@ -292,6 +378,18 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => {
+              const next = !membersOpen;
+              setMembersOpen(next);
+              if (next && channel?.id) void loadMembersPopover(channel.id);
+            }}
+            title="群成员与拉管理团队进群"
+            className={`p-1.5 rounded-md cursor-pointer ${membersOpen ? 'text-brand bg-brand-soft' : 'text-muted hover:text-ink hover:bg-subtle'}`}
+          >
+            <UserPlus size={14} />
+          </button>
+          <button
+            type="button"
             onClick={() => void loadGroup(false)}
             disabled={loading}
             title="刷新群消息与连库状态"
@@ -319,6 +417,69 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 群成员管理 / 拉管理团队进群 */}
+      {membersOpen && (
+        <div className="px-3.5 py-2.5 border-b border-line bg-panel space-y-2 shrink-0 text-[11px]">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-ink inline-flex items-center gap-1">
+              <Users size={12} className="text-brand" /> 群成员 ({members.length}) · 结果全员可见
+            </span>
+            <button type="button" onClick={() => setMembersOpen(false)} className="text-muted hover:text-ink cursor-pointer">
+              <X size={13} />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {members.map((mb) => (
+              <span key={`${mb.member_type}:${mb.member_id}`} className="px-2 py-0.5 rounded-full bg-surface border border-line text-ink">
+                {mb.member_type === 'bot' ? '🤖 ' : '👤 '}{mb.name}
+              </span>
+            ))}
+          </div>
+          {orgUsers.filter((u) => !members.some((m) => m.member_type === 'user' && m.member_id === u.id)).length > 0 && (
+            <div className="pt-1 border-t border-line/60 space-y-1">
+              <div className="text-[10px] text-muted">点击拉入本群（管理团队 / 同事）：</div>
+              <div className="flex flex-wrap gap-1">
+                {orgUsers
+                  .filter((u) => !members.some((m) => m.member_type === 'user' && m.member_id === u.id))
+                  .slice(0, 8)
+                  .map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      disabled={invitingId === u.id}
+                      onClick={() => void handleInviteMember('user', u.id)}
+                      className="px-2 py-0.5 rounded-md border border-brand/30 bg-brand-soft/60 text-brand hover:bg-brand hover:text-white transition cursor-pointer"
+                    >
+                      + {u.display_name || u.username}{u.job_title ? ` (${u.job_title})` : ''}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+          {orgBots.filter((b) => !members.some((m) => m.member_type === 'bot' && m.member_id === b.id)).length > 0 && (
+            <div className="pt-1 border-t border-line/60 space-y-1">
+              <div className="text-[10px] text-muted">可增配数字员工：</div>
+              <div className="flex flex-wrap gap-1">
+                {orgBots
+                  .filter((b) => !members.some((m) => m.member_type === 'bot' && m.member_id === b.id))
+                  .slice(0, 6)
+                  .map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      disabled={invitingId === b.id}
+                      onClick={() => void handleInviteMember('bot', b.id)}
+                      className="px-2 py-0.5 rounded-md border border-line bg-surface text-ink hover:border-brand/40 hover:text-brand transition cursor-pointer"
+                    >
+                      + @{b.handle} {b.name}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 实时连库状态条 + 快捷指令 */}
       {summary && (
@@ -421,6 +582,20 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
                     <MarkdownContent content={m.content || ''} />
                   </div>
 
+                  {Array.isArray(meta.file_refs) && meta.file_refs.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {meta.file_refs.map((fp: string) => (
+                        <span
+                          key={fp}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface border border-line text-[10px] text-muted"
+                        >
+                          <FileText size={10} className="text-brand shrink-0" />
+                          <span className="truncate max-w-[180px]">{fp.split('/').pop()}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   {isTaskCard && meta.task_id && (
                     <div className="mt-2 pt-2 border-t border-line flex items-center justify-between gap-2 text-[11px]">
                       <span className="inline-flex items-center gap-1 text-muted">
@@ -495,7 +670,7 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
         <div ref={endRef} />
       </div>
 
-      {/* 输入区 */}
+      {/* 输入区（支持真 AI 对话、上传图纸/清单/图片与粘贴截图） */}
       <form
         className="p-3 border-t border-line bg-surface space-y-2 shrink-0"
         onSubmit={(e) => {
@@ -503,21 +678,78 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
           void sendText(draft, autoReply ? 'auto' : 'chat_only');
         }}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".pdf,.xlsx,.xls,.csv,.docx,.doc,.pptx,.txt,.md,.json,.png,.jpg,.jpeg,.webp,.dwg,.dxf,.ifc"
+          className="hidden"
+          onChange={(e) => {
+            const list = e.target.files ? Array.from(e.target.files) : [];
+            e.target.value = '';
+            if (list.length) void uploadLocalFiles(list);
+          }}
+        />
+        {pendingFiles.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {pendingFiles.map((f) => (
+              <span
+                key={f.path}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-soft text-brand text-[11px] max-w-full"
+              >
+                <FileText size={11} className="shrink-0" />
+                <span className="truncate max-w-[170px]">{f.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setPendingFiles((prev) => prev.filter((x) => x.path !== f.path))}
+                  className="hover:opacity-70 cursor-pointer"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           rows={2}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={(e) => {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            const pasted: File[] = [];
+            for (const it of Array.from(items)) {
+              if (it.kind === 'file') {
+                const f = it.getAsFile();
+                if (f) pasted.push(f);
+              }
+            }
+            if (pasted.length) {
+              e.preventDefault();
+              void uploadLocalFiles(pasted);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               void sendText(draft, autoReply ? 'auto' : 'chat_only');
             }
           }}
-          placeholder="在项目群沟通、查实时数据报表，或输入「派后台任务：…」"
+          placeholder="直接提问、传图纸/清单让 AI 分析，或输入「派后台任务：…」由机器人执行并把结果发回本群"
           className="w-full resize-none rounded-lg border border-line bg-panel px-2.5 py-2 text-xs text-ink placeholder:text-muted outline-none focus:border-brand/50"
         />
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 text-[11px] text-muted">
+          <div className="flex items-center gap-2 text-[11px] text-muted">
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              title="上传图纸、Excel 工程量清单、PDF、Word 或现场照片"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line bg-panel text-ink hover:border-brand/40 hover:text-brand cursor-pointer disabled:opacity-50"
+            >
+              {uploading ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
+              <span>传文件</span>
+            </button>
             <label className="inline-flex items-center gap-1 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -525,23 +757,16 @@ export const IndustryImDrawer: React.FC<IndustryImDrawerProps> = ({
                 onChange={(e) => setAutoReply(e.target.checked)}
                 className="accent-brand"
               />
-              <span>机器人监听响应</span>
+              <span>AI 响应</span>
             </label>
-            <button
-              type="button"
-              onClick={() => setDraft((prev) => (prev.startsWith('@阿吉 ') ? prev : `@阿吉 ${prev}`))}
-              className="text-brand hover:underline cursor-pointer"
-            >
-              @机器人
-            </button>
           </div>
           <button
             type="submit"
-            disabled={!draft.trim() || sending}
+            disabled={(!draft.trim() && pendingFiles.length === 0) || sending}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-accent text-surface text-xs font-medium hover:opacity-90 cursor-pointer disabled:opacity-45"
           >
             {sending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
-            发送
+            {sending ? '思考中' : '发送'}
           </button>
         </div>
       </form>

@@ -324,6 +324,7 @@ export const contextIm = {
     content: string;
     auto_reply?: boolean;
     action_mode?: 'auto' | 'report' | 'alerts' | 'create_task' | 'chat_only';
+    file_refs?: string[];
   }) =>
     post<{
       user_message: ContextImMessage;
@@ -332,6 +333,21 @@ export const contextIm = {
       messages: ContextImMessage[];
       live_summary: ContextLiveSummary;
     }>('/api/im/context/dispatch', body),
+
+  listMembers: (channelId: string) =>
+    request<{ items: Array<{ member_type: string; member_id: string; name: string; role?: string; role_title?: string }>; total: number }>(
+      `/api/im/channels/${encodeURIComponent(channelId)}/members`,
+    ),
+
+  orgContacts: () =>
+    request<{
+      tenant_name: string;
+      users: Array<{ id: string; username: string; display_name: string; department?: string; job_title?: string }>;
+      bots: Array<{ id: string; handle: string; name: string; role_title?: string }>;
+    }>('/api/im/contacts/org'),
+
+  addMembers: (channelId: string, body: { user_ids?: string[]; bot_ids?: string[] }) =>
+    post<{ ok: boolean }>(`/api/im/channels/${encodeURIComponent(channelId)}/members`, body),
 
   syncApprovals: (body: { channel_id: string; pack_slug: string }) =>
     post<{ pushed: string[]; count: number; messages: ContextImMessage[] }>('/api/im/context/sync-approvals', body),
@@ -345,4 +361,45 @@ export const contextIm = {
     message_id: string;
     note?: string;
   }) => post<{ ok: boolean; deliverable: DemoDeliverable }>('/api/im/pack-approval/decide', body),
+};
+
+export interface LanyunOrderItem {
+  id: string;
+  title: string;
+  industry: string;
+  city: string;
+  budget_text: string;
+  requirement: string;
+  ai_draft: string;
+  source_portal: string;
+  status: string;
+  status_label: string;
+  created_by: string;
+  created_at: string;
+}
+
+export const lanyunApi = {
+  aiAssist: (body: {
+    prompt: string;
+    mode?: 'auto' | 'find_job' | 'post_job' | 'guide' | 'learn';
+    file_refs?: string[];
+    industry?: string;
+    city?: string;
+  }) =>
+    post<{ ok: boolean; mode: string; reply: string; model: string; elapsed_ms: number; file_refs: string[] }>(
+      '/api/lanyun/ai-assist',
+      body,
+    ),
+
+  listOrders: () => request<{ items: LanyunOrderItem[]; total: number }>('/api/lanyun/orders'),
+
+  createOrder: (body: {
+    title: string;
+    industry?: string;
+    city?: string;
+    budget_text?: string;
+    requirement?: string;
+    ai_draft?: string;
+    source_portal?: string;
+  }) => post<{ ok: boolean; item: LanyunOrderItem }>('/api/lanyun/orders', body),
 };

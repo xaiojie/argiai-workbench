@@ -8,13 +8,18 @@ import {
   FilePenLine,
   FileText,
   HardHat,
+  Loader2,
   Package,
   RotateCcw,
   ScanLine,
+  Sparkles,
+  Trash2,
   TriangleAlert,
+  Upload,
   Wallet,
   X,
 } from 'lucide-react';
+import { api } from '../../lib/api';
 import type { DemoDeliverable, DemoSku, PackDemoState, WorkOrder } from './api';
 import { attention, isOrder, money, priority, recommended, recordId, units, type BusinessData } from './demoData';
 import { dateTime } from './ui';
@@ -303,6 +308,194 @@ function columns(tab: string, engineering: boolean, data: BusinessData): Column[
   ];
 }
 
+function EngineeringDrawingsUploadCard({ scope }: { scope: string }) {
+  const [files, setFiles] = useState<Array<{ name: string; path: string; size?: number; mtime?: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [saveToKb, setSaveToKb] = useState(true);
+  const [dragging, setDragging] = useState(false);
+  const [notice, setNotice] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const refresh = async () => {
+    setLoading(true);
+    try {
+      const res = await api.listFiles('engineering_drawings');
+      setFiles((res.items || []).filter((f: any) => f.type !== 'dir'));
+    } catch {
+      setFiles([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const handleUpload = async (picked: File[]) => {
+    const valid = picked.filter(Boolean).slice(0, 6);
+    if (!valid.length) return;
+    setUploading(true);
+    setNotice('');
+    try {
+      const names: string[] = [];
+      for (const f of valid) {
+        const res = await api.uploadFile(f, 'engineering_drawings', saveToKb);
+        names.push(res.file.name || f.name);
+      }
+      setNotice(`已提交 ${names.length} 份工程资料（${names.join('、')}）${saveToKb ? '并同步入知识库' : ''}`);
+      await refresh();
+    } catch (e: any) {
+      setNotice(e?.message || '上传资料失败，请重试');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDelete = async (path: string) => {
+    try {
+      await api.deleteFile(path);
+      await refresh();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const sendToGroupAi = (file: { name: string; path: string }) => {
+    window.dispatchEvent(
+      new CustomEvent('argi:industry-im-send', {
+        detail: {
+          text: `请帮我审阅刚提交的工程资料「${file.name}」${scope ? `（范围：${scope}）` : ''}：提取关键工程量、预算/规格要点，指出可能的缺项或风险，并给出下一步执行建议。`,
+          fileRefs: [file.path],
+        },
+      }),
+    );
+  };
+
+  return (
+    <section
+      className={frame + ' p-4 sm:p-5 space-y-3.5'}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        const dropped = Array.from(e.dataTransfer.files || []);
+        if (dropped.length) void handleUpload(dropped);
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-ink flex items-center gap-1.5">
+            <Upload size={15} className="text-brand" /> 图纸与预算资料提交
+          </h2>
+          <p className="text-[11px] text-muted mt-0.5">
+            支持 PDF / Excel 工程量清单 / Word / 现场图片上传并即时由右侧 AI 协作群解析核对；CAD（.dwg/.dxf）与 BIM（.ifc）支持归档留痕，自动转 BIM 精准算量将在下一阶段接入专业引擎。
+          </p>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={saveToKb}
+              onChange={(e) => setSaveToKb(e.target.checked)}
+              className="accent-brand"
+            />
+            同步入知识库
+          </label>
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            accept=".pdf,.xlsx,.xls,.csv,.docx,.doc,.pptx,.txt,.md,.png,.jpg,.jpeg,.webp,.dwg,.dxf,.ifc"
+            className="hidden"
+            onChange={(e) => {
+              const list = e.target.files ? Array.from(e.target.files) : [];
+              e.target.value = '';
+              if (list.length) void handleUpload(list);
+            }}
+          />
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => inputRef.current?.click()}
+            className={actionStyle + ' cursor-pointer disabled:opacity-50'}
+          >
+            {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+            {uploading ? '正在提交…' : '上传图纸 / 预算资料'}
+          </button>
+        </div>
+      </div>
+
+      {dragging && (
+        <div className="rounded-lg border-2 border-dashed border-brand bg-brand-soft/40 py-4 text-center text-xs text-brand font-medium">
+          松开鼠标即可上传工程图纸、清单或预算文件
+        </div>
+      )}
+
+      {notice && (
+        <div className="rounded-lg border border-brand/25 bg-brand-soft/50 px-3 py-2 text-xs text-brand flex items-center justify-between gap-2">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} className="cursor-pointer">
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {loading && files.length === 0 ? (
+        <div className="text-xs text-muted py-2 flex items-center gap-1.5">
+          <Loader2 size={13} className="animate-spin" /> 正在读取已提交资料…
+        </div>
+      ) : files.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-line bg-panel/50 px-4 py-3 text-xs text-muted flex items-center justify-between gap-2">
+          <span>暂未提交自定义图纸或预算清单，可将文件拖拽到此处或点击右上角按钮提交。</span>
+        </div>
+      ) : (
+        <div className="divide-y divide-line border border-line rounded-lg bg-panel/40">
+          {files.map((f) => (
+            <div key={f.path} className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText size={14} className="text-brand shrink-0" />
+                <span className="font-medium text-ink truncate max-w-[260px] sm:max-w-[360px]" title={f.name}>
+                  {f.name}
+                </span>
+                {typeof f.size === 'number' && (
+                  <span className="text-[11px] text-muted tabular-nums shrink-0">
+                    {f.size >= 1024 * 1024
+                      ? `${(f.size / 1024 / 1024).toFixed(1)} MB`
+                      : `${Math.max(1, Math.round(f.size / 1024))} KB`}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => sendToGroupAi(f)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-brand-soft text-brand font-medium hover:bg-brand hover:text-white transition cursor-pointer"
+                >
+                  <Sparkles size={12} /> 交给右侧协作群 AI 分析
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(f.path)}
+                  title="删除此资料"
+                  className="p-1 text-muted hover:text-red-500 cursor-pointer"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function DemoDashboard({ demo, data, scope, tab, query, onSelect, onTask, onDraft, onWorkflow, onClear }: Props) {
   const engineering = demo.pack_slug === 'engineering';
   const [focus, setFocus] = useState('');
@@ -453,6 +646,9 @@ export function DemoDashboard({ demo, data, scope, tab, query, onSelect, onTask,
             );
           })}
         </section>
+      )}
+      {engineering && (tab === 'drawings' || tab === 'library') && (
+        <EngineeringDrawingsUploadCard scope={scope} />
       )}
       {!['orders', 'assistant', 'projects'].includes(tab) && (
         <div className="grid gap-5 min-[1120px]:grid-cols-[minmax(0,1fr)_clamp(274px,22vw,360px)]">

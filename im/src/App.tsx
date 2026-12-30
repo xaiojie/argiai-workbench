@@ -471,7 +471,7 @@ export const App: React.FC = () => {
           </a>
           <a
             href="/lanyun/"
-            title="前往小蓝云"
+            title="前往小蓝云 AI"
             className="w-full py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[10px] text-muted hover:text-brand hover:bg-brand-soft transition"
           >
             <Briefcase className="w-4 h-4 shrink-0" />
